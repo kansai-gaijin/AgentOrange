@@ -156,6 +156,12 @@ From the references, list the sections and the big shapes each one needs:
     parting to the hem. Each one fans out from the parting like a wedge. Neighbours may lap, one
     tucked under the other's edge, but their faces sit flush. A bang that stands proud of its
     neighbours, or sinks below them, splits the strands into separate clumps with lines between.
+  - Take the fringe's side outline from the side references, laid onto this head by its face. A
+    heavy fringe is domed: it rises from the parting and bulges off the forehead in a round arc
+    before dropping to the hem, so it doesn't hug the forehead flat.
+  - Take where it ends at the sides from the side and 45° references. A fringe that reaches the
+    outer corners of the eyes wraps round the head there, so its outer bangs curve back with the
+    skull.
 - **Side locks:** one or two tubes each side, rooted with the bangs (see above).
 - **The top and back:** for a centre part, 4–8 tubes per side, 2–5 cm wide, fanned from the part line
   to where they're gathered.
