@@ -14,7 +14,8 @@ exec(compile(src, "runner.py", "exec"), runner.__dict__)
 name, session, before = args[0], args[1], float(args[2])
 prompt_file = args[3] if len(args) > 3 else "blender-hair-grooming_7.txt"
 effort = args[4] if len(args) > 4 else "high"
-runner.MODEL = "claude-fable-5-2"
+runner.MODEL = os.environ.get("STEER_MODEL") or "claude-fable-5-2"  # a steer may hand the session to another model
+MODEL_NAMES = {"claude-fable-5-2": "Claude Fable 5.2", "claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5"}
 cwd = os.path.join(runner.RUN, name)
 log = os.path.join(runner.RUN, name + ".resume.jsonl")
 extra = ["--resume", session, "--mcp-config", os.path.join(HERE, "mcp_none.json"), "--plugin-dir", runner.PLUGIN,
@@ -51,7 +52,7 @@ r["calls"] = calls + r.get("calls", [])
 r["skills"] = sorted(skills)
 meta_path = os.path.join(runner.RUN, name + ".json")
 asked = open(os.path.join(HERE, "prompts", prompt_file), encoding="utf-8").read().strip()
-json.dump({"skill": "blender-hair-grooming", "name": name, "model": "Claude Fable 5.2", "effort": effort, "asked": asked,
+json.dump({"skill": "blender-hair-grooming", "name": name, "model": MODEL_NAMES.get(runner.MODEL, runner.MODEL), "effort": effort, "asked": asked,
            "refs": sorted(os.listdir(os.path.join(cwd, "refs"))) if os.path.isdir(os.path.join(cwd, "refs")) else [],
            "found": "blender-hair-shapes" in r["skills"], "target": "blender-hair-shapes", "in_time": done,
            "minutes": round(before + (time.time() - start) / 60, 1), "run": r},
