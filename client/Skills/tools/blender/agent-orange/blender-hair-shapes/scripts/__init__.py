@@ -60,6 +60,41 @@ class HS_OT_tubes(bpy.types.Operator):
             return {"CANCELLED"}
         for c in [coll, *coll.children_recursive]:
             hs.preview(c.name, on=self.on)
+        _shapes_visible(context, coll, True)  # either way the person wants to see the shapes
+        return {"FINISHED"}
+
+
+def _layer_collection(root, coll):
+    if root.collection == coll:
+        return root
+    for ch in root.children:
+        found = _layer_collection(ch, coll)
+        if found:
+            return found
+    return None
+
+
+def _shapes_visible(context, coll, show):
+    """Shows or hides the shapes collection (its eye in the outliner); the hair still reads hidden shapes."""
+    lc = _layer_collection(context.view_layer.layer_collection, coll)
+    if lc is not None:
+        lc.hide_viewport = not show
+        if show:
+            lc.exclude = False
+
+
+class HS_OT_hide_shapes(bpy.types.Operator):
+    """Hide the shapes so only the hair shows (the hair still reads them)"""
+    bl_idname = "hair_shapes.hide_shapes"
+    bl_label = "Hide Shapes"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        coll = _shapes(context)
+        if coll is None:
+            self.report({"ERROR"}, "No shapes collection")
+            return {"CANCELLED"}
+        _shapes_visible(context, coll, False)
         return {"FINISHED"}
 
 
@@ -241,6 +276,7 @@ class HS_PT_panel(bpy.types.Panel):
         row = box.row(align=True)
         row.operator("hair_shapes.tubes", text="Tubes On").on = True
         row.operator("hair_shapes.tubes", text="Tubes Off").on = False
+        row.operator("hair_shapes.hide_shapes", text="Hide")
         box.operator("hair_shapes.stack")
         box.label(text="Sections stack in collection order, first nearest the scalp", icon="INFO")
         box = lay.box()
@@ -258,7 +294,7 @@ class HS_PT_panel(bpy.types.Panel):
         box.operator("hair_shapes.export_groom")
 
 
-CLASSES = (HS_OT_tubes, HS_OT_stack, HS_OT_convert, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
+CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_convert, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_game_budget, HS_OT_export_groom, HS_PT_panel)
 
 

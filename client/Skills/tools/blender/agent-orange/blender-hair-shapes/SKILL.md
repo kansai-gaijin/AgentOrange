@@ -480,7 +480,7 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
 - **For a person, the add-on:** `scripts/` is also a Blender extension, "Hair from Shapes".
   - Build it with `blender --command extension build --source-dir <this skill>/scripts --output-dir <dir>`.
   - Install the .zip from Preferences > Get Extensions > Install from Disk.
-  - The sidebar (N) gets a Hair tab with tubes on and off, Stack Sections, Convert Section (with its
+  - The sidebar (N) gets a Hair tab with tubes on and off, Hide (the shapes), Stack Sections, Convert Section (with its
     settings in the redo panel), Bake Guides, Bake Strands, Unbake, Follow Head and Export Groom.
   - Sections stack in their collection order, the first nearest the scalp.
 - **Hand the .blend over ready to open:** a person finishes the hair in it.
@@ -488,9 +488,11 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
     in a render script.
   - Put back anything you changed in the viewport for pictures, such as the selection outline or
     overlays.
-  - Leave the shapes as bare curves and wireframe slabs (tubes off), and hide helper meshes and
-    reference cameras with the eye only, so the hair shows. The hair cap is part of the hair:
-    leave it showing.
+  - Leave the shapes as bare curves and wireframe slabs (tubes off), with their collection hidden
+    (the add-on's Hide). Put helper meshes (a keep-out shell, say), reference cameras and empties
+    in a Helpers collection hidden at the collection level: hiding objects one by one comes undone
+    with Alt+H. The hair still reads hidden objects; check the strand count is the same after. The
+    hair cap is part of the hair: leave it showing.
   - Fill in the add-on's fields on the scene: `hs_shapes`, `hs_surface` (the head), `hs_cap` and
     `hs_material`.
 - **Heavy hair:** a whole baked head is hundreds of thousands of curves. Bake and brush a section at a
