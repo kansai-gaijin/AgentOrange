@@ -823,8 +823,11 @@ def stack(order, surface, gap=0.001, ramp=0.015, reach=0.003, cap=0.008, spread=
 
 def preview(collection=SHAPES, on=True, material=None):
     """Show curve locks as tubes of their radius (for blockout renders), or turn that off. Always off
-    before hair(): the conversion reads the bare curves."""
+    before hair(): the conversion reads the bare curves. Locks made as meshes (slabs) show as wireframe
+    when off, so the hair inside them can be seen; that changes only how they're drawn."""
     for ob in bpy.data.collections[collection].all_objects:
+        if ob.type == "MESH":
+            ob.display_type = "TEXTURED" if on else "WIRE"
         if ob.type == "CURVE":
             ob.data.bevel_depth = 1.0 if on else 0.0  # the point radius scales the bevel
             ob.data.bevel_resolution = 4

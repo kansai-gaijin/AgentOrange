@@ -47,7 +47,7 @@ def _hair_selected(context):
 
 
 class HS_OT_tubes(bpy.types.Operator):
-    """Show the locks as tubes of their radius, or as bare curves (always bare before converting)"""
+    """Show the locks as tubes of their radius, or as bare curves and wireframe slabs (always bare before converting)"""
     bl_idname = "hair_shapes.tubes"
     bl_label = "Tubes"
     bl_options = {"REGISTER", "UNDO"}
