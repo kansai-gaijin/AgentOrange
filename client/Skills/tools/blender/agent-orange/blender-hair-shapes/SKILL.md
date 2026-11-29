@@ -215,7 +215,9 @@ the head lies over hair from lower down.
 - The hair around the ears is under the hair coming down from the crown.
 - The sides are under the bangs' outer corners.
 - Face-framing side locks are the outermost layer beside the face. Hair swept back from the temples
-  runs behind them, never over them. Where they pass the bangs' outer edge at the temples, they lie
+  runs behind them, never over them. It starts flat under the side locks and comes out from behind
+  their back edge. Check this in a close render of the temple, because strands that cross over the
+  locks there are easy to miss in a whole-head view. Where they pass the bangs' outer edge at the temples, they lie
   on it and on the scalp in one even curve: the same small distance off the skin and the same
   thickness all the way, with no kink or step outward. A kink there leaves a dark gap that shows in
   the strands as a split between the side hair and the bangs.
