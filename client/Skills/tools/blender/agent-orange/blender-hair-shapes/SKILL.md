@@ -180,6 +180,10 @@ From the references, list the sections and the big shapes each one needs:
     a side lock's root out to the temple to match what shows.
 - **The top and back:** for a centre part, 4–8 tubes per side, 2–5 cm wide, fanned from the part line
   to where they're gathered.
+- **Long hair hanging down the back:** straight hair falls in a straight line from where it leaves
+  the head. From the side, no belly behind the shoulders and no tips bending in to follow the neck
+  or back; where the body is in the way, the hair rests on it and goes on straight. From the back,
+  the sheet keeps nearly parallel sides, not a point. Check each guide from the side.
 - **Ties, braids and loose tails:** a braid is three strand tubes, each as wide as one real plait.
 - **A crown of braids:** it's braids and nothing else.
   - Size and space the braid rings from the references, so that together they cover the scalp.
@@ -189,7 +193,10 @@ From the references, list the sections and the big shapes each one needs:
     half and a right half meeting in the middle. Build the paths with `hs.scalp_ring` (one per ring,
     the same centre, radii one braid width apart) or `hs.scalp_spiral` (one braid wound outwards),
     and they lie edge to edge on the scalp with nothing between them.
-  - A braid that comes out of the crown's centre lies over the rings. It doesn't split them.
+  - A braid that comes out of the crown's centre lies over the rings. It doesn't split them. That
+    only works where the crown is woven like the reference's, with the braid part of the weave.
+    Over plain rings it looks pasted on: root it under the crown's lower edge instead, hidden by
+    the outer ring, and hang it from there.
   - Under a crown there's only scalp. Plain hair from the front and sides tucks under its outer edge
     for a centimetre or two and stops there. Hair running on under the rings lifts them (and `stack`
     lifts them further) into a bun that bulges off the head, where the reference's crown hugs the
