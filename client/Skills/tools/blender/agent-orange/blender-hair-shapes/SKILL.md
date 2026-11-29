@@ -162,7 +162,10 @@ From the references, list the sections and the big shapes each one needs:
   - Take where it ends at the sides from the side and 45° references. A fringe that reaches the
     outer corners of the eyes wraps round the head there, so its outer bangs curve back with the
     skull.
-- **Side locks:** one or two tubes each side, rooted with the bangs (see above).
+- **Side locks:** one or two tubes each side, rooted with the bangs (see above). Where the references
+  show one narrow lock framing the face, make one: measure its width, where it hangs in front of the
+  ear, and its curve from the side, 45° and front references. A second lock rooted further back
+  (under a horn, say) is usually hair that belongs to the sides, not another side lock.
 - **The top and back:** for a centre part, 4–8 tubes per side, 2–5 cm wide, fanned from the part line
   to where they're gathered.
 - **Ties, braids and loose tails:** a braid is three strand tubes, each as wide as one real plait.
