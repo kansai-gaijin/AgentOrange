@@ -489,7 +489,10 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   - Put back anything you changed in the viewport for pictures, such as the selection outline or
     overlays.
   - Leave the shapes as bare curves and wireframe slabs (tubes off), and hide helper meshes and
-    reference cameras with the eye only, so the hair shows.
+    reference cameras with the eye only, so the hair shows. The hair cap is part of the hair:
+    leave it showing.
+  - Fill in the add-on's fields on the scene: `hs_shapes`, `hs_surface` (the head), `hs_cap` and
+    `hs_material`.
 - **Heavy hair:** a whole baked head is hundreds of thousands of curves. Bake and brush a section at a
   time, and brush guides rather than strands where you can.
 
