@@ -214,6 +214,10 @@ the head lies over hair from lower down.
   leaves braids out, so check each braid yourself, in renders from the front, the side and above.
 - A hanging braid is heavy. It falls close to the body from its root and never swings wide to
   dodge other hair. Clear what it meets by a few millimetres, passing under or over it.
+- Take a hanging braid's root and route from the side view first: where it comes out (often from
+  under a crown wrap, behind and above the ear), then down close behind the jaw and along the neck.
+  A braid rooted low behind the ear and swung forward over the shoulder is a common miss. Check the
+  front view too, for how wide it hangs beside the face.
 - Hair parts round anything that comes up through it (a horn, an ornament's pin) only by its own
   radius, as a small local parting. The hair keeps its path past the obstacle; no shape curls round it.
 
