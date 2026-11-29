@@ -174,6 +174,10 @@ From the references, list the sections and the big shapes each one needs:
   show one narrow lock framing the face, make one: measure its width, where it hangs in front of the
   ear, and its curve from the side, 45° and front references. A second lock rooted further back
   (under a horn, say) is usually hair that belongs to the sides, not another side lock.
+  - Where the references show several thin locks, keep one band from the parting over the scalp,
+    and split it into the locks below the temple.
+  - The hair on top hides the root in most pictures. That doesn't make the root lower: never move
+    a side lock's root out to the temple to match what shows.
 - **The top and back:** for a centre part, 4–8 tubes per side, 2–5 cm wide, fanned from the part line
   to where they're gathered.
 - **Ties, braids and loose tails:** a braid is three strand tubes, each as wide as one real plait.
