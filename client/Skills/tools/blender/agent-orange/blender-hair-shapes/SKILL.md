@@ -483,6 +483,13 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   - The sidebar (N) gets a Hair tab with tubes on and off, Stack Sections, Convert Section (with its
     settings in the redo panel), Bake Guides, Bake Strands, Unbake, Follow Head and Export Groom.
   - Sections stack in their collection order, the first nearest the scalp.
+- **Hand the .blend over ready to open:** a person finishes the hair in it.
+  - Save the render lights and world in it, in a Lights collection, rather than adding them only
+    in a render script.
+  - Put back anything you changed in the viewport for pictures, such as the selection outline or
+    overlays.
+  - Leave the shapes as bare curves and wireframe slabs (tubes off), and hide helper meshes and
+    reference cameras with the eye only, so the hair shows.
 - **Heavy hair:** a whole baked head is hundreds of thousands of curves. Bake and brush a section at a
   time, and brush guides rather than strands where you can.
 
