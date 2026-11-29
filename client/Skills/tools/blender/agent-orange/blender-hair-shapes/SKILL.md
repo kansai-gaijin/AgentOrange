@@ -55,6 +55,14 @@ print(hs.measure(cam))
   few colours picked from the reference (highlight, mid, shadow).
 - Without references on this head, set the cameras up by hand and compare side by side, but still
   measure what you can: bang line against the eyes or brows, length against the chin and shoulders.
+- Look as well as measure, with Blender's window open (its MCP if you have it), not only headless.
+  - Put each reference on its fitted camera as a background image, in front and half see-through:
+    `cam.data.background_images`, with `display_depth = 'FRONT'` and `alpha` about 0.5.
+  - Look through that camera in the viewport, and take screenshots of the hair over the reference.
+  - Do this before each change and after it, for the finished hair as well as the tubes.
+  - Numbers and side-by-side renders miss whole shapes. A side lock hanging over the cheek instead of
+    just in front of the ear, or one wide sheet where the reference has a few thin locks, is plain
+    when the two lie on top of each other.
 
 ## 2. Make the hair cap first
 Three rules hold for every hairstyle:

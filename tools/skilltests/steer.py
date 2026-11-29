@@ -1,11 +1,12 @@
 """Steers a running retest: stops its agent (and the Blender jobs it started), logs why, and resumes the
 same session with a reviewer's note, detached.
-    python steer.py <run name> <note file> [effort] [fix|steer] [model id]
+    python steer.py <run name> <note file> [effort] [fix|steer] [model id] [live]
 The note is logged to run/<name>.police.md with the time. The resumed part writes run/<name>.resume.jsonl.
 With "fix", the run has already finished and the note is one fix from the art director: the agent makes it
 in the same project and re-renders what it changes, and the minutes count on from the finished run's.
 A model id (e.g. claude-opus-5-5) resumes the same session on that model instead of Fable, say when
-Fable's usage has run out.
+Fable's usage has run out. "live" opens Blender with its window (if it isn't open already) and gives the
+resumed session the Blender MCP (mcp_blender.json), so it works and looks in the live scene, not headless.
 """
 import datetime, json, os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,6 +17,7 @@ name, note = sys.argv[1], sys.argv[2]
 effort = sys.argv[3] if len(sys.argv) > 3 else "max"
 fix = len(sys.argv) > 4 and sys.argv[4] == "fix"
 model = sys.argv[5] if len(sys.argv) > 5 else ""
+live = len(sys.argv) > 6 and sys.argv[6] == "live"
 run = os.path.join(WORK, "run")
 parts = sorted((f for f in os.listdir(run) if f.startswith(name + ".resume") and f.endswith(".jsonl")),
                key=lambda f: os.path.getmtime(os.path.join(run, f)))
@@ -66,8 +68,25 @@ elif first:
     except ValueError:
         pass
 env = {**os.environ, "PYTHONUTF8": "1", "STEER_FILE": os.path.abspath(note), "STEER_KIND": "fix" if fix else "steer",
-       "STEER_MODEL": model}
+       "STEER_MODEL": model, "STEER_MCP": "blender" if live else ""}
 flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: survives this script
+if live:  # Blender with its window; its MCP add-on serves on 127.0.0.1:9876 once it has started
+    import socket
+    def serving():
+        try:
+            socket.create_connection(("127.0.0.1", 9876), 1).close()
+            return True
+        except OSError:
+            return False
+    if not serving():
+        from paths import BLENDER  # noqa: E402
+        subprocess.Popen([BLENDER], cwd=os.path.join(run, name), creationflags=flags)
+        for _ in range(60):
+            if serving():
+                break
+            time.sleep(1)
+        else:
+            sys.exit("Blender's MCP add-on isn't serving on port 9876")
 subprocess.Popen([sys.executable, os.path.join(HERE, "resume_retest.py"), name, session, f"{minutes:.1f}", "blender-hair-grooming_7.txt", effort],
                  cwd=WORK, env=env, creationflags=flags, stdout=open(os.path.join(WORK, name + "_steer.log"), "a"),
                  stderr=subprocess.STDOUT)

@@ -18,7 +18,8 @@ runner.MODEL = os.environ.get("STEER_MODEL") or "claude-fable-5-2"  # a steer ma
 MODEL_NAMES = {"claude-fable-5-2": "Claude Fable 5.2", "claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5"}
 cwd = os.path.join(runner.RUN, name)
 log = os.path.join(runner.RUN, name + ".resume.jsonl")
-extra = ["--resume", session, "--mcp-config", os.path.join(HERE, "mcp_none.json"), "--plugin-dir", runner.PLUGIN,
+live = os.environ.get("STEER_MCP") == "blender"  # Blender is open with its window and its MCP is connected
+extra = ["--resume", session, "--mcp-config", os.path.join(HERE, "mcp_blender.json" if live else "mcp_none.json"), "--plugin-dir", runner.PLUGIN,
          "--append-system-prompt-file", runner.BRIEF, "--settings", runner.SETTINGS, "--max-budget-usd", "200", "--max-turns", "2000",
          "--permission-mode", "bypassPermissions", "--disallowedTools",
          "WebFetch,WebSearch,Agent,Task,Workflow,CronCreate,ScheduleWakeup,RemoteTrigger,PushNotification,SendMessage,Artifact,AskUserQuestion"]
@@ -34,6 +35,13 @@ if steer and os.path.exists(steer) and os.environ.get("STEER_KIND") == "fix":  #
 elif steer and os.path.exists(steer):  # a reviewer stopped you to correct course: their note comes first
     prompt = (open(steer, encoding="utf-8").read().strip() + "\n\nThere's still no time limit. Carry on from where you "
               "were with that in mind, and finish the task as asked.")
+if live:
+    prompt += ("\n\nThis part isn't headless. Blender is open with its window, and its MCP is connected now "
+               "(the mcp__blender__ tools), whatever you were told before. Do the work in that live Blender: open "
+               "your .blend in it, inspect and change the scene with its tools, and look with its viewport "
+               "screenshots. Don't overwrite Blender's startup file. Headless blender -b is still fine for long "
+               "final renders and the export. If the window closes, start Blender again with its window (not -b) "
+               "and wait until the MCP answers.")
 start = time.time()
 done = runner.claude(prompt, cwd, log, extra, 720, effort)
 # earlier parts: the first run, then any resumed parts a steer set aside as .resume<k>.jsonl
