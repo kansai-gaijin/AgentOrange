@@ -510,6 +510,13 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   yourself, do the same.
 - **Rendering:** look-dev in Cycles. Hair reads by its highlights and clumps, not its colour, so use a
   key light and a rim light.
+- **EEVEE:** it can't draw the Principled Hair BSDF or the Hair BSDF; the Blender manual lists both as
+  unsupported. So `hair_material` gives each material two outputs: the hair BSDF for Cycles, and for
+  EEVEE a Principled BSDF in the same colour with a little Translucent BSDF, per-strand variation and
+  the strand's thickness. Call `hs.eevee_branch(mat)` on a hair material made another way. For EEVEE
+  renders, `hs.eevee_hair_settings(scene)` draws curves as Cylinders (Blender 5.0+), which shade as round
+  strands where Strip shades as flat ribbons. It also turns on raytracing. Cylinders are much heavier
+  than strips, so mind the viewport limit below and save first.
 - **Black hair renders grey:** under a bright world, the highlights of hundreds of thousands of
   strands add up. If `compare` says yours is lighter, darken the colour, raise the roughness, or
   dim the world and fill, then measure again. Low samples make it worse.

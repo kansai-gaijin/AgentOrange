@@ -15,7 +15,8 @@ Hair:
                                      tapered tips, frizz and noise, each a live modifier
   strays(name, collection, ...)      a sparse second layer of loose hairs that leave the flow
   baby_hair(name, surface, hairline_points, ...)   short fine hairs along a hairline
-  hair_material(name, stops)         Principled Hair, one colour or a root-to-tip gradient
+  hair_material(name, stops)         Principled Hair, one colour or a root-to-tip gradient, plus an EEVEE output
+  eevee_branch(mat)                  gives an existing hair material its EEVEE output (EEVEE can't draw hair BSDFs)
 Match the references (hair_match.py):
   ref_camera(ref, head, az)          a camera fitted to a reference picture of this head, from the bare head
   measure(cam)                       the reference's hair in metres: edges, bang line, hairline, lowest points
@@ -38,6 +39,7 @@ Hand it over:
   (this folder is also the "Hair from Shapes" Blender extension: the same, as sidebar buttons)
 Render:
   gpu(scene)                         Cycles on one GPU backend (OptiX first), so heavy hair fits in memory
+  eevee_hair_settings(scene)         EEVEE: cylinder curves, raytracing, every hair material's EEVEE output
 
 Usage (Blender 5.3):  blender -b f.blend -P hair_shapes.py -- --selftest out_dir
 Or import it in your own script: sys.path.insert(0, <this folder>); import hair_shapes as hs
@@ -1451,7 +1453,76 @@ def hair_material(name, stops=((0.0, (0.012, 0.010, 0.010)),), roughness=0.3, ra
         nt.links.new(info.outputs["Intercept"], ramp.inputs[0])
         nt.links.new(ramp.outputs[0], h.inputs["Color"])
     nt.links.new(h.outputs[0], out.inputs["Surface"])
+    eevee_branch(mat)
     return mat
+
+
+def eevee_branch(mat, translucency=0.2, variation=0.15):
+    """EEVEE doesn't render the hair BSDFs (Principled Hair BSDF and Hair BSDF are Cycles only), so a hair
+    material gets two outputs: the hair BSDF goes to a Cycles-only output, and an EEVEE-only output gets a
+    Principled BSDF in the same colour (a 0.0-1.0 colour ramp along the strand carries over) mixed with a little
+    Translucent BSDF for light through the strands, each strand a touch lighter or darker (Curves Info
+    Random), and the strand's own thickness as the material thickness so light passes through a hair, not
+    the whole head. Works on an existing hair material too; running it again replaces its EEVEE nodes."""
+    nt = mat.node_tree
+    hair = next((n for n in nt.nodes if n.bl_idname == "ShaderNodeBsdfHairPrincipled"), None)
+    if hair is None:
+        return mat
+    for n in [n for n in nt.nodes if n.name.startswith("EEVEE ")]:
+        nt.nodes.remove(n)
+    for n in nt.nodes:
+        if n.bl_idname == "ShaderNodeOutputMaterial":
+            n.target = "CYCLES"
+    N, L = nt.nodes.new, nt.links.new
+    def node(kind, name):
+        n = N(kind)
+        n.name = n.label = "EEVEE " + name
+        n.location = (hair.location.x, hair.location.y - 420 - 40 * len([x for x in nt.nodes if x.name.startswith("EEVEE ")]))
+        return n
+    info = node("ShaderNodeHairInfo", "Curves Info")
+    vary = node("ShaderNodeMapRange", "Strand Variation")
+    L(info.outputs["Random"], vary.inputs["Value"])
+    vary.inputs["To Min"].default_value = 1.0 - variation
+    vary.inputs["To Max"].default_value = 1.0 + variation
+    col = node("ShaderNodeMix", "Strand Colour")
+    col.data_type, col.blend_type = "RGBA", "MULTIPLY"
+    _in(col, "Factor").default_value = 1.0
+    src = hair.inputs["Color"]
+    if src.is_linked:
+        L(src.links[0].from_socket, _in(col, "A"))
+    else:
+        _in(col, "A").default_value = src.default_value
+    L(vary.outputs["Result"], _in(col, "B"))
+    pb = node("ShaderNodeBsdfPrincipled", "Surface")
+    L(_out(col, "Result"), pb.inputs["Base Color"])
+    # the hair BSDF's roughness is along the strand; on a round strand a little more reads the same
+    pb.inputs["Roughness"].default_value = min(1.0, hair.inputs["Roughness"].default_value + 0.12)
+    pb.inputs["IOR"].default_value = hair.inputs["IOR"].default_value
+    pb.inputs["Coat Weight"].default_value = hair.inputs["Coat"].default_value
+    tr = node("ShaderNodeBsdfTranslucent", "Through")
+    L(_out(col, "Result"), tr.inputs["Color"])
+    mix = node("ShaderNodeMixShader", "Mix")
+    mix.inputs["Fac"].default_value = translucency
+    L(pb.outputs[0], mix.inputs[1])
+    L(tr.outputs[0], mix.inputs[2])
+    out = node("ShaderNodeOutputMaterial", "Output")
+    out.target = "EEVEE"
+    L(mix.outputs[0], out.inputs["Surface"])
+    L(info.outputs["Thickness"], out.inputs["Thickness"])
+    mat.thickness_mode = "SPHERE"
+    mat.surface_render_method = "DITHERED"
+    return mat
+
+
+def eevee_hair_settings(scene=None):
+    """Scene settings for hair in EEVEE: curves drawn as Cylinders (round strands shade correctly; Strip is
+    a flat ribbon), screen-space raytracing for the highlights, and every hair material given its EEVEE output."""
+    scene = scene or bpy.context.scene
+    scene.render.hair_type = "CYLINDER"
+    scene.eevee.use_raytracing = True
+    for m in bpy.data.materials:
+        if m.use_nodes and any(n.bl_idname == "ShaderNodeBsdfHairPrincipled" for n in m.node_tree.nodes):
+            eevee_branch(m)
 
 
 # ---------------------------------------------------------------- checks
