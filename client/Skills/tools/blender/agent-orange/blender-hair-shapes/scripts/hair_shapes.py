@@ -1407,13 +1407,71 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, children=60, 
     return ob
 
 
+KEEP = "HS Keep Share"
+
+
+def keep_share_group():
+    """Keeps a random share of the strands (Share 0..1), deleting the rest."""
+    ng = bpy.data.node_groups.get(KEEP)
+    if ng:
+        return ng
+    ng = bpy.data.node_groups.new(KEEP, "GeometryNodeTree")
+    io = ng.interface
+    io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    s = io.new_socket("Share", in_out="INPUT", socket_type="NodeSocketFloat")
+    s.default_value, s.min_value, s.max_value = 0.07, 0.0, 1.0
+    s.description = "The share of strands kept"
+    io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
+    io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes.new, ng.links.new
+    gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+    rnd = N("FunctionNodeRandomValue")
+    rnd.data_type = "BOOLEAN"
+    inv = N("ShaderNodeMath")
+    inv.operation = "SUBTRACT"
+    inv.inputs[0].default_value = 1.0
+    L(_out(gin, "Share"), inv.inputs[1])
+    L(inv.outputs[0], _in(rnd, "Probability"))
+    L(_out(gin, "Seed"), _in(rnd, "Seed"))
+    dele = N("GeometryNodeDeleteGeometry")
+    dele.domain = "CURVE"
+    L(_out(gin, "Geometry"), _in(dele, "Geometry"))
+    L(_out(rnd, "Value"), _in(dele, "Selection"))
+    L(dele.outputs[0], gout.inputs[0])
+    return ng
+
+
+def _mesh_guides(collection):
+    """Guides the mesh locks in a collection give (one per creased root vertex)."""
+    n = 0
+    for o in bpy.data.collections[collection].all_objects:
+        if o.type == "MESH" and "crease_edge" in o.data.attributes:
+            cr = o.data.attributes["crease_edge"].data
+            vs = set()
+            for e, d in zip(o.data.edges, cr):
+                if d.value > 0.5:
+                    vs.update(e.vertices)
+            n += len(vs)
+    return n
+
+
 def strays(name, collection=SHAPES, amount=2, spread=0.006, frizz=0.004, noise=0.006, curl=0.004, trim=0.06, guides=6,
-           points=24, strand_radius=0.000035, material=None, parent=None, seed=7, cap=None, avoid=None):
+           points=24, strand_radius=0.000035, material=None, parent=None, seed=7, cap=None, avoid=None, share=None):
     """Loose hairs over the whole style: a sparse copy of the guides, pushed off the flow by strong
-    frizz, noise and curl and cut to random lengths, so some strands leave their lock and end early."""
-    return hair(name, collection, guides=guides, points=points, fill=0.9, children=amount, spread=spread, clump=0.0, trim=trim,
-                frizz=frizz, noise=noise, noise_scale=12.0, curl=curl, strand_radius=strand_radius, material=material,
-                parent=parent, seed=seed, cap=cap, avoid=avoid)
+    frizz, noise and curl and cut to random lengths, so some strands leave their lock and end early.
+    share: the share of them kept. By default all for curve locks (about 10 guides each); for mesh
+    locks and hair cards, which give a guide per lengthwise edge (thousands), about one stray per 15
+    guides, or they become a frizzy layer over the whole section."""
+    ob = hair(name, collection, guides=guides, points=points, fill=0.9, children=amount, spread=spread, clump=0.0, trim=trim,
+              frizz=frizz, noise=noise, noise_scale=12.0, curl=curl, strand_radius=strand_radius, material=material,
+              parent=parent, seed=seed, cap=cap, avoid=avoid)
+    if share is None:
+        share = 1.0 if _mesh_guides(collection) < 150 else 0.07
+    if share < 1.0:
+        md = _modifier(ob, keep_share_group(), {"Share": share, "Seed": seed}, name="Keep Share")
+        names = [m.name for m in ob.modifiers]
+        ob.modifiers.move(names.index("Keep Share"), 1)  # right after the guides, before the rest works on them
+    return ob
 
 
 def baby_hair(name, surface, hairline_points, band=0.008, length=0.012, density=300000.0, flow=(0.0, 0.0, -1.0),
