@@ -17,6 +17,7 @@ Hair:
                                      tapered tips, frizz and noise, each a live modifier
   strays(name, collection, ...)      a sparse second layer of loose hairs that leave the flow
   baby_hair(name, surface, hairline_points, ...)   short fine hairs along a hairline
+  scalp_hairline(scalp)              a fitted scalp's hairline (its longest open edge), for baby_hair
   thin_tips(hair, amount, bias)      point-cut tips: random lengths, most near full, to soften a blunt edge
   big_clumps(hair, size)             clumps of many strands about `size` across (thin_tips clump_amount: per-clump lengths)
   hair_material(name, stops)         Principled Hair, one colour or a root-to-tip gradient, plus an EEVEE output
@@ -1498,6 +1499,43 @@ def baby_hair(name, surface, hairline_points, band=0.008, length=0.012, density=
     if material:
         ob.data.materials.append(material)
     return ob
+
+
+def scalp_hairline(scalp):
+    """The hairline of a scalp mesh made to fit the head (a MetaHuman groom scalp, a hair cap): its
+    longest open edge, as an ordered, closed list of world points, for baby_hair(). Shorter open
+    edges are holes (round horns, say) and are left out. A scalp lying exactly on the head flickers
+    against it in renders; lift it a fraction of a millimetre (a Displace modifier along the normal)."""
+    import bmesh
+    mw = scalp.matrix_world
+    bm = bmesh.new()
+    bm.from_mesh(scalp.data)
+    adj = {}
+    for e in bm.edges:
+        if e.is_boundary:
+            a, b = (v.index for v in e.verts)
+            adj.setdefault(a, []).append(b)
+            adj.setdefault(b, []).append(a)
+    co = {v.index: mw @ v.co for v in bm.verts}
+    bm.free()
+    loops, seen = [], set()
+    for start in adj:
+        if start in seen:
+            continue
+        loop, prev, cur = [start], None, start
+        seen.add(start)
+        while True:
+            nxt = next((n for n in adj[cur] if n != prev and n not in seen), None)
+            if nxt is None:
+                break
+            loop.append(nxt)
+            seen.add(nxt)
+            prev, cur = cur, nxt
+        loops.append([co[i] for i in loop])
+    if not loops:
+        return []
+    best = max(loops, key=lambda l: sum((l[i + 1] - l[i]).length for i in range(len(l) - 1)))
+    return best + [best[0]]
 
 
 # ---------------------------------------------------------------- hair cards from a card app
