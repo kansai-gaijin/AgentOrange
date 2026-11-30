@@ -1440,10 +1440,10 @@ def thin_tips_group():
     io = ng.interface
     io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     s = io.new_socket("Amount", in_out="INPUT", socket_type="NodeSocketFloat")
-    s.default_value, s.min_value, s.max_value = 0.3, 0.0, 1.0
+    s.default_value, s.min_value, s.max_value = 0.4, 0.0, 1.0
     s.description = "The most a strand is cut, as a share of its length"
     s = io.new_socket("Bias", in_out="INPUT", socket_type="NodeSocketFloat")
-    s.default_value, s.min_value, s.max_value = 3.0, 1.0, 10.0
+    s.default_value, s.min_value, s.max_value = 1.5, 1.0, 10.0
     s.description = "1 cuts strands by any amount evenly; higher keeps more of them near full length"
     io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
     io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
@@ -1471,9 +1471,10 @@ def thin_tips_group():
     return ng
 
 
-def thin_tips(ob, amount=0.3, bias=3.0, seed=0):
+def thin_tips(ob, amount=0.4, bias=1.5, seed=0):
     """Adds (or updates) a Thin Tips modifier on live hair, right after its Trim, so each strand ends at its own
-    length: point-cut tips instead of a blunt or stepped edge. See thin_tips_group()."""
+    length: point-cut tips instead of a blunt or stepped edge. See thin_tips_group(). On a 12 cm fringe,
+    amount 0.3 / bias 3 changed nothing you could see; 0.4 / 1.5 softens the edge; 0.6 / 1.2 is wispy."""
     md = ob.modifiers.get("Thin Tips") or _modifier(ob, thin_tips_group(), {}, name="Thin Tips")
     for k, v in (("Amount", amount), ("Bias", bias), ("Seed", seed)):
         ident = next(i.identifier for i in md.node_group.interface.items_tree
