@@ -362,7 +362,7 @@ Then check it in detail:
 ## 6. Convert
 ```python
 hs.to_cap(cap, "HairShapes")                  # every lock rooted on the cap
-hs.preview("HairShapes", on=False)            # always: the conversion reads bare curves
+hs.preview("HairShapes", on=False)            # tubes off (the hair ignores them, but they hide it)
 bpy.data.collections["HairShapes"].hide_render = True
 mat = hs.hair_material("M_Hair", ((0.0, root_rgb), (0.6, mid_rgb), (1.0, tip_rgb)))   # root 0 -> tip 1
 main = hs.hair("Hair", material=mat, parent=head, cap=cap)
@@ -494,6 +494,14 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
     map spaces clumps by root, and a lock that fans out from a narrow parting then becomes one clump.
     `thin_tips(..., clump_amount=)` then gives each clump its own length. For long, sparse locks, use
     few children (about 6–15), big clumps, and per-clump lengths.
+  - Points per Guide (24 by default) must follow the lock's bends: roughly a point every 1–2 mm
+    where it turns sharply. Braid cards that weave over and under every few millimetres need 100+
+    (120 for 14 cm cards). With 24 the strands cut straight across the weave, and the braid reads as
+    stacked blocks. Lower the children to keep the points down.
+  - Tubes On draws each curve lock's tube with a modifier (`AO Lock Tube`, marked `hs_preview`), and
+    the conversion drops those tubes. Before 1.0.3, tubes were a bevel that turned the lock into a
+    mesh, and live hair from those locks went to zero strands. `preview()` and the add-on's Tubes button
+    switch old bevel tubes over.
 - **Hand the .blend over ready to open:** a person finishes the hair in it.
   - Save the render lights and world in it, in a Lights collection, rather than adding them only
     in a render script.

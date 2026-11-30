@@ -825,17 +825,65 @@ def stack(order, surface, gap=0.001, ramp=0.015, reach=0.003, cap=0.008, spread=
     return result
 
 
+TUBE = "AO Lock Tube"
+PREVIEW_ATTR = "hs_preview"  # marks a tube drawn only to show a lock; the conversion drops it
+
+
+def tube_group():
+    """A curve lock shown as a tube of its radius, the curve itself kept: Curve to Mesh beside the
+    original curve, the tube marked hs_preview so the hair (which reads the locks live) ignores it.
+    A bevel would turn the lock into a mesh, and live hair made from it would lose every strand."""
+    ng = bpy.data.node_groups.get(TUBE)
+    if ng:
+        return ng
+    ng = bpy.data.node_groups.new(TUBE, "GeometryNodeTree")
+    ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes.new, ng.links.new
+    gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+    circ = N("GeometryNodeCurvePrimitiveCircle")
+    circ.mode = "RADIUS"
+    _in(circ, "Resolution").default_value = 12
+    _in(circ, "Radius").default_value = 1.0
+    tube = N("GeometryNodeCurveToMesh")
+    L(gin.outputs[0], _in(tube, "Curve"))
+    L(_out(circ, "Curve"), _in(tube, "Profile Curve"))
+    L(N("GeometryNodeInputRadius").outputs[0], _in(tube, "Scale"))
+    _in(tube, "Fill Caps").default_value = True
+    mark = N("GeometryNodeStoreNamedAttribute")
+    mark.data_type, mark.domain = "BOOLEAN", "POINT"
+    _in(mark, "Name").default_value = PREVIEW_ATTR
+    _in(mark, "Value").default_value = True
+    L(tube.outputs[0], _in(mark, "Geometry"))
+    join = N("GeometryNodeJoinGeometry")
+    L(gin.outputs[0], join.inputs[0])
+    L(mark.outputs[0], join.inputs[0])
+    L(join.outputs[0], gout.inputs[0])
+    return ng
+
+
+def _tubes_on(collection):
+    return any(o.type == "CURVE" and ("Lock Tube" in o.modifiers or o.data.bevel_depth > 0)
+               for o in bpy.data.collections[collection].all_objects)
+
+
 def preview(collection=SHAPES, on=True, material=None):
-    """Show curve locks as tubes of their radius (for blockout renders), or turn that off. Always off
-    before hair(): the conversion reads the bare curves. Locks made as meshes (slabs) show as wireframe
-    when off, so the hair inside them can be seen; that changes only how they're drawn."""
+    """Show curve locks as tubes of their radius (for blockout renders), or turn that off. The tube is
+    a modifier beside the curve (see tube_group), so live hair keeps working with tubes on. Locks made
+    as meshes (slabs) show as wireframe when off, so the hair inside them can be seen; that changes only
+    how they're drawn."""
     for ob in bpy.data.collections[collection].all_objects:
         if ob.type == "MESH":
             ob.display_type = "TEXTURED" if on else "WIRE"
         if ob.type == "CURVE":
-            ob.data.bevel_depth = 1.0 if on else 0.0  # the point radius scales the bevel
-            ob.data.bevel_resolution = 4
-            ob.data.use_fill_caps = on
+            ob.data.bevel_depth = 0.0  # tubes from a bevel (older files) made the lock a mesh
+            ob.data.use_fill_caps = False
+            md = ob.modifiers.get("Lock Tube")
+            if on and md is None:
+                md = ob.modifiers.new("Lock Tube", "NODES")
+                md.node_group = tube_group()
+            elif not on and md is not None:
+                ob.modifiers.remove(md)
             if material and on and not ob.data.materials:
                 ob.data.materials.append(material)
             if not on:
@@ -855,6 +903,27 @@ def _out(node, name, i=0):
     return found[i]
 
 
+def _drop_previews(ng):
+    """Between Separate Components' Mesh and the mesh-lock join: delete the preview tubes (hs_preview), so
+    a lock shown as a tube still converts from its curve. Patches a group from an older file in place."""
+    if "Drop Previews" in ng.nodes:
+        return ng
+    sep = next(n for n in ng.nodes if n.bl_idname == "GeometryNodeSeparateComponents")
+    link = next(l for l in ng.links if l.from_node == sep and l.from_socket.name == "Mesh")
+    to = link.to_socket
+    ng.links.remove(link)
+    attr = ng.nodes.new("GeometryNodeInputNamedAttribute")
+    attr.data_type = "BOOLEAN"
+    _in(attr, "Name").default_value = PREVIEW_ATTR
+    drop = ng.nodes.new("GeometryNodeDeleteGeometry")
+    drop.name = "Drop Previews"
+    drop.domain = "POINT"
+    ng.links.new(_out(sep, "Mesh"), _in(drop, "Geometry"))
+    ng.links.new(_out(attr, "Attribute"), _in(drop, "Selection"))
+    ng.links.new(drop.outputs[0], to)
+    return ng
+
+
 def core_group():
     """The node group that turns a collection of locks into guide hairs, built from scratch:
     curves -> resample -> mark the start ring -> tube mesh (Curve Circle profile, Scale = radius) ->
@@ -863,7 +932,7 @@ def core_group():
     running across the hair), Mesh to Curve, and reverse any strand that doesn't start at its root.
     The lock centre lines join the result, so a lock is filled, not hollow."""
     if CORE in bpy.data.node_groups:
-        return bpy.data.node_groups[CORE]
+        return _drop_previews(bpy.data.node_groups[CORE])
     ng = bpy.data.node_groups.new(CORE, "GeometryNodeTree")
     io = ng.interface
     io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
@@ -942,6 +1011,7 @@ def core_group():
     join_mesh = N("GeometryNodeJoinGeometry")
     L(crease.outputs[0], join_mesh.inputs[0])
     L(_out(sep, "Mesh"), join_mesh.inputs[0])
+    _drop_previews(ng)
 
     # mesh -> strands: hops from the creased root, keep the edges that run along the hair
     ca = N("GeometryNodeInputNamedAttribute")
@@ -1979,7 +2049,7 @@ def look(cams, out, collection=SHAPES, hair_objects=None, cap=None, head=None, c
     The temporary hair is removed again, and the tubes' preview is left as it was.
     Returns {"pictures": {camera: path}, "coverage": ...}."""
     os.makedirs(out, exist_ok=True)
-    shown = [o for o in bpy.data.collections[collection].all_objects if o.type == "CURVE" and o.data.bevel_depth > 0]
+    shown = _tubes_on(collection)
     tmp = None
     if hair_objects is None:
         if shown:
