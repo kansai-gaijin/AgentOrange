@@ -483,6 +483,12 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   - The sidebar (N) gets a Hair tab with tubes on and off, Hide (the shapes), Stack Sections, Convert Section (with its
     settings in the redo panel), Bake Guides, Bake Strands, Unbake, Follow Head and Export Groom.
   - Sections stack in their collection order, the first nearest the scalp.
+  - One section is one hair object with one set of settings. So when a person brings in their own
+    shapes as several objects (cards from a hair-card app, say), give each object its own section
+    collection and its own hair object, so each can be tuned on its own. Don't convert them as one.
+  - Imported hair cards: crease each card's root end. A card app usually puts the root at the top of
+    the card's UVs (V = 1), so use that, not distance to the scalp: hair lying on the head has both
+    ends near it.
 - **Hand the .blend over ready to open:** a person finishes the hair in it.
   - Save the render lights and world in it, in a Lights collection, rather than adding them only
     in a render script.
