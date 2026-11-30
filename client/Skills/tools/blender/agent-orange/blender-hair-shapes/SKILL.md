@@ -489,6 +489,11 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   - Imported hair cards: crease each card's root end. A card app usually puts the root at the top of
     the card's UVs (V = 1), so use that, not distance to the scalp: hair lying on the head has both
     ends near it.
+  - A mesh lock gives a guide per lengthwise edge, a millimetre or two apart, so its clumps (one per
+    guide) are tiny. For bigger clumps use `big_clumps(hair, size)`. The Clump modifier's own guide
+    map spaces clumps by root, and a lock that fans out from a narrow parting then becomes one clump.
+    `thin_tips(..., clump_amount=)` then gives each clump its own length. For long, sparse locks, use
+    few children (about 6–15), big clumps, and per-clump lengths.
 - **Hand the .blend over ready to open:** a person finishes the hair in it.
   - Save the render lights and world in it, in a Lights collection, rather than adding them only
     in a render script.
