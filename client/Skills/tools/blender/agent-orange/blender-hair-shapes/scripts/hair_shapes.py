@@ -16,6 +16,7 @@ Hair:
   strays(name, collection, ...)      a sparse second layer of loose hairs that leave the flow
   baby_hair(name, surface, hairline_points, ...)   short fine hairs along a hairline
   thin_tips(hair, amount, bias)      point-cut tips: random lengths, most near full, to soften a blunt edge
+  big_clumps(hair, size)             clumps of many strands about `size` across (thin_tips clump_amount: per-clump lengths)
   hair_material(name, stops)         Principled Hair, one colour or a root-to-tip gradient, plus an EEVEE output
   eevee_branch(mat)                  gives an existing hair material its EEVEE output (EEVEE can't draw hair BSDFs)
 Match the references (hair_match.py):
@@ -1428,15 +1429,21 @@ def baby_hair(name, surface, hairline_points, band=0.008, length=0.012, density=
 
 
 THIN = "HS Thin Tips"
+CLUMP_ATTR = "hs_clump"  # which clump a strand is in, written by big_clumps()
 
 
 def thin_tips_group():
     """Point-cut tips: every strand is shortened by a random share of its length, skewed so most stay
-    near full length and a few are cut a lot (cut = Amount x random^Bias). It breaks up a blunt or
-    stepped edge (the flat ends of cards, say) without thinning the whole lock like an even random trim."""
-    if THIN in bpy.data.node_groups:
-        return bpy.data.node_groups[THIN]
-    ng = bpy.data.node_groups.new(THIN, "GeometryNodeTree")
+    near full length and a few are cut a lot (Amount x random^Bias). It breaks up a blunt or stepped edge
+    (the flat ends of cards, say) without thinning the whole lock like an even random trim. Clump Amount
+    adds a cut shared by every strand of a clump (the hs_clump attribute big_clumps() writes), so whole
+    clumps end at different lengths. An older copy in the file is rebuilt in place."""
+    ng = bpy.data.node_groups.get(THIN)
+    if ng and any(getattr(i, "name", "") == "Clump Amount" for i in ng.interface.items_tree):
+        return ng
+    ng = ng or bpy.data.node_groups.new(THIN, "GeometryNodeTree")
+    ng.interface.clear()
+    ng.nodes.clear()
     io = ng.interface
     io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     s = io.new_socket("Amount", in_out="INPUT", socket_type="NodeSocketFloat")
@@ -1445,44 +1452,160 @@ def thin_tips_group():
     s = io.new_socket("Bias", in_out="INPUT", socket_type="NodeSocketFloat")
     s.default_value, s.min_value, s.max_value = 1.5, 1.0, 10.0
     s.description = "1 cuts strands by any amount evenly; higher keeps more of them near full length"
+    s = io.new_socket("Clump Amount", in_out="INPUT", socket_type="NodeSocketFloat")
+    s.default_value, s.min_value, s.max_value = 0.0, 0.0, 1.0
+    s.description = "The most a whole clump is cut, as a share of its length (needs big_clumps' hs_clump)"
     io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
     io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     N, L = ng.nodes.new, ng.links.new
     gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+
+    def math(op, a, b):
+        n = N("ShaderNodeMath")
+        n.operation = op
+        for sock, v in zip(n.inputs, (a, b)):
+            if isinstance(v, (int, float)):
+                sock.default_value = v
+            else:
+                L(v, sock)
+        return n.outputs[0]
+
+    # per strand
     rnd = N("FunctionNodeRandomValue")
     rnd.data_type = "FLOAT"
     L(_out(gin, "Seed"), _in(rnd, "Seed"))
-    powr = N("ShaderNodeMath")
-    powr.operation = "POWER"
-    L(_out(rnd, "Value"), powr.inputs[0])
-    L(_out(gin, "Bias"), powr.inputs[1])
-    cut = N("ShaderNodeMath")
-    cut.operation = "MULTIPLY"
-    L(powr.outputs[0], cut.inputs[0])
-    L(_out(gin, "Amount"), cut.inputs[1])
-    end = N("ShaderNodeMath")
-    end.operation = "SUBTRACT"
-    end.inputs[0].default_value = 1.0
-    L(cut.outputs[0], end.inputs[1])
+    strand_cut = math("MULTIPLY", math("POWER", _out(rnd, "Value"), _out(gin, "Bias")), _out(gin, "Amount"))
+    # per clump: the random value seeded by the clump's number (each strand its own number without clumps)
+    attr = N("GeometryNodeInputNamedAttribute")
+    attr.data_type = "INT"
+    _in(attr, "Name").default_value = CLUMP_ATTR
+    idx = N("GeometryNodeInputIndex")
+    pick = N("GeometryNodeSwitch")
+    pick.input_type = "INT"
+    L(_out(attr, "Exists"), _in(pick, "Switch"))
+    L(idx.outputs[0], _in(pick, "False"))
+    L(_out(attr, "Attribute"), _in(pick, "True"))
+    crnd = N("FunctionNodeRandomValue")
+    crnd.data_type = "FLOAT"
+    L(pick.outputs[0], _in(crnd, "ID"))
+    L(math("ADD", _out(gin, "Seed"), 101), _in(crnd, "Seed"))
+    clump_cut = math("MULTIPLY", _out(crnd, "Value"), _out(gin, "Clump Amount"))
+    # keep at least 5% of every strand
+    end = math("MAXIMUM", math("SUBTRACT", 1.0, math("ADD", strand_cut, clump_cut)), 0.05)
     trim = N("GeometryNodeTrimCurve")
     L(_out(gin, "Geometry"), _in(trim, "Curve"))
-    L(end.outputs[0], _in(trim, "End"))  # the factor End: a curve-domain field, one value per strand
+    L(end, _in(trim, "End"))  # the factor End: a curve-domain field, one value per strand
     L(trim.outputs[0], gout.inputs[0])
     return ng
 
 
-def thin_tips(ob, amount=0.4, bias=1.5, seed=0):
-    """Adds (or updates) a Thin Tips modifier on live hair, right after its Trim, so each strand ends at its own
-    length: point-cut tips instead of a blunt or stepped edge. See thin_tips_group(). On a 12 cm fringe,
-    amount 0.3 / bias 3 changed nothing you could see; 0.4 / 1.5 softens the edge; 0.6 / 1.2 is wispy."""
-    md = ob.modifiers.get("Thin Tips") or _modifier(ob, thin_tips_group(), {}, name="Thin Tips")
-    for k, v in (("Amount", amount), ("Bias", bias), ("Seed", seed)):
+def _set_inputs(md, vals):
+    for k, v in vals.items():
         ident = next(i.identifier for i in md.node_group.interface.items_tree
                      if getattr(i, "in_out", "") == "INPUT" and i.name == k)
         getattr(md.properties.inputs, ident).value = v
+
+
+def thin_tips(ob, amount=0.4, bias=1.5, clump_amount=0.0, seed=0):
+    """Adds (or updates) a Thin Tips modifier on live hair, right after its Trim, so each strand ends at its own
+    length: point-cut tips instead of a blunt or stepped edge. See thin_tips_group(). On a 12 cm fringe,
+    amount 0.3 / bias 3 changed nothing you could see; 0.4 / 1.5 softens the edge; 0.6 / 1.2 is wispy.
+    clump_amount (after big_clumps) gives each clump its own length too."""
+    group = thin_tips_group()
+    md = ob.modifiers.get("Thin Tips") or _modifier(ob, group, {}, name="Thin Tips")
+    md.node_group = group
+    _set_inputs(md, {"Amount": amount, "Bias": bias, "Clump Amount": clump_amount, "Seed": seed})
     names = [m.name for m in ob.modifiers]
     if "Trim Hair Curves" in names:
         ob.modifiers.move(names.index("Thin Tips"), names.index("Trim Hair Curves") + 1)
+    return md
+
+
+CLUMP_MAP = "HS Clump Map"
+
+
+def clump_map_group():
+    """Which clump each strand is in, by where the strand is part way down (Along, 0 root .. 1 tip), not
+    by its root: the bundled Clump picks clump centres by root distance, and a lock that grows from a
+    narrow parting and fans out (a side lock from a card, say) then becomes one clump. Strands whose point
+    at Along falls in the same Size cube share a clump; its centre is the lowest-numbered strand there.
+    Writes hs_clump (the centre's index) on each strand, for Clump's Guide Index and thin_tips."""
+    ng = bpy.data.node_groups.get(CLUMP_MAP)
+    if ng:
+        return ng
+    ng = bpy.data.node_groups.new(CLUMP_MAP, "GeometryNodeTree")
+    io = ng.interface
+    io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    s = io.new_socket("Size", in_out="INPUT", socket_type="NodeSocketFloat")
+    s.default_value, s.min_value, s.subtype = 0.012, 0.0005, "DISTANCE"
+    s.description = "How big a clump is: strands within about this distance of each other clump together"
+    s = io.new_socket("Along", in_out="INPUT", socket_type="NodeSocketFloat")
+    s.default_value, s.min_value, s.max_value = 0.6, 0.0, 1.0
+    s.description = "Where along the strands (0 root, 1 tip) they are grouped"
+    s = io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
+    s.description = "Shifts the grid, for different clumps"
+    io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes.new, ng.links.new
+    gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+    idx = N("GeometryNodeInputIndex")
+    samp = N("GeometryNodeSampleCurve")
+    L(_out(gin, "Geometry"), _in(samp, "Curves"))
+    L(_out(gin, "Along"), _in(samp, "Factor"))
+    L(idx.outputs[0], _in(samp, "Curve Index"))
+    # grid cell of that point, shifted by the seed
+    shift = N("FunctionNodeRandomValue")
+    shift.data_type = "FLOAT_VECTOR"
+    _in(shift, "Max").default_value = (1.0, 1.0, 1.0)
+    _in(shift, "ID").default_value = 0
+    L(_out(gin, "Seed"), _in(shift, "Seed"))
+    scale = N("ShaderNodeVectorMath")
+    scale.operation = "DIVIDE"
+    L(_out(samp, "Position"), scale.inputs[0])
+    size3 = N("ShaderNodeCombineXYZ")
+    for k in ("X", "Y", "Z"):
+        L(_out(gin, "Size"), size3.inputs[k])
+    L(size3.outputs[0], scale.inputs[1])
+    add = N("ShaderNodeVectorMath")
+    add.operation = "ADD"
+    L(scale.outputs[0], add.inputs[0])
+    L(_out(shift, "Value"), add.inputs[1])
+    floor = N("ShaderNodeVectorMath")
+    floor.operation = "FLOOR"
+    L(add.outputs[0], floor.inputs[0])
+    cell = N("FunctionNodeHashValue")
+    cell.data_type = "VECTOR"
+    L(floor.outputs[0], _in(cell, "Value"))
+    first = N("GeometryNodeFieldMinAndMax")
+    first.data_type, first.domain = "INT", "CURVE"
+    L(idx.outputs[0], _in(first, "Value"))
+    L(_out(cell, "Hash"), _in(first, "Group ID"))
+    store = N("GeometryNodeStoreNamedAttribute")
+    store.data_type, store.domain = "INT", "CURVE"
+    _in(store, "Name").default_value = CLUMP_ATTR
+    L(_out(gin, "Geometry"), _in(store, "Geometry"))
+    L(_out(first, "Min"), _in(store, "Value"))
+    L(store.outputs[0], gout.inputs[0])
+    return ng
+
+
+def big_clumps(ob, size=0.012, factor=0.7, shape=0.3, along=0.6, seed=0):
+    """Clumps of many strands instead of one per guide (for a mesh lock the guides sit a millimetre or two
+    apart, so the usual clumps are tiny): a Clump Map modifier groups strands about `size` apart by
+    where they are part way down (see clump_map_group), and the Clump modifier pulls each group to its
+    centre strand. The groups (hs_clump) also give thin_tips' Clump Amount a length per clump."""
+    cm = ob.modifiers.get("Clump Map") or _modifier(ob, clump_map_group(), {}, name="Clump Map")
+    _set_inputs(cm, {"Size": size, "Along": along, "Seed": seed})
+    names = [m.name for m in ob.modifiers]
+    ob.modifiers.move(names.index("Clump Map"), names.index("Clump Hair Curves"))
+    md = ob.modifiers["Clump Hair Curves"]
+    _set_inputs(md, {"Factor": factor, "Shape": shape, "Existing Guide Map": False})
+    for it in md.node_group.interface.items_tree:
+        if getattr(it, "in_out", "") == "INPUT" and it.name == "Guide Index":
+            sock = getattr(md.properties.inputs, it.identifier)
+            sock.type, sock.attribute_name = "ATTRIBUTE", CLUMP_ATTR
+        if getattr(it, "in_out", "") == "OUTPUT" and it.name == "Guide Index":
+            getattr(md.properties.outputs, it.identifier).attribute_name = ""
+    md.show_viewport = True
     return md
 
 
