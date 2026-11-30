@@ -188,6 +188,23 @@ class HS_OT_cards(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class HS_OT_flip_roots(bpy.types.Operator):
+    """Hair growing from the wrong end of some cards? Select their card objects: every card in them swaps
+    its root and tip (the hair follows)"""
+    bl_idname = "hair_shapes.flip_roots"
+    bl_label = "Flip Roots"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return any(o.type == "MESH" for o in context.selected_objects)
+
+    def execute(self, context):
+        n = sum(hs.flip_card_roots(o) for o in context.selected_objects if o.type == "MESH")
+        self.report({"INFO"}, f"{n} cards flipped")
+        return {"FINISHED"}
+
+
 class _Bake:
     bl_options = {"REGISTER", "UNDO"}
 
@@ -317,7 +334,9 @@ class HS_PT_panel(bpy.types.Panel):
         box = lay.box()
         box.label(text="Convert")
         box.operator("hair_shapes.convert")
-        box.operator("hair_shapes.cards")
+        row = box.row(align=True)
+        row.operator("hair_shapes.cards")
+        row.operator("hair_shapes.flip_roots")
         box = lay.box()
         box.label(text="Bake")
         box.operator("hair_shapes.bake_guides")
@@ -330,7 +349,7 @@ class HS_PT_panel(bpy.types.Panel):
         box.operator("hair_shapes.export_groom")
 
 
-CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_convert, HS_OT_cards, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
+CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_game_budget, HS_OT_export_groom, HS_PT_panel)
 
 

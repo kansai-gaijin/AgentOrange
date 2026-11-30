@@ -10,6 +10,7 @@ Blockout (all in one collection, HairShapes by default):
   strip(name, ...)                   a mesh strip with its root edge creased, for mesh-made hair
   cards_to_sections(objects)         hair cards from a card app: roots creased, a section each; a re-import
                                      replaces the old cards' mesh so the hair and its settings stay
+  flip_card_roots(ob)                swaps root and tip on every card of an object (UVs running the other way)
   stack(order, surface)              layers the sections, each lifted clear of those under it
   preview(collection, on)            shows the locks as tubes for blockout renders; off before hair()
 Hair:
@@ -1633,12 +1634,29 @@ def _card_sides(island):
                 return sides
 
 
+def _card_ends(sides, uv):
+    """A card's two ends (indices into sides), root first. With UVs the ends are the sides along which
+    V stays constant (V runs root to tip), the root the one with the higher V; without, the two shorter
+    sides, the root the one with the lower vertex numbers. Shortest sides alone fail on square grids and
+    on cards wider than they are long."""
+    def vs(i):
+        return {u for e in sides[i] for u in e.verts}
+    if uv is not None:
+        def vrange(i):
+            v = [l[uv].uv[1] for u in vs(i) for l in u.link_loops]
+            return max(v) - min(v), sum(v) / len(v)
+        stats = {i: vrange(i) for i in range(4)}
+        ends = sorted(range(4), key=lambda i: stats[i][0])[:2]
+        return sorted(ends, key=lambda i: -stats[i][1])
+    ends = sorted(range(4), key=lambda i: len(sides[i]))[:2]
+    return sorted(ends, key=lambda i: min(u.index for u in vs(i)))
+
+
 def crease_card_roots(ob):
     """Creases each card's root end (crease_edge = 1) so it converts with hair(). A card is a quad grid; its
-    ends are the two short sides, and the root is the end at the top of its UVs (V = 1), as card apps
-    lay cards out (distance to the scalp can't tell: hair lying on the head has both ends near it).
-    Without UVs it takes the end with the lowest vertex numbers, which card apps write first.
-    Returns (cards, skipped)."""
+    ends are the sides along which V stays constant, and the root is the end at the top of its UVs (V = 1),
+    as card apps lay cards out (distance to the scalp can't tell: hair lying on the head has both ends
+    near it). See _card_ends. Returns (cards, skipped)."""
     import bmesh
     bm = bmesh.new()
     bm.from_mesh(ob.data)
@@ -1652,15 +1670,7 @@ def crease_card_roots(ob):
         if not sides:
             skipped += 1
             continue
-        ends = sorted(range(4), key=lambda i: len(sides[i]))[:2]
-
-        def score(i):
-            vs = {u for e in sides[i] for u in e.verts}
-            if uv is not None:
-                us = [l[uv].uv[1] for u in vs for l in u.link_loops]
-                return sum(us) / len(us)
-            return -min(u.index for u in vs)
-        root = max(ends, key=score)
+        root = _card_ends(sides, uv)[0]
         for e in sides[root]:
             e[layer] = 1.0
         cards += 1
@@ -1670,17 +1680,49 @@ def crease_card_roots(ob):
     return cards, skipped
 
 
+def flip_card_roots(ob):
+    """Swaps each card's root and tip (the creased end) on a card object, for cards whose UVs run the
+    other way (crease_card_roots takes the end at the top of the UVs). Live hair follows. Returns the
+    number of cards flipped."""
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    layer = bm.edges.layers.float.get("crease_edge") or bm.edges.layers.float.new("crease_edge")
+    uv = bm.loops.layers.uv.active
+    n = 0
+    for isl in _card_islands(bm):
+        sides = _card_sides(isl)
+        if not sides:
+            continue
+        ends = _card_ends(sides, uv)
+        was = [i for i in ends if sides[i] and all(e[layer] > 0.5 for e in sides[i])]
+        new = ends[1] if was == [ends[0]] else ends[0]   # the other end; from anything else, the usual root
+        for i in range(4):
+            for e in sides[i]:
+                e[layer] = 1.0 if i == new else 0.0
+        n += 1
+    bm.to_mesh(ob.data)
+    ob.data.update()
+    bm.free()
+    for h in bpy.data.objects:
+        if h.type == "CURVES":
+            h.update_tag()
+    return n
+
+
 def card_points(ob):
     """Points per guide for a card mesh: about one for every three rows along its cards (24 at least, 200
     at most), so woven braid cards keep their over-under and straight cards stay light."""
     import bmesh
     bm = bmesh.new()
     bm.from_mesh(ob.data)
+    uv = bm.loops.layers.uv.active
     rows = 0
     for isl in _card_islands(bm):
         sides = _card_sides(isl)
         if sides:
-            rows = max(rows, max(len(s) for s in sides))
+            ends = set(_card_ends(sides, uv))
+            rows = max(rows, max(len(s) for i, s in enumerate(sides) if i not in ends))   # along the card
     bm.free()
     return int(min(200, max(24, rows / 3)))
 
