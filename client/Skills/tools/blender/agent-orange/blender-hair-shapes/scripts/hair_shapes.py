@@ -15,6 +15,7 @@ Hair:
                                      tapered tips, frizz and noise, each a live modifier
   strays(name, collection, ...)      a sparse second layer of loose hairs that leave the flow
   baby_hair(name, surface, hairline_points, ...)   short fine hairs along a hairline
+  thin_tips(hair, amount, bias)      point-cut tips: random lengths, most near full, to soften a blunt edge
   hair_material(name, stops)         Principled Hair, one colour or a root-to-tip gradient, plus an EEVEE output
   eevee_branch(mat)                  gives an existing hair material its EEVEE output (EEVEE can't draw hair BSDFs)
 Match the references (hair_match.py):
@@ -1424,6 +1425,64 @@ def baby_hair(name, surface, hairline_points, band=0.008, length=0.012, density=
     if material:
         ob.data.materials.append(material)
     return ob
+
+
+THIN = "HS Thin Tips"
+
+
+def thin_tips_group():
+    """Point-cut tips: every strand is shortened by a random share of its length, skewed so most stay
+    near full length and a few are cut a lot (cut = Amount x random^Bias). It breaks up a blunt or
+    stepped edge (the flat ends of cards, say) without thinning the whole lock like an even random trim."""
+    if THIN in bpy.data.node_groups:
+        return bpy.data.node_groups[THIN]
+    ng = bpy.data.node_groups.new(THIN, "GeometryNodeTree")
+    io = ng.interface
+    io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    s = io.new_socket("Amount", in_out="INPUT", socket_type="NodeSocketFloat")
+    s.default_value, s.min_value, s.max_value = 0.3, 0.0, 1.0
+    s.description = "The most a strand is cut, as a share of its length"
+    s = io.new_socket("Bias", in_out="INPUT", socket_type="NodeSocketFloat")
+    s.default_value, s.min_value, s.max_value = 3.0, 1.0, 10.0
+    s.description = "1 cuts strands by any amount evenly; higher keeps more of them near full length"
+    io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
+    io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes.new, ng.links.new
+    gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+    rnd = N("FunctionNodeRandomValue")
+    rnd.data_type = "FLOAT"
+    L(_out(gin, "Seed"), _in(rnd, "Seed"))
+    powr = N("ShaderNodeMath")
+    powr.operation = "POWER"
+    L(_out(rnd, "Value"), powr.inputs[0])
+    L(_out(gin, "Bias"), powr.inputs[1])
+    cut = N("ShaderNodeMath")
+    cut.operation = "MULTIPLY"
+    L(powr.outputs[0], cut.inputs[0])
+    L(_out(gin, "Amount"), cut.inputs[1])
+    end = N("ShaderNodeMath")
+    end.operation = "SUBTRACT"
+    end.inputs[0].default_value = 1.0
+    L(cut.outputs[0], end.inputs[1])
+    trim = N("GeometryNodeTrimCurve")
+    L(_out(gin, "Geometry"), _in(trim, "Curve"))
+    L(end.outputs[0], _in(trim, "End"))  # the factor End: a curve-domain field, one value per strand
+    L(trim.outputs[0], gout.inputs[0])
+    return ng
+
+
+def thin_tips(ob, amount=0.3, bias=3.0, seed=0):
+    """Adds (or updates) a Thin Tips modifier on live hair, right after its Trim, so each strand ends at its own
+    length: point-cut tips instead of a blunt or stepped edge. See thin_tips_group()."""
+    md = ob.modifiers.get("Thin Tips") or _modifier(ob, thin_tips_group(), {}, name="Thin Tips")
+    for k, v in (("Amount", amount), ("Bias", bias), ("Seed", seed)):
+        ident = next(i.identifier for i in md.node_group.interface.items_tree
+                     if getattr(i, "in_out", "") == "INPUT" and i.name == k)
+        getattr(md.properties.inputs, ident).value = v
+    names = [m.name for m in ob.modifiers]
+    if "Trim Hair Curves" in names:
+        ob.modifiers.move(names.index("Thin Tips"), names.index("Trim Hair Curves") + 1)
+    return md
 
 
 def hair_material(name, stops=((0.0, (0.012, 0.010, 0.010)),), roughness=0.3, radial_roughness=0.3, coat=0.0):
