@@ -493,9 +493,10 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
     same button swaps the new mesh into the old section, so the hair and all its settings stay.
   - Imported hair cards: crease each card's root end. A card app usually puts the root at the top of
     the card's UVs (V = 1), so use that, not distance to the scalp: hair lying on the head has both
-    ends near it. Not always, though: some cards (short side pieces whose UVs run 0.5 to 1) have
-    their root at the other end. Check each converted piece. **Flip Roots** (`flip_card_roots`) swaps
-    every card in the selected objects.
+    ends near it. Find a card's ends from the UVs too: they're the sides along which V stays
+    constant. The two shortest sides fail on square grids and on short, wide cards, where the crease
+    then lands on a long side edge. Check each converted piece. **Flip Roots** (`flip_card_roots`)
+    swaps root and tip on every card in the selected objects.
   - A mesh lock gives a guide per lengthwise edge, a millimetre or two apart, so its clumps (one per
     guide) are tiny. For bigger clumps use `big_clumps(hair, size)`. The Clump modifier's own guide
     map spaces clumps by root, and a lock that fans out from a narrow parting then becomes one clump.
