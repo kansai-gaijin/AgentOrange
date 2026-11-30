@@ -2,7 +2,8 @@
 the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
 
   Shapes     tubes on or off, stack the sections (the collection's children, the first nearest the scalp)
-  Convert    the active section collection to live hair, with its settings in the redo panel
+  Convert    the active section collection to live hair, with its settings in the redo panel;
+             Cards to Hair: imported hair cards, a section and hair each (a re-import keeps the hair)
   Bake       guides (comb them, the children stay live), strands (everything real), unbake
   Use        follow the head (cut-scenes in Blender), export a groom (.abc) for a game engine
 """
@@ -153,6 +154,40 @@ class HS_OT_convert(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class HS_OT_cards(bpy.types.Operator):
+    """Hair cards from a card app (select the imported card objects): creases each card's root, gives each
+    object its own section and converts it. An object you bring in again (same name or name.001) replaces
+    the old cards' mesh instead, so its hair, and every setting you changed on it, stays"""
+    bl_idname = "hair_shapes.cards"
+    bl_label = "Cards to Hair"
+    bl_options = {"REGISTER", "UNDO"}
+    children: IntProperty(name="Children per guide", default=20, min=0, max=400,
+                          description="For new sections (a card already gives a guide per lengthwise edge)")
+    strays: BoolProperty(name="Add strays", default=True)
+
+    @classmethod
+    def poll(cls, context):
+        return any(o.type == "MESH" for o in context.selected_objects)
+
+    def execute(self, context):
+        coll = _shapes(context)
+        res = hs.cards_to_sections(context.selected_objects, shapes=coll.name if coll else hs.SHAPES)
+        surf, mat = _surface(context), context.scene.hs_material
+        made = []
+        for section, how, points in res:
+            if how != "new":
+                continue
+            ob = hs.hair(f"Hair {section}", section, points=points, children=self.children, material=mat,
+                         parent=surf, viewport=context.scene.hs_viewport, cap=context.scene.hs_cap)
+            if self.strays:
+                hs.strays(f"Strays {section}", section, material=mat, parent=surf, cap=context.scene.hs_cap)
+            bpy.data.collections[section].hide_render = True
+            made.append(ob.name)
+        upd = [s for s, how, _ in res if how == "updated"]
+        self.report({"INFO"}, f"New: {', '.join(made) or 'none'}; updated: {', '.join(upd) or 'none'}")
+        return {"FINISHED"}
+
+
 class _Bake:
     bl_options = {"REGISTER", "UNDO"}
 
@@ -282,6 +317,7 @@ class HS_PT_panel(bpy.types.Panel):
         box = lay.box()
         box.label(text="Convert")
         box.operator("hair_shapes.convert")
+        box.operator("hair_shapes.cards")
         box = lay.box()
         box.label(text="Bake")
         box.operator("hair_shapes.bake_guides")
@@ -294,7 +330,7 @@ class HS_PT_panel(bpy.types.Panel):
         box.operator("hair_shapes.export_groom")
 
 
-CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_convert, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
+CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_convert, HS_OT_cards, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_game_budget, HS_OT_export_groom, HS_PT_panel)
 
 

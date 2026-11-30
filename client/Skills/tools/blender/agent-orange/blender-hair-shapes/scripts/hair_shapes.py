@@ -8,6 +8,8 @@ Blockout (all in one collection, HairShapes by default):
   on_surface(points, surface, lift)  pulls points onto a surface (a scalp) and lifts them off it
   tie(name, center, axis, radius)    an elastic: a small torus
   strip(name, ...)                   a mesh strip with its root edge creased, for mesh-made hair
+  cards_to_sections(objects)         hair cards from a card app: roots creased, a section each; a re-import
+                                     replaces the old cards' mesh so the hair and its settings stay
   stack(order, surface)              layers the sections, each lifted clear of those under it
   preview(collection, on)            shows the locks as tubes for blockout renders; off before hair()
 Hair:
@@ -1496,6 +1498,143 @@ def baby_hair(name, surface, hairline_points, band=0.008, length=0.012, density=
     if material:
         ob.data.materials.append(material)
     return ob
+
+
+# ---------------------------------------------------------------- hair cards from a card app
+
+def _card_islands(bm):
+    seen = set()
+    for v in bm.verts:
+        if v.index in seen:
+            continue
+        stack, isl = [v], []
+        seen.add(v.index)
+        while stack:
+            x = stack.pop()
+            isl.append(x)
+            for e in x.link_edges:
+                o = e.other_vert(x)
+                if o.index not in seen:
+                    seen.add(o.index)
+                    stack.append(o)
+        yield isl
+
+
+def _card_sides(island):
+    """A card's outline split at its four corners into four runs of boundary edges (None if not a grid)."""
+    corners = [v for v in island if v.is_boundary and len(v.link_edges) == 2]
+    if len(corners) != 4:
+        return None
+    start, cur, prev, run, sides = corners[0], corners[0], None, [], []
+    while True:
+        e = next(e for e in cur.link_edges if e.is_boundary and e.other_vert(cur) is not prev)
+        run.append(e)
+        prev, cur = cur, e.other_vert(cur)
+        if cur.is_boundary and len(cur.link_edges) == 2:
+            sides.append(run)
+            run = []
+            if cur is start:
+                return sides
+
+
+def crease_card_roots(ob):
+    """Creases each card's root end (crease_edge = 1) so it converts with hair(). A card is a quad grid; its
+    ends are the two short sides, and the root is the end at the top of its UVs (V = 1), as card apps
+    lay cards out (distance to the scalp can't tell: hair lying on the head has both ends near it).
+    Without UVs it takes the end with the lowest vertex numbers, which card apps write first.
+    Returns (cards, skipped)."""
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    layer = bm.edges.layers.float.get("crease_edge") or bm.edges.layers.float.new("crease_edge")
+    for e in bm.edges:
+        e[layer] = 0.0
+    uv = bm.loops.layers.uv.active
+    cards = skipped = 0
+    for isl in _card_islands(bm):
+        sides = _card_sides(isl)
+        if not sides:
+            skipped += 1
+            continue
+        ends = sorted(range(4), key=lambda i: len(sides[i]))[:2]
+
+        def score(i):
+            vs = {u for e in sides[i] for u in e.verts}
+            if uv is not None:
+                us = [l[uv].uv[1] for u in vs for l in u.link_loops]
+                return sum(us) / len(us)
+            return -min(u.index for u in vs)
+        root = max(ends, key=score)
+        for e in sides[root]:
+            e[layer] = 1.0
+        cards += 1
+    bm.to_mesh(ob.data)
+    ob.data.update()
+    bm.free()
+    return cards, skipped
+
+
+def card_points(ob):
+    """Points per guide for a card mesh: about one for every three rows along its cards (24 at least, 200
+    at most), so woven braid cards keep their over-under and straight cards stay light."""
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    rows = 0
+    for isl in _card_islands(bm):
+        sides = _card_sides(isl)
+        if sides:
+            rows = max(rows, max(len(s) for s in sides))
+    bm.free()
+    return int(min(200, max(24, rows / 3)))
+
+
+def _base_name(name):
+    import re
+    return re.sub(r"\.\d{3}$", "", name)
+
+
+def cards_to_sections(objects, shapes=SHAPES, prefix="Cards "):
+    """Hair cards made in a card app (each object a set of quad-grid cards), ready for hair():
+    - Creases each card's root (crease_card_roots).
+    - A card object brought in again (same name, or name.001) replaces the mesh of the one already in a
+      section, so that section's live hair, and every setting on it, follows the new cards. The new copy
+      is removed.
+    - Any other gets its own section collection (prefix + name) under `shapes`: one hair object per
+      card object, so each can be tuned on its own.
+    Returns [(section collection name, "updated" | "new", points per guide)]."""
+    root = bpy.data.collections.get(shapes)
+    if root is None:
+        root = bpy.data.collections.new(shapes)
+        bpy.context.scene.collection.children.link(root)
+    out = []
+    for ob in [o for o in objects if o.type == "MESH"]:
+        base = _base_name(ob.name)
+        old = next((o for c in root.children_recursive for o in c.objects
+                    if o.type == "MESH" and o is not ob and _base_name(o.name) == base), None)
+        crease_card_roots(ob)
+        if old is not None:
+            section = next(c for c in root.children_recursive if old.name in c.objects)
+            old_mesh, old.data = old.data, ob.data
+            old.matrix_world = ob.matrix_world.copy()
+            bpy.data.objects.remove(ob)
+            if old_mesh.users == 0:
+                bpy.data.meshes.remove(old_mesh)
+            for h in bpy.data.objects:
+                if h.type == "CURVES":
+                    h.update_tag()
+            out.append((section.name, "updated", card_points(old)))
+            continue
+        name = prefix + base
+        section = bpy.data.collections.get(name) or bpy.data.collections.new(name)
+        if section.name not in root.children:
+            root.children.link(section)
+        for c in list(ob.users_collection):
+            c.objects.unlink(ob)
+        section.objects.link(ob)
+        ob.display_type = "WIRE"
+        out.append((section.name, "new", card_points(ob)))
+    return out
 
 
 THIN = "HS Thin Tips"
