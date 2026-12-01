@@ -13,7 +13,7 @@ public sealed record AssetCheckItem(string Id, string Name, string Result, strin
 /// The last check of an asset's file, which Agent Orange ran itself, so an agent can't call an asset
 /// ready by eye. It's kept with the file's SHA-256, so a file changed since reads as not checked.
 /// </summary>
-public sealed record AssetCheck(string Path, long Size, string Sha256, DateTimeOffset At, string Tool, int Objects, int Triangles, double[]? Dimensions, List<AssetCheckItem> Checks)
+public sealed record AssetCheck(string Path, long Size, string Sha256, DateTimeOffset At, string Tool, int Objects, int Triangles, double[]? Dimensions, List<AssetCheckItem> Checks, string? About = null)
 {
     [JsonIgnore]
     public int Fails => Checks.Count(each => each.Result == "fail");
@@ -108,11 +108,9 @@ internal static class AssetChecks
     /// <summary>The whole check, a line per thing it looked at, for an agent.</summary>
     public static string Describe(AssetCheck check)
     {
-        var lines = new List<string>
-        {
-            $"{check.Path}: {check.Summary}. {check.Objects} {(check.Objects == 1 ? "object" : "objects")}, {check.Triangles:N0} triangles"
-                + (check.Dimensions is [var x, var y, var z] ? $", {x:0.###} × {y:0.###} × {z:0.###} m" : "") + $". Checked in {check.Tool}.",
-        };
+        var what = check.About ?? $"{check.Objects} {(check.Objects == 1 ? "object" : "objects")}, {check.Triangles:N0} triangles"
+            + (check.Dimensions is [var x, var y, var z] ? $", {x:0.###} × {y:0.###} × {z:0.###} m" : "");
+        var lines = new List<string> { $"{check.Path}: {check.Summary}. {what}. Checked {(check.Tool == "Agent Orange" ? "by Agent Orange" : $"in {check.Tool}")}." };
         foreach (var item in check.Checks.OrderBy(each => each.Result switch { "fail" => 0, "warn" => 1, "skipped" => 2, _ => 3 }))
         {
             var mark = item.Result switch { "fail" => "FAIL", "warn" => "warn", "skipped" => "skipped", _ => "pass" };

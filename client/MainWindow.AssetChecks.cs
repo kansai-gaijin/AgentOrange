@@ -14,11 +14,13 @@ public partial class MainWindow
         "Checks an asset's file and keeps the result with the asset, where the person sees it: Agent Orange runs the checks itself, in Blender with no window. "
         + "For 3D files (" + string.Join(", ", AssetChecks.BlenderEndings) + "): loose vertices and edges, faces with no area, edges with three or more faces, faces pointing inwards (problems), "
         + "and holes, pinched vertices, faces or parts through each other, floating parts, unapplied scale, missing UVs or materials and an odd size (warnings, which can be fine, such as holes in a leaf card). "
+        + "For sound files (" + string.Join(", ", AudioChecks.Endings) + "; WAV always, others when ffmpeg is installed), measured as you can't listen: clipping and silence (problems), "
+        + "and headroom (true peak), DC offset, clicks, silence or a cut at either end, stereo balance and mono, and loudness in LUFS (warnings), with a spectrogram to look at. "
         + "A 3D model can only be set to Needs review once its file's last check has no problems and the file hasn't changed since. Run it on the file you'd have the person deliver, after every change.",
         new JsonObject
         {
             ["card"] = Text("The asset, by name or id."),
-            ["file"] = Text("Its file, by its path in the project's folder, such as Art/Props/Barrel.glb."),
+            ["file"] = Text("Its file, by its path in the project's folder, such as Art/Props/Barrel.glb or Audio/Jump.wav."),
         },
         ["card", "file"], (_, _) => "", CheckAssetAsync);
 
@@ -31,8 +33,9 @@ public partial class MainWindow
         var inFolder = folder is null ? null : Path.GetRelativePath(folder, full);
         if (inFolder is null || inFolder.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(inFolder))
             throw new McpException(-32602, $"file: {asked} isn't in the project's folder{(folder is null ? "" : $", {folder}")}. Save it there, where the person can deliver it from, then check it.");
+        if (AudioChecks.CanCheck(full)) return await CheckSoundAsync(project, card, full, inFolder.Replace('\\', '/'));
         if (!AssetChecks.CanCheck(full))
-            throw new McpException(-32602, $"file: Agent Orange can only check 3D files so far: {string.Join(", ", AssetChecks.BlenderEndings)}.");
+            throw new McpException(-32602, $"file: Agent Orange checks 3D files ({string.Join(", ", AssetChecks.BlenderEndings)}) and sound files ({string.Join(", ", AudioChecks.Endings)}) so far.");
         if (EditorMonitor.Named("blender") is not { } blender || Settings.Editors.SettingsOf(blender).ProgramPath is not { Length: > 0 } program || !File.Exists(program))
             return "Agent Orange checks 3D files in Blender, which isn't set up on this PC. Ask the person to set it up in Settings › Tools.";
 
@@ -51,6 +54,30 @@ public partial class MainWindow
             ? "No problems, so it can go to Needs review once the warnings are seen to or are fine for this asset."
             : "Fix the problems, then check it again.";
         return $"Checked {CardName(card, AssetsPage)}. {AssetChecks.Describe(check)}\n\n{next}";
+    }
+
+    // A sound file, measured by Agent Orange itself, with its spectrogram for the agent to look at.
+    private async Task<object> CheckSoundAsync(Project project, BoardCard card, string full, string inFolder)
+    {
+        AssetCheck check;
+        byte[] spectrogram;
+        try
+        {
+            (check, spectrogram) = await AudioChecks.RunAsync(full, inFolder);
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException or System.ComponentModel.Win32Exception)
+        {
+            return $"Agent Orange couldn't check {inFolder}: {error.Message}";
+        }
+        _database.SetAssetCheck(card.Id, check);
+        McpChanged(project);
+        var next = check.Passed ? "No problems. Look at the warnings and the spectrogram (time across, 40 Hz to 16 kHz up, brighter is louder) before calling it ready." : "Fix the problems, then check it again.";
+        return new JsonObject
+        {
+            ["content"] = new JsonArray(
+                new JsonObject { ["type"] = "text", ["text"] = $"Checked {CardName(card, AssetsPage)}. {AssetChecks.Describe(check)}\n\n{next}" },
+                new JsonObject { ["type"] = "image", ["data"] = Convert.ToBase64String(spectrogram), ["mimeType"] = "image/png" }),
+        };
     }
 
     /// <summary>
