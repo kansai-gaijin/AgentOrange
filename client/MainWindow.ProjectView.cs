@@ -35,6 +35,8 @@ public partial class MainWindow
     private void RenderProject(Project project)
     {
         _openProject = project;
+        // A web game's agents get a browser, set up before their first conversation needs it.
+        if (project.Engine == WebEngine && !Headless.Active && !BrowserMcp.IsSetUp(Settings.Folders.AgentFolder)) _ = BrowserMcp.SetUpAsync(Settings.Folders.AgentFolder);
 
         // Someone's partway through a drag or typing a name on its board, which drawing the page
         // again would cut short. The board reads itself again once they're done.

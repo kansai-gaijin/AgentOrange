@@ -222,18 +222,25 @@ public partial class MainWindow
         return GitTools.AreAllowed(GitTools.AgentsApprovalKey(folder), look.Settings) ? null : "This folder's own Git settings and hooks need allowing first, on the project's page.";
     }
 
+    /// <summary>The engine a web game made without one has, as the new project form names it.</summary>
+    internal const string WebEngine = "Web";
+
     internal AgentConversation.Setup PrepareAgent(AgentConversation conversation)
     {
         var agentFolder = Settings.Folders.AgentFolder;
         var provider = AgentProviderFor(conversation) ?? throw new IOException("There's no Claude Code provider.");
-        var mcp = AgentMcpConfig.Write(Settings.Editors, agentFolder, conversation.ProjectId);
+        // A web game's engine is a browser, set up the first time one is needed.
+        var web = FindProject(conversation.ProjectId)?.Engine == WebEngine;
+        if (web && !BrowserMcp.IsSetUp(agentFolder)) _ = BrowserMcp.SetUpAsync(agentFolder);
+        var mcp = AgentMcpConfig.Write(Settings.Editors, agentFolder, conversation.ProjectId, browser: web);
         var servers = (JsonNode.Parse(File.ReadAllText(mcp))?["mcpServers"] as JsonObject)?.Select(server => server.Key).ToList() ?? [];
+        var notes = string.Join("\n\n", new[] { ProjectBriefingNotes(conversation.ProjectId), web ? BrowserMcp.Briefing(servers.Contains(BrowserMcp.ServerName)) : null }.OfType<string>());
         Directory.CreateDirectory(AttachmentsFolder);
 
         var (others, references) = SessionSkills(conversation.ProjectId, conversation.Folder ?? ProjectFolder(conversation.ProjectId));
         _sessionSkills[conversation.Id] = [.. AgentSkills.List(agentFolder), .. others];
         return new AgentConversation.Setup(provider, mcp, servers, AgentSkills.ClaudePlugin(agentFolder, conversation.ProjectId, others),
-            AgentBriefing.Write(Settings.Editors, agentFolder, conversation.ProjectId, others, references, ProjectBriefingNotes(conversation.ProjectId)), AttachmentsFolder,
+            AgentBriefing.Write(Settings.Editors, agentFolder, conversation.ProjectId, others, references, notes.Length > 0 ? notes : null), AttachmentsFolder,
             WriteClaudeSettings(mcp, _sessionSkills[conversation.Id], references, agentFolder, WriteHelperBriefing(agentFolder, conversation.ProjectId)),
             [.. _sessionSkills[conversation.Id].Select(skill => Path.GetFullPath(skill.Folder)), .. references.Select(reference => reference.Folder)],
             SessionsFolder(conversation), AppCopy.Program(agentFolder), Ripgrep.Folder(agentFolder));

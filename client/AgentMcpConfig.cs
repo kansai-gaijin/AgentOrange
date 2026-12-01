@@ -18,7 +18,7 @@ public static class AgentMcpConfig
     // dev build's rebuild replaces the app's own files while agents run (AppCopy).
     internal static string RelayProgram(string agentFolder) => AppCopy.Program(agentFolder);
 
-    public static string Write(EditorMonitor editors, string agentFolder, string? projectId = null)
+    public static string Write(EditorMonitor editors, string agentFolder, string? projectId = null, bool browser = false)
     {
         var servers = new JsonObject();
 
@@ -56,6 +56,17 @@ public static class AgentMcpConfig
                 case McpKind.Port:
                     break;
             }
+        }
+
+        // A web game's engine: a browser of the session's own (BrowserMcp).
+        if (browser && BrowserMcp.IsSetUp(agentFolder) && BrowserMcp.NodeProgram() is { } node)
+        {
+            servers[BrowserMcp.ServerName] = new JsonObject
+            {
+                ["type"] = "stdio",
+                ["command"] = node,
+                ["args"] = new JsonArray([.. BrowserMcp.Arguments(agentFolder).Select(argument => (JsonNode)argument)]),
+            };
         }
 
         var folder = Path.Combine(agentFolder, "mcp");

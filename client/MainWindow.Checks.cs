@@ -168,10 +168,12 @@ public partial class MainWindow
     {
         var project = _database.ListProjects().FirstOrDefault(each => each.Name == projectName) ?? throw new InvalidOperationException($"There's no project called {projectName}.");
         var agentFolder = Settings.Folders.AgentFolder;
-        var mcp = AgentMcpConfig.Write(Settings.Editors, agentFolder, project.Id);
+        var web = project.Engine == WebEngine;
+        var mcp = AgentMcpConfig.Write(Settings.Editors, agentFolder, project.Id, browser: web);
         var helpers = WriteHelperBriefing(agentFolder, project.Id);
         var settings = WriteClaudeSettings(mcp, AgentSkills.List(agentFolder), [], agentFolder, helpers);
-        var briefing = AgentBriefing.Write(Settings.Editors, agentFolder, project.Id, [], projectNotes: ProjectBriefingNotes(project.Id));
+        var notes = string.Join("\n\n", new[] { ProjectBriefingNotes(project.Id), web ? BrowserMcp.Briefing(BrowserMcp.IsSetUp(agentFolder)) : null }.OfType<string>());
+        var briefing = AgentBriefing.Write(Settings.Editors, agentFolder, project.Id, [], projectNotes: notes.Length > 0 ? notes : null);
 
         // How its program would be started, by a made-up login that's never run.
         var login = new AgentProvider("check", ProviderKind.Claude, "Check", "claude", Path.Combine(agentFolder, "check-login"), true);

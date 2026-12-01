@@ -114,6 +114,8 @@ public partial class MainWindow : Window
         Settings.AppVersion = _updates.IsInstalled ? _updates.CurrentVersion?.ToString() ?? "Unknown" : "Dev build";
         Settings.CheckForUpdates = CheckForUpdatesFromSettingsAsync;
         RefreshProjects();
+        // A web game's agents get a browser; set up ahead, so their first conversation has it.
+        if (!Headless.Active && _database.ListProjects().Any(project => project.Engine == WebEngine)) _ = BrowserMcp.SetUpAsync(folders.AgentFolder);
 
         _server = new ServerConnection(_database);
         _devices = new DeviceSession(_database, _server);
