@@ -257,6 +257,11 @@ public partial class MainWindow
         {
             others.AddRange(UnrealSkills.ForFolder(folder).Where(skill => !others.Any(had => had.Name == skill.Name)));
         }
+        // Agent Orange's own skills for the game's engine (client/Skills/tools/<engine id>), such as Unreal's.
+        if (EditorMonitor.Definitions.FirstOrDefault(editor => editor.IsEngine && editor.Name == engine) is { } own)
+        {
+            others.AddRange(ToolSkills.Brought(own, Settings.Editors).Where(skill => !others.Any(had => had.Name == skill.Name)));
+        }
         var references = ToolSkills.References(Settings.Editors, folder, engine);
         others.AddRange(ToolSkills.ReferenceSkills(references, Settings.Folders.AgentFolder, projectId).Where(skill => !others.Any(had => had.Name == skill.Name)));
         return (others, references);

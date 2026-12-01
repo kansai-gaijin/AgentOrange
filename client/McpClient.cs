@@ -21,6 +21,12 @@ internal abstract class McpClient : IDisposable
 {
     private int _nextId;
 
+    /// <summary>
+    /// Which Unreal editor answered, as Unreal MCP says when it's connected to
+    /// (_meta["com.epicgames.unrealengine/instance"]: its project's folder, process and engine), or null from other tools.
+    /// </summary>
+    public JsonObject? UnrealInstance { get; private set; }
+
     // A tool whose MCP is only a port, such as Blender's, is reached through the server made for it (server).
     public static async Task<McpClient> ConnectAsync(EditorSettings settings, string? folder, string? server = null, CancellationToken cancel = default)
     {
@@ -33,12 +39,13 @@ internal abstract class McpClient : IDisposable
         };
         try
         {
-            await client.RequestAsync("initialize", new JsonObject
+            var initialized = await client.RequestAsync("initialize", new JsonObject
             {
                 ["protocolVersion"] = "2025-06-18",
                 ["capabilities"] = new JsonObject(),
                 ["clientInfo"] = new JsonObject { ["name"] = "agent-orange", ["version"] = "1" },
             }, cancel);
+            client.UnrealInstance = initialized?["_meta"]?["com.epicgames.unrealengine/instance"]?.DeepClone() as JsonObject;
             await client.NotifyAsync("notifications/initialized");
             return client;
         }

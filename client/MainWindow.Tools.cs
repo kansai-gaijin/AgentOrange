@@ -143,9 +143,10 @@ public partial class MainWindow
             var server = editor.Id == "blender" ? BlenderMcp.ServerProgram(Settings.Folders.AgentFolder) : null;
             _toolClients[editor.Id] = connecting = ConnectToolAsync(settings, folder, server);
         }
+        McpClient client;
         try
         {
-            return await connecting.WaitAsync(cancel);
+            client = await connecting.WaitAsync(cancel);
         }
         catch when (connecting.IsFaulted || connecting.IsCanceled)
         {
@@ -153,12 +154,33 @@ public partial class MainWindow
             throw;
         }
 
+        // Every project's Unreal editor serves MCP on Agent Orange's one port, so the editor that
+        // answered may have another project open. Unreal MCP says which, and calls never go to another's.
+        if (editor.Id == "unreal" && OtherUnrealProject(client, folder) is { } other)
+        {
+            if (_toolClients.GetValueOrDefault(editor.Id) == connecting) _toolClients.Remove(editor.Id);
+            client.Dispose();
+            throw new InvalidOperationException(other);
+        }
+        return client;
+
         // Not tied to any one call, which may be cancelled while others wait on it too.
         static async Task<McpClient> ConnectToolAsync(EditorSettings settings, string? folder, string? server)
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             return await McpClient.ConnectAsync(settings, folder, server, limit.Token);
         }
+    }
+
+    // Why the Unreal editor that answered isn't this project's, or null when it is (or doesn't say).
+    private static string? OtherUnrealProject(McpClient client, string? folder)
+    {
+        if (folder is null || client.UnrealInstance?["projectDirectory"]?.GetValue<string>() is not { Length: > 0 } open) return null;
+        static string Full(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) + Path.DirectorySeparatorChar;
+        if (Full(open).StartsWith(Full(folder), StringComparison.OrdinalIgnoreCase)) return null;
+        var name = client.UnrealInstance["projectName"]?.GetValue<string>() is { Length: > 0 } project ? project : "another project";
+        return $"The Unreal editor on Agent Orange's port has {name} open ({Path.TrimEndingDirectorySeparator(Path.GetFullPath(open))}), not this project, so nothing was sent to it. "
+            + "Ask the person to close it, or to save and switch, before opening this project with open_tool.";
     }
 
     private void ForgetToolClient(EditorDefinition editor)

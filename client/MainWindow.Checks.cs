@@ -173,7 +173,9 @@ public partial class MainWindow
         var helpers = WriteHelperBriefing(agentFolder, project.Id);
         var settings = WriteClaudeSettings(mcp, AgentSkills.List(agentFolder), [], agentFolder, helpers);
         var notes = string.Join("\n\n", new[] { ProjectBriefingNotes(project.Id), web ? BrowserMcp.Briefing(BrowserMcp.IsSetUp(agentFolder)) : null }.OfType<string>());
-        var briefing = AgentBriefing.Write(Settings.Editors, agentFolder, project.Id, [], projectNotes: notes.Length > 0 ? notes : null);
+        // The skills a real session gets: the tools', the engine's and the game's, as PrepareAgent gives them.
+        var (others, references) = SessionSkills(project.Id, ProjectFolder(project.Id));
+        var briefing = AgentBriefing.Write(Settings.Editors, agentFolder, project.Id, others, references, notes.Length > 0 ? notes : null);
 
         // How its program would be started, by a made-up login that's never run.
         var login = new AgentProvider("check", ProviderKind.Claude, "Check", "claude", Path.Combine(agentFolder, "check-login"), true);
