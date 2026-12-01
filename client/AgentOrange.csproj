@@ -32,6 +32,8 @@
     <Content Include="Assets\Fonts\Inter-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- The skills that come with Agent Orange, which agent sessions load (AgentSkills.BuiltInFolder). -->
     <Content Include="Skills\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Agent Orange's own checks of assets' files, run in the creative tools (AssetChecks). -->
+    <Content Include="Checks\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- Velopack has to run before WPF starts, so Program.cs owns Main instead of App.xaml. -->

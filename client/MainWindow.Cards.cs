@@ -163,7 +163,8 @@ public partial class MainWindow
             var delivered = _database.DeliveredAssets(projectId);
             var owners = OwnerIndex(stageCards);
             tags = _database.ListAssetTags(projectId);
-            foreach (var card in cards) looks[card.Id] = LookOf(details.GetValueOrDefault(card.Id) ?? new AssetDetails(), delivered.Contains(card.Id), owners, tags);
+            var checks = _database.ListAssetChecks(projectId);
+            foreach (var card in cards) looks[card.Id] = LookOf(details.GetValueOrDefault(card.Id) ?? new AssetDetails(), delivered.Contains(card.Id), owners, tags, checks.GetValueOrDefault(card.Id));
         }
         else
         {

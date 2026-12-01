@@ -212,7 +212,9 @@ public sealed class LocalDatabase
     private const string AssetTagsCollection = "asset_tags";
     // Each asset's deliverable, named as its card is.
     private const string AssetDeliverablesCollection = "asset_deliverables";
-    private static readonly string[] BoardCollections = [NodesCollection, NodeLinksCollection, NodeImagesCollection, StagesCollection, CardsCollection, CardImagesCollection, AssetDetailsCollection, AssetTagsCollection, AssetDeliverablesCollection];
+    // Each asset's last check, which Agent Orange ran on its file, named as its card is.
+    private const string AssetChecksCollection = "asset_checks";
+    private static readonly string[] BoardCollections = [NodesCollection, NodeLinksCollection, NodeImagesCollection, StagesCollection, CardsCollection, CardImagesCollection, AssetDetailsCollection, AssetTagsCollection, AssetDeliverablesCollection, AssetChecksCollection];
 
     /// <summary>Everything in a collection that belongs to one project, deleted ones left out.</summary>
     public List<(string Id, string Data)> ListProjectRecords(string collection, string projectId)
@@ -515,7 +517,7 @@ public sealed class LocalDatabase
     // What's kept apart from a card, named as it is.
     private void DeleteCardExtras(string cardId)
     {
-        foreach (var collection in new[] { CardImagesCollection, AssetDetailsCollection, AssetDeliverablesCollection })
+        foreach (var collection in new[] { CardImagesCollection, AssetDetailsCollection, AssetDeliverablesCollection, AssetChecksCollection })
         {
             if (!string.IsNullOrEmpty(GetRecord(collection, cardId))) SaveRecord(collection, cardId, "", deleted: true);
         }
@@ -744,6 +746,27 @@ public sealed class LocalDatabase
             return null; // It arrived from another PC and can't be read.
         }
     }
+
+    /// <summary>An asset's last check, or null when it hasn't had one.</summary>
+    public AssetCheck? GetAssetCheck(string cardId)
+    {
+        if (GetRecord(AssetChecksCollection, cardId) is not { Length: > 0 } stored) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<AssetCheck>(stored, JsonOptions) is { Checks: not null } check ? check : null;
+        }
+        catch (JsonException)
+        {
+            return null; // It arrived from another PC and can't be read.
+        }
+    }
+
+    public void SetAssetCheck(string cardId, AssetCheck check) =>
+        SaveRecord(AssetChecksCollection, cardId, JsonSerializer.Serialize(check, JsonOptions));
+
+    /// <summary>Every asset's last check in a project, by its card.</summary>
+    public Dictionary<string, AssetCheck> ListAssetChecks(string projectId) =>
+        ReadAll<AssetCheck>(AssetChecksCollection, projectId).Where(each => each.Data.Checks is not null).ToDictionary(each => each.Id, each => each.Data);
 
     public void SetAssetDeliverable(string cardId, AssetDeliverable? given) =>
         SaveRecord(AssetDeliverablesCollection, cardId, given is null ? "" : JsonSerializer.Serialize(given, JsonOptions), deleted: given is null);
@@ -1507,7 +1530,7 @@ public sealed class LocalDatabase
     private static string? ProjectIdOf(SyncChange change) => change.Collection switch
     {
         ProjectsCollection or EnginesCollection or GameSettingsCollection => change.Id,
-        FieldsCollection or ImagesCollection or NodesCollection or NodeLinksCollection or NodeImagesCollection or StagesCollection or CardsCollection or CardImagesCollection or AssetDetailsCollection or AssetTagsCollection or AssetDeliverablesCollection or TasksCollection or MilestonesCollection or ReviewsCollection or DocumentsCollection or DocumentPicturesCollection => change.Id.Split(':')[0],
+        FieldsCollection or ImagesCollection or NodesCollection or NodeLinksCollection or NodeImagesCollection or StagesCollection or CardsCollection or CardImagesCollection or AssetDetailsCollection or AssetTagsCollection or AssetDeliverablesCollection or AssetChecksCollection or TasksCollection or MilestonesCollection or ReviewsCollection or DocumentsCollection or DocumentPicturesCollection => change.Id.Split(':')[0],
         _ => null,
     };
 

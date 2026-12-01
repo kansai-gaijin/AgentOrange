@@ -104,12 +104,15 @@ public partial class MainWindow
         AssetOwnerPages.SelectMany(page => stageCards.GetValueOrDefault(page.ToLowerInvariant(), []).Select(card => (card, page))).ToDictionary(each => each.card.Id, each => (each.card, each.page));
 
     /// <summary>What an asset's card says under its name: its status and day, what it is and belongs to, and its tags.</summary>
-    internal sealed record AssetLook(string Status, string Said, DateOnly? Due, bool Late, string[] Tags)
+    internal sealed record AssetLook(string Status, string Said, DateOnly? Due, bool Late, string[] Tags, AssetCheck? Check = null)
     {
-        public string Version => $"{Status}|{Said}|{Due}|{Late}|{string.Join(",", Tags)}";
+        public string Version => $"{Status}|{Said}|{Due}|{Late}|{string.Join(",", Tags)}|{Check?.Sha256}|{Check?.At:O}";
     }
 
-    internal static AssetLook LookOf(AssetDetails details, bool delivered, Dictionary<string, (BoardCard Card, string Page)> owners, List<AssetTag> tags)
+    internal static AssetLook LookOf(AssetDetails details, bool delivered, Dictionary<string, (BoardCard Card, string Page)> owners, List<AssetTag> tags, AssetCheck? check = null) =>
+        LookWithoutCheck(details, delivered, owners, tags) with { Check = check };
+
+    private static AssetLook LookWithoutCheck(AssetDetails details, bool delivered, Dictionary<string, (BoardCard Card, string Page)> owners, List<AssetTag> tags)
     {
         var said = AssetTypeName(details.Type) ?? "No type";
         if (details.Owner is { } ownerId && owners.TryGetValue(ownerId, out var owner)) said += $" · {CardName(owner.Card, owner.Page)}";
@@ -143,7 +146,8 @@ public partial class MainWindow
             database.GetAssetDetails(card.Id),
             database.GetAssetDeliverable(card.Id) is not null,
             OwnerIndex(database.ListStageCards(projectId, card.Board.Split('/')[0])),
-            database.ListAssetTags(projectId)));
+            database.ListAssetTags(projectId),
+            database.GetAssetCheck(card.Id)));
 
     // Under an asset's name, here and on the board: its status and when it's due, what it is and
     // what it belongs to, then its tags.
@@ -168,6 +172,22 @@ public partial class MainWindow
         var lines = new StackPanel { Margin = new Thickness(2, 2, 2, 0) };
         lines.Children.Add(first);
         lines.Children.Add(new TextBlock { Text = look.Said, Foreground = (Brush)Application.Current.FindResource("TextMuted"), FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = look.Said, Margin = new Thickness(15, 2, 0, 0) });
+
+        // What Agent Orange's own check of its file found, with the whole check under the mouse.
+        if (look.Check is { } check)
+        {
+            var checkLine = new TextBlock
+            {
+                Text = (check.Passed ? "✓ " : "✕ ") + check.Summary,
+                Foreground = (Brush)Application.Current.FindResource(check.Passed ? "TextMuted" : "Danger"),
+                FontSize = 12.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(15, 2, 0, 0),
+                ToolTip = new TextBlock { Text = $"Checked {check.At.ToLocalTime():d MMM, HH:mm}\n" + AssetChecks.Describe(check), TextWrapping = TextWrapping.Wrap, MaxWidth = 520 },
+            };
+            AutomationProperties.SetName(checkLine, check.Summary);
+            lines.Children.Add(checkLine);
+        }
 
         if (look.Tags.Length > 0)
         {

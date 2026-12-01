@@ -34,7 +34,7 @@ public partial class MainWindow
     private const string McpInstructions =
         "Agent Orange holds the whole design of the game: there is no separate design document. Start with get_project, "
         + "then read the cards that matter to your work with read_card (a card's document is its design, in Markdown), and the tasks with list_tasks. "
-        + "Keep it current as you work: tick tasks you finish with update_task, add tasks you find with add_task, add cards the design needs with add_card (such as the assets a slice needs), set an asset's status with update_asset as you work on it (In progress, then Needs review when it's ready for the person to judge), and write what you settle into the card's document with write_card. "
+        + "Keep it current as you work: tick tasks you finish with update_task, add tasks you find with add_task, add cards the design needs with add_card (such as the assets a slice needs), set an asset's status with update_asset as you work on it (In progress, then Needs review when it's ready for the person to judge; a 3D model's file needs a check_asset with no problems first),and write what you settle into the card's document with write_card. "
         + "Settle nothing that's the person's to decide: ask them, then write it down. Never mark an asset as delivered. "
         + "For many at once, use add_cards, add_tasks, update_tasks and remove_cards rather than a call each. "
         + "When a tool isn't as you expected, add a lesson with add_lesson; before you stop with work left over, write a handoff note with write_handoff. "
@@ -168,6 +168,9 @@ public partial class MainWindow
 
         // What a picture measures, beside its reference or an earlier frame.
         .. PictureTools(),
+
+        // Agent Orange's own checks of an asset's file.
+        CheckAssetTool(),
 
         // The creative tools, such as Blender, Aseprite, ArmorPaint and Material Maker.
         new("list_tools", "The creative tools set up on this PC, such as Blender, Aseprite, ArmorPaint and Material Maker, and the game's engine, such as Unreal Engine, and whether each is open and its MCP answers.",
@@ -467,6 +470,8 @@ public partial class MainWindow
             var due = Day(Given(given, "due"), "due") is { Length: > 0 } day ? day : null;
             var status = Given(given, "status") is { Length: > 0 } askedStatus ? StatusId(askedStatus, forAgent: true) : AssetStatus.ToDo;
             details = new AssetDetails(Type: type, Owner: owner, Tags: TagIds(project, Given(given, "tags")), Due: due, Status: status);
+            if (status == AssetStatus.NeedsReview && type == "model")
+                throw new McpException(-32602, "status: a 3D model's file is checked by Agent Orange before the person sees it. Add it as In progress, run check_asset on its file, then set it to Needs review.");
         }
         else if (new[] { "type", "belongs_to", "belongs_to_page", "due", "tags", "status" }.Where(each => Given(given, each) is { Length: > 0 }).ToList() is { Count: > 0 } onlyAssets)
         {
@@ -525,6 +530,8 @@ public partial class MainWindow
         if (Given(given, "belongs_to") is { } ownerName) details = details with { Owner = ownerName.Length == 0 ? null : OwnerId(project, given, ownerName) };
         if (Day(Given(given, "due"), "due") is { } day) details = details with { Due = day.Length == 0 ? null : day };
         if (Given(given, "tags") is { } tags) details = details with { Tags = TagIds(project, tags) };
+        if (Given(given, "status") is { Length: > 0 } && details.Status == AssetStatus.NeedsReview && NotReadyForReview(project, card, details) is { } notReady)
+            throw new McpException(-32602, notReady);
         _database.SetAssetDetails(card.Id, details);
         McpChanged(project);
         return $"Changed {CardName(card, AssetsPage)}. {DescribeAsset(project, card)}";

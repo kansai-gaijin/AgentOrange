@@ -115,6 +115,7 @@ public partial class MainWindow
         if (DueOf(details) is { } due) parts.Add($"to be delivered by {due:yyyy-MM-dd}");
         if (TagNames(project, details) is { Count: > 0 } tagged) parts.Add($"tagged {string.Join(", ", tagged)}");
         parts.Add(_database.GetAssetDeliverable(card.Id) is { } given ? $"delivered as {given.Path}" : "not delivered yet");
+        if (_database.GetAssetCheck(card.Id) is { } check) parts.Add($"its file {check.Path} last checked {check.At.ToLocalTime():yyyy-MM-dd HH:mm}: {check.Summary.ToLowerInvariant()}");
         return $"The asset: {string.Join(", ", parts)}.";
     }
 }
