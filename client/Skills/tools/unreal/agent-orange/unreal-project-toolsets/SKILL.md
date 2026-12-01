@@ -1,6 +1,6 @@
 ---
 name: unreal-project-toolsets
-description: Turn editor work you'd otherwise script again and again in Unreal (a check, a setup step, a placement or import routine) into a tool of the game's own, a Python toolset registered with Unreal's Toolset Registry, so every later agent calls it through Unreal MCP instead of rewriting the script. Use when you've written the same editor Python twice, when a check or setup step will be needed again, or when the person asks for a tool for agents in Unreal 5.8 or later.
+description: Wrote the same Unreal editor Python twice, or a check or setup step will be needed again? Make it a toolset of the game's own that every later agent calls through Unreal MCP.
 ---
 
 # Tools of the game's own, in Unreal
