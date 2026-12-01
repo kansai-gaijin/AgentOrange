@@ -2663,7 +2663,8 @@ def export_groom(objects, path, scale=100.0, frame=None, tolerance=0.0002, max_p
     if len(groups) > 15:
         print(f"GROOM: {len(groups)} groups; Unreal takes at most 15 per groom. Merge sections that share a look.")
     vl = bpy.context.view_layer
-    picked, active = [o for o in vl.objects if o.select_get()], vl.objects.active
+    vl.update()  # an earlier export's removed temp object can linger as None until the view layer updates
+    picked, active = [o for o in vl.objects if o is not None and o.select_get()], vl.objects.active
     renders = {}
     for ob in obs:  # export at render density: lift the viewport share for the evaluation
         for md, ids in _duplicates(ob):
@@ -2720,7 +2721,13 @@ def export_groom(objects, path, scale=100.0, frame=None, tolerance=0.0002, max_p
             stats[g][3] += len(keep)
         data = bpy.data.hair_curves.new("Groom")
         data.add_curves(sizes)
-        data.attributes["position"].data.foreach_set("vector", np.concatenate(flat).astype(np.float32).ravel())
+        # poly: Blender writes Catmull-Rom curves with a basis and knots that Unreal's importer miscounts
+        # ("Computed number of knots would exceed the number available"); Unreal draws straight segments anyway
+        data.set_types(type="POLY", indices=range(len(sizes)))  # not a raw curve_type attribute: that crashed the export
+        # Blender (x, y, z) written as (x, -z, -y): measured with Unreal 5.9's default groom conversion, plain
+        # Blender points arrive as (x, z, -y), lying down and mirrored; these arrive as (x, -y, z), as FBX does
+        pts = np.concatenate(flat).astype(np.float32).reshape(-1, 3)
+        data.attributes["position"].data.foreach_set("vector", np.stack([pts[:, 0], -pts[:, 2], -pts[:, 1]], 1).ravel())
         radius = np.concatenate(rads).astype(np.float32)
         (data.attributes.get("radius") or data.attributes.new("radius", "FLOAT", "POINT")).data.foreach_set("value", radius)
         data.attributes.new("groom_width", "FLOAT", "POINT").data.foreach_set("value", radius * 2)
@@ -2733,8 +2740,11 @@ def export_groom(objects, path, scale=100.0, frame=None, tolerance=0.0002, max_p
         temp["groom_version_major"], temp["groom_version_minor"] = 1, 5
         temp["groom_tool"] = "Agent Orange hair_shapes"
         bpy.context.scene.collection.objects.link(temp)
+        vl.update()  # a just-linked object isn't in vl.objects until this: unselected, the export came out empty
         for o in vl.objects:
-            o.select_set(o == temp)
+            if o is not None:
+                o.select_set(o == temp)
+        temp.select_set(True)
         vl.objects.active = temp
         f = bpy.context.scene.frame_current if frame is None else frame
         bpy.ops.wm.alembic_export(filepath=os.path.abspath(path), selected=True, global_scale=1.0, start=f, end=f,

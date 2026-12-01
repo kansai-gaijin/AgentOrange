@@ -469,13 +469,24 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
     most 64 (Unreal cuts curves past 255). Don't thin harder: Unreal draws straight segments between
     points, and too few read as angular.
   - **Units and placement:** all in centimetres, roots first, transforms baked in, so the character
-    needn't stand at the origin.
+    needn't stand at the origin. Points are written as Blender's (x, −z, −y), so Unreal's default
+    groom conversion lands them as (x, −y, z), the same as an FBX. Plain Blender points arrive lying on
+    their back and mirrored.
+  - **Straight segments:** strands are written as poly curves. Blender's default Catmull-Rom curves
+    carry knots that Unreal's importer miscounts ("Computed number of knots would exceed the number
+    available").
   - **Nothing unapplied:** only the evaluated hair is written, so no live modifier reaches the file.
     People report unapplied interpolation crashing Unreal.
   - **What it prints:** strands, guides and points per group, with a warning when over the budget.
     About 2 minutes for a 50,000-strand head.
   - **In Unreal:** import the .abc as a Groom with the default conversion settings, then bind it to
-    the head's skeletal mesh. Set up LODs and physics there. Not yet tried in Unreal.
+    the head's skeletal mesh. Set up LODs and physics there. Tried in Unreal 5.9 on 2026-12-02 with the
+    oni Hime (48,574 strands): it imports cleanly, and Unreal's Hair Card Generator made cards from it that
+    sat within 3 mm of the Blender hair. Binding, physics and LODs aren't tried yet.
+  - **Cards from strands in Unreal:** the generator keeps loose hair's outline but makes it thin and
+    see-through, and braids lose their weave entirely (the back braid became a flat ribbon). Don't offer
+    it as the way to make game hair from braided or styled hair. It needs PyTorch (about 5 GB) installed
+    into the project.
   - **Live objects:** it works on them too, so a person's edits don't need baking just to export.
 - **For a person, the add-on:** `scripts/` is also a Blender extension, "Hair from Shapes".
   - Build it with `blender --command extension build --source-dir <this skill>/scripts --output-dir <dir>`.

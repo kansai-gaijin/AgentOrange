@@ -56,6 +56,23 @@ read. Engine facts were checked against the Unreal 5.9 install where it mattered
 - **The catch:** the plugin depends on `PythonMLPackages`, which installs PyTorch (gigabytes) on first use. That's why it wasn't run here.
 - **Why it matters:** cards are what most games ship, for their cost and LODs, and the only hair on platforms without strand grooms (web, mobile). The Blender side could then stop at strands (Hair from Shapes, exported as Alembic with one card group per shape object), and Unreal would make the game's cards and LODs.
 - **It reverses the current workflow,** where cards come first, so it's the person's call and the hair skill owner's.
+- **Tried on 2026-12-02** (Unreal 5.9, the oni Hime's strands without the back hair, 48,574 strands,
+  14 card groups in three layers: Main, Braids, Flyaway, about 46,000 triangles):
+  - **Result:** loose hair kept its outline but came out thin and see-through; braids lost their weave
+    entirely. Not a way to make game hair from braided or styled hair. It took 5.5 minutes on this PC.
+  - **Card groups by name:** the generator reads `groom_group_cards_id` as a name. An integer id from an
+    Alembic file imports as an int attribute, so every strand falls into "Default". It needs converting
+    to names on the groom's hair description (C++; Python can't reach it).
+  - **The cards template** picks groups with an interactive selection tool; for a script, link
+    `ExtractCardsAttributes.Collection` straight to `BuildCardsSettings.Collection` and set
+    `GenerationSettings` with `DataflowScriptingSubsystem.set_node_properties`.
+  - **No headless run:** Dataflow evaluation isn't exposed to Python (a small C++ call to
+    `FDataflowEditorCommands::EvaluateNode` does it), the Python card controller is only created by the
+    plugin's startup script in a full editor (`CardUEInterop.instantiate_card_gen_controller()`), and the
+    generator ends with a Slate notification that crashes a `-nullrhi` commandlet after all the work.
+    A full editor with `-RenderOffscreen` works and shows no window.
+  - **PyTorch** went into the project's `Intermediate/PipInstall` (about 5 GB); pip's cache follows
+    `ExtraInstallArgs` in the project's Python settings, and its temp files follow `TEMP`.
 - **Also in 5.8:**
   - **Skeleton from hair waves:** `Resample Curve Points` or `Average Curves` → `Guides to Joints` gives a physics skeleton for hair.
   - **Art-directable hair:** follows a skeleton through a deformer graph rather than simulation.

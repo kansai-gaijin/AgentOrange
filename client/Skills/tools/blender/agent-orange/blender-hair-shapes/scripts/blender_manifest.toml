@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "hair_from_shapes"
-version = "1.0.6"
+version = "1.0.7"
 name = "Hair from Shapes"
 tagline = "Shape hair as locks, convert to strands, brush, bake and export"
 maintainer = "Agent Orange"
