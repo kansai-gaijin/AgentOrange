@@ -6,4 +6,5 @@ folder, `client/UnrealSkills.cs`).
 
 | Skill | Why |
 |---|---|
+| `unreal-mcp-habits` | What Epic's own instructors found driving Unreal through MCP (office hours on Unreal MCP in 5.8): describing a whole toolset can cost hundreds of thousands of tokens, agents wrote materials as HLSL and timed things with chains of Delay nodes, and changed placed copies instead of classes. |
 | `unreal-project-toolsets` | Agents wrote the same editor Python again in each conversation. Unreal MCP (5.8 on) serves any tool registered with the Toolset Registry, so a game can keep its own checks and setup steps as tools every later agent finds in `list_toolsets`. Written from Epic's Unreal MCP documentation and the Python toolsets in Unreal 5.9's own plugins (ML Deformer, Toolset Registry). Its template was run headless in a blank Unreal 5.9 project (`UnrealEditor-Cmd -AgentMode -run=pythonscript`): `init_unreal.py` registered it as `mygame_tools.checks.MyGameChecks`, the tool answered, and `toolset_registry.reload_module` registered it again. Not yet called through MCP by an agent on a real game. |

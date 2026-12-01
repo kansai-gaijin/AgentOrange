@@ -153,7 +153,9 @@ public static partial class UnrealProject
         project["Modules"] = new JsonArray(new JsonObject { ["Name"] = name, ["Type"] = "Runtime", ["LoadingPhase"] = "Default" });
         var plugins = project["Plugins"] as JsonArray ?? [];
         project["Plugins"] = plugins;
-        foreach (var plugin in new[] { "ModelContextProtocol", "AllToolsets" })
+        // Editor Toolset is what lets agents see and change the level; 5.9's All Toolsets brings it, but in
+        // 5.8 it has to be on too, or the agent connects and can do nothing (Epic's MCP webinar, 2026).
+        foreach (var plugin in new[] { "ModelContextProtocol", "AllToolsets", "EditorToolset" })
         {
             if (!plugins.Any(item => item?["Name"]?.GetValue<string>() == plugin)) plugins.Add(new JsonObject { ["Name"] = plugin, ["Enabled"] = true });
         }
