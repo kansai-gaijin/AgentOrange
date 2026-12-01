@@ -107,6 +107,8 @@ public partial class MainWindow : Window
         Settings.Database = _database;
         Settings.Providers = new AgentProviders(_database, folders.AgentFolder);
         Usage.KeepIn(Path.Combine(folders.AgentFolder, "usage.json"));
+        // Headless runs keep to the models that come with the app, without asking GitHub.
+        ModelManifest.Start(folders.AgentFolder, fetch: !Headless.Active);
         Settings.Services = _services = new ThirdParty(_database);
         Settings.Editors = new EditorMonitor(_database);
         Settings.AppVersion = _updates.IsInstalled ? _updates.CurrentVersion?.ToString() ?? "Unknown" : "Dev build";

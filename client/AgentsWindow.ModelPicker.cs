@@ -20,15 +20,15 @@ public sealed partial class AgentsWindow
     private const double PickerHeight = 346; // h-86.5
     private const string FavoritesTab = "favorites";
 
-    // Claude Code's efforts as T3 Code lists them, Medium its default.
-    private static readonly (string Id, string Name)[] ClaudeEfforts = [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra High"), ("max", "Max")];
-    private const string ClaudeDefaultEffort = "medium";
-
     private static readonly SolidColorBrush RailBack = Freeze(new SolidColorBrush(Color.FromArgb(0x4D, 0x23, 0x35, 0x44))); // muted/30
     private static readonly SolidColorBrush ColumnBack = Freeze(new SolidColorBrush(Color.FromArgb(0x66, 0x23, 0x35, 0x44))); // muted/40
     private static readonly SolidColorBrush Wash10 = Freeze(new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFA, 0xFF))); // foreground/10
     private static readonly SolidColorBrush Wash9 = Freeze(new SolidColorBrush(Color.FromArgb(0x17, 0xFF, 0xFA, 0xFF))); // foreground/[0.09]
     private static readonly SolidColorBrush Warning = Freeze(new SolidColorBrush(Color.FromRgb(0xF0, 0xB1, 0x00)));
+    // T3's "update" colours in the dark ocean theme, for the New badge: update/35, update/15 and update-foreground.
+    private static readonly SolidColorBrush NewBorder = Freeze(new SolidColorBrush(Color.FromArgb(0x59, 0x70, 0xB9, 0xEE)));
+    private static readonly SolidColorBrush NewBack = Freeze(new SolidColorBrush(Color.FromArgb(0x26, 0x70, 0xB9, 0xEE)));
+    private static readonly SolidColorBrush NewText = Freeze(new SolidColorBrush(Color.FromRgb(0xA2, 0xD2, 0xF4)));
 
     private HashSet<string>? _favorites;
 
@@ -38,17 +38,17 @@ public sealed partial class AgentsWindow
         return brush;
     }
 
-    private sealed record PickerModel(AgentProvider Login, string Id, string Name);
+    private sealed record PickerModel(AgentProvider Login, string Id, string Name, bool IsLegacy = false, bool IsNew = false);
 
-    // A login's models: Claude's own list, or what the Codex login last listed.
+    // A login's models: Claude's from the model manifest, or what the Codex login last listed.
     private static List<PickerModel> ModelsOf(AgentProvider login) => login.Kind == ProviderKind.Codex
         ? AgentConversation.CodexModels.TryGetValue(login.Id, out var listed) ? [.. listed.Select(model => new PickerModel(login, model.Id, model.Name))] : []
-        : [.. Models.Where(model => model.Id is not null).Select(model => new PickerModel(login, model.Id!, model.Name))];
+        : [.. ModelManifest.Claude.Select(model => new PickerModel(login, model.Id, model.Name, model.IsLegacy, model.IsNew))];
 
-    /// <summary>How hard a model can think, with the one it uses unless told: Claude's from T3 Code's list, Codex's as it lists them.</summary>
+    /// <summary>How hard a model can think, with the one it uses unless told: Claude's from the model manifest, Codex's as it lists them.</summary>
     private static List<(string Id, string Name, bool IsDefault)> EffortsFor(AgentProvider login, string? model)
     {
-        if (login.Kind != ProviderKind.Codex) return [.. ClaudeEfforts.Select(effort => (effort.Id, effort.Name, effort.Id == ClaudeDefaultEffort))];
+        if (login.Kind != ProviderKind.Codex) return [.. ModelManifest.EffortsFor(model).Select(effort => (effort.Id, effort.Name, effort.IsDefault))];
         var listed = AgentConversation.CodexModels.TryGetValue(login.Id, out var models)
             ? models.FirstOrDefault(each => each.Id == model) ?? models.FirstOrDefault(each => each.IsDefault)
             : null;
@@ -167,6 +167,12 @@ public sealed partial class AgentsWindow
             VerticalContentAlignment = VerticalAlignment.Center,
         };
         AutomationProperties.SetName(search, "Search models");
+        ModelManifest.RefreshOnDemand();
+
+        // T3's older models: behind Show more on a login's own list, unless they're favourites, and
+        // shown to begin with when the conversation is on one of them.
+        var expanded = new HashSet<string>();
+        if (current is not null && conversation.Model is { } active && ModelsOf(current).FirstOrDefault(each => each.Id == active) is { IsLegacy: true } onOlder && !IsFavorite(onOlder)) expanded.Add(current.Id);
 
         // The model it's set to, or the login's own choice when none was picked.
         bool IsSelected(PickerModel model)
@@ -234,8 +240,32 @@ public sealed partial class AgentsWindow
             else if (all.FirstOrDefault(login => login.Id == tab) is { } login) models = ModelsOf(login).OrderBy(model => IsFavorite(model) ? 0 : 1);
             else models = [];
             if (words.Length > 0) models = models.Where(model => model.Name.Contains(words, StringComparison.OrdinalIgnoreCase) || model.Id.Contains(words, StringComparison.OrdinalIgnoreCase));
+            List<PickerModel> older = [];
+            if (tab != FavoritesTab && words.Length == 0)
+            {
+                var listed = models.ToList();
+                older = [.. listed.Where(model => model.IsLegacy && !IsFavorite(model))];
+                models = [.. listed.Except(older), .. expanded.Contains(tab) ? older : []];
+            }
             shown = [.. models];
             highlighted = Math.Clamp(highlighted, 0, Math.Max(0, shown.Count - 1));
+            // Where Show more (or Show less) goes: after the current models.
+            var toggleAt = older.Count == 0 ? -1 : shown.Count - (expanded.Contains(tab) ? older.Count : 0);
+            void AddToggle()
+            {
+                var open = expanded.Contains(tab);
+                var toggleText = Ocean.Text(open ? "Show less" : "Show more", Ocean.MutedText, 14);
+                var toggle = Ocean.MenuRow(toggleText, () =>
+                {
+                    if (!expanded.Remove(tab)) expanded.Add(tab);
+                    DrawList();
+                });
+                toggle.MinHeight = 32;
+                toggle.MouseEnter += (_, _) => toggleText.Foreground = Ocean.Foreground;
+                toggle.MouseLeave += (_, _) => toggleText.Foreground = Ocean.MutedText;
+                AutomationProperties.SetName(toggle, open ? "Show less" : "Show more");
+                list.Children.Add(toggle);
+            }
 
             if (shown.Count == 0)
             {
@@ -248,6 +278,7 @@ public sealed partial class AgentsWindow
 
             for (var at = 0; at < shown.Count; at++)
             {
+                if (at == toggleAt) AddToggle();
                 var model = shown[at];
                 var favorite = IsFavorite(model);
                 var row = new DockPanel { LastChildFill = true };
@@ -289,6 +320,23 @@ public sealed partial class AgentsWindow
                 var label = Ocean.Text(model.Name, Ocean.Foreground, 14);
                 label.TextTrimming = TextTrimming.CharacterEllipsis;
                 name.Children.Add(label);
+                if (model.IsNew)
+                {
+                    // T3's: rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase.
+                    var badge = new Border
+                    {
+                        BorderBrush = NewBorder,
+                        BorderThickness = new Thickness(1),
+                        Background = NewBack,
+                        CornerRadius = new CornerRadius(4),
+                        Padding = new Thickness(2, 1, 2, 1),
+                        Margin = new Thickness(8, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new TextBlock { Text = "NEW", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = NewText, FontFamily = Inter },
+                    };
+                    AutomationProperties.SetName(badge, "New model");
+                    name.Children.Add(badge);
+                }
                 if (IsSelected(model))
                 {
                     var tick = AgentIcons.Line("check", 14, Ocean.Foreground);
@@ -308,6 +356,7 @@ public sealed partial class AgentsWindow
                 button.MouseLeave += (_, _) => star.Opacity = IsFavorite(model) ? 1 : 0;
                 list.Children.Add(button);
             }
+            if (toggleAt == shown.Count) AddToggle();
         }
 
         // How hard the conversation's own model thinks, picked without closing, as in T3 Code.

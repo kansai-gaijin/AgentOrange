@@ -34,6 +34,8 @@
     <Content Include="Skills\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- Agent Orange's own checks of assets' files, run in the creative tools (AssetChecks). -->
     <Content Include="Checks\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The Claude models the picker offers, as T3 Code keeps them; read again from GitHub while running (ModelManifest). -->
+    <Content Include="model-manifest.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- Velopack has to run before WPF starts, so Program.cs owns Main instead of App.xaml. -->

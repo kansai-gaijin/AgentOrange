@@ -32,8 +32,9 @@ public sealed partial class AgentsWindow : Window
     // Inter, bundled, as T3 Code bundles it, with Segoe UI for anything it lacks.
     internal static readonly FontFamily Inter = new(new Uri("pack://application:,,,/"), "./Assets/Fonts/#Inter, Segoe UI");
 
-    private static readonly (string? Id, string Name)[] Models =
-        [(null, "Default model"), ("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-fable-5-2", "Fable 5.2"), ("claude-haiku-5-5", "Haiku 5.5")];
+    // Claude's models, from the model manifest (client/model-manifest.json, refreshed from GitHub).
+    private static (string? Id, string Name)[] Models =>
+        [(null, "Default model"), .. ModelManifest.Claude.Select(model => ((string?)model.Id, model.Name))];
 
     // Claude Code's own permission modes, in the words the person sees.
     private static readonly (string Id, string Name, string Icon, string Meaning)[] Permissions =
