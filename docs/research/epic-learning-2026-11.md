@@ -34,7 +34,10 @@ read. Engine facts were checked against the Unreal 5.9 install where it mattered
 ## MetaHuman from a custom mesh (tried)
 
 - **What it is:** From Custom Mesh fits MetaHuman's head and body to any-topology meshes. It's scriptable: `MetaHumanCharacterEditorSubsystem.track_face_landmarks_from_image`, `get_mesh_data_for_conforming`, `conform_to_target_meshes`, `commit_posed_state_as_a_pose`. Epic's examples are in `Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Python/examples/`.
-- **The test, on 5.9:** a stylized head modelled in Blender was conformed headless. After moving it to MetaHuman's head position, it measured within 3.3 mm median and 9.9 mm at the 90th percentile.
+- **The tests, on 5.9:**
+  - A head already made from MetaHuman came back within about 3 mm, which only shows the scripts work.
+  - A stylized head with its own topology (bigger cranium, narrow chin, wider cheeks, flatter nose) came back realistic. The eyes, nose and lips followed within 2–5 mm median, but the jaw and chin were 15 mm out (up to 3 cm), the cranium 9 mm, the head tipped back and the mouth opened.
+  - Re-importing a MetaHuman-topology mesh with From Template worked (`SUCCESS`, `match_vertices_by_u_vs`). Making that mesh by shrink-wrapping onto the design crumpled the eyes, nose and lips. A faithful automatic route needs a landmark-guided wrap; until then the design is sculpted back by hand.
 - **Traps found:**
   - The pipeline name must be set (`head_only`, `body_only`, `combined`, `head_body`).
   - Every export asserts on Slate in the commandlet, so use the editor with `-RenderOffscreen`.
@@ -51,7 +54,7 @@ read. Engine facts were checked against the Unreal 5.9 install where it mattered
 - **Epic's layer recipe:** Core, Mid, Top, Flyaway and Short groups, under 50k triangles.
 - **Scripting:** editor Python can apply a Dataflow template to an asset (`DataflowEditorBlueprintLibrary.SetDataflowFromTemplate`) and add, connect and set nodes. The `DataflowAgent` toolset does the same through MCP.
 - **The catch:** the plugin depends on `PythonMLPackages`, which installs PyTorch (gigabytes) on first use. That's why it wasn't run here.
-- **Why it matters:** strand grooms don't run in web builds; cards do. The Blender side could then stop at strands (Hair from Shapes, exported as Alembic with one card group per shape object), and Unreal would make the game's cards and LODs.
+- **Why it matters:** cards are what most games ship, for their cost and LODs, and the only hair on platforms without strand grooms (web, mobile). The Blender side could then stop at strands (Hair from Shapes, exported as Alembic with one card group per shape object), and Unreal would make the game's cards and LODs.
 - **It reverses the current workflow,** where cards come first, so it's the person's call and the hair skill owner's.
 - **Also in 5.8:**
   - **Skeleton from hair waves:** `Resample Curve Points` or `Average Curves` → `Guides to Joints` gives a physics skeleton for hair.
@@ -90,4 +93,5 @@ read. Engine facts were checked against the Unreal 5.9 install where it mattered
 - **MegaLights** (production-ready in 5.8):
   - **Requirements:** Shader Model 6, `r.MegaLights.Supported`; directional lights need `r.MegaLights.DirectionalLights 1`.
   - **Best practice:** keep attenuation radii tight, and don't bury lights in geometry.
-  - **For AO:** not for web builds.
+  - **Tuning:** IES profiles and barn doors cut noise; there's a stochastic denoiser and many `r.MegaLights.*` settings.
+  - **For AO:** worth a lighting skill once a project lights a scene with many dynamic lights. It isn't available on platforms without Shader Model 6, such as the web.
