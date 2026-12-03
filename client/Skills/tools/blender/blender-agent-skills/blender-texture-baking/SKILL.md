@@ -14,7 +14,7 @@ scripts/bake_maps.py -- --low SM_Crate --high Crate_high Crate_bolts --maps norm
    --res 2048 --samples 64 --margin-px 16 --pack-orm --out //textures
 ```
 Self-bake (procedural → textures, no `--high`): `--low SM_Crate --maps basecolor roughness metallic normal --pack-orm`.
-The script picks the GPU (OptiX/CUDA/HIP/Metal/oneAPI) and falls back to CPU, creates the target images with correct color spaces, cleans up its temporary nodes, and saves `T_<name>_<N|AO|CURV|BC|R|M|ORM...>.png`.
+The script picks the GPU (OptiX/CUDA/HIP/Metal/oneAPI) and falls back to CPU, creates the target images with correct color spaces, cleans up its temporary nodes, and saves `T_<name>_<N|AO|CURV|BC|R|M|ORM...>.png`. It shows hidden low/high objects for the bake (auto_retopo hides the source) and hides the low from rays while baking (otherwise it shadows the high's AO), then restores both. `--ao-distance` (m) sets the AO reach; the default is 5% of the low's size, where Cycles' world default of 10 m blackens every inner face of a complex asset.
 
 ## Preparation checklist (most bake bugs come from this list)
 1. **Low poly**: UVs unwrapped, no overlaps (stacked/mirrored islands moved +1 U), padding ≥ 8 px at the bake resolution, scale applied.

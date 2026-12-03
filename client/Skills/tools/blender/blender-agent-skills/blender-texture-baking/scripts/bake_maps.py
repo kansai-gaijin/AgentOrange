@@ -6,7 +6,7 @@ Maps: normal, ao, roughness, basecolor, metallic, opacity, emit, id, thickness, 
 Usage:
   blender -b f.blend -P bake_maps.py -- --low SM_Crate --high Crate_high [Crate_bolts]
       [--maps normal ao curvature] [--res 2048] [--samples 64] [--margin-px 16]
-      [--extrusion 0.02] [--cage Crate_cage] [--directx] [--out //textures] [--name Crate]
+      [--extrusion 0.02] [--cage Crate_cage] [--directx] [--out //textures] [--name Crate] [--ao-distance 0.05]
       [--pack-orm] [--device GPU|CPU] [--save out.blend]
   Self-bake (no --high): bakes the low object's own materials (procedurals -> textures).
   MCP: import bake_maps; print(bake_maps.run(low="SM_Crate", high=["Crate_high"], maps=["normal","ao"]))
@@ -136,9 +136,13 @@ def _curvature_from_normal(img_n, res, strength=1.5):
 _thick_dist = 0.1
 
 
+_RAY_VIS = ("visible_camera", "visible_diffuse", "visible_glossy", "visible_transmission", "visible_volume_scatter",
+            "visible_shadow")
+
+
 def run(low=None, high=None, maps=None, res=2048, samples=64, margin_px=16, extrusion=None,
         cage=None, directx=False, out="//textures", name=None, pack_orm=False, device="GPU",
-        uv_layer=None, **_):
+        uv_layer=None, ao_distance=None, **_):
     global _thick_dist
     bx.object_mode()
     if not low:
@@ -179,6 +183,21 @@ def run(low=None, high=None, maps=None, res=2048, samples=64, margin_px=16, extr
         lo.data.uv_layers.active = lo.data.uv_layers[uv_layer]
     src_objs = his or [lo]
     src_mats = {s.material for o in src_objs for s in o.material_slots if s.material}
+    # Hidden objects cannot be selected, and auto_retopo leaves the source hidden: show low/high for the bake, restore after.
+    shown = [(o, o.hide_get(), o.hide_viewport) for o in his + [lo]]
+    for o, _h, _v in shown:
+        o.hide_viewport = False
+        o.hide_set(False)
+    # In selected-to-active bakes the low lies on the high: left visible to rays it shadows the high's AO (and thickness)
+    # rays and the maps come out far too dark. It only needs to receive, so hide it from rays while baking.
+    ray_vis = {a: getattr(lo, a) for a in _RAY_VIS} if his else {}
+    for a in ray_vis:
+        setattr(lo, a, False)
+    # AO reach: Cycles' world default (10 m) darkens every inner face of a complex asset; default 5% of the low's size.
+    world = sc.world or bpy.data.worlds.new("BakeWorld")
+    had_world, sc.world = sc.world is not None, world
+    prev_ao = world.light_settings.distance
+    world.light_settings.distance = ao_distance if ao_distance else diag * 0.05
     bx.select_only(his + [lo], active=lo)
     results, images = {}, {}
     try:
@@ -242,7 +261,16 @@ def run(low=None, high=None, maps=None, res=2048, samples=64, margin_px=16, extr
             results["orm"] = path
     finally:
         sc.render.engine = prev_engine
+        world.light_settings.distance = prev_ao
+        if not had_world:
+            sc.world = None
+        for a, v in ray_vis.items():
+            setattr(lo, a, v)
+        for o, h, v in shown:
+            o.hide_set(h)
+            o.hide_viewport = v
     return {"ok": True, "device": backend, "extrusion": round(ext, 5), "res": res,
+            "ao_distance": round(ao_distance if ao_distance else diag * 0.05, 4),
             "maps": {k: bpy.path.relpath(v) if bpy.data.filepath else v for k, v in results.items()}}
 
 
@@ -263,5 +291,7 @@ if __name__ == "__main__":
     p.add_argument("--pack-orm", action="store_true")
     p.add_argument("--device", default="GPU", choices=["GPU", "CPU"])
     p.add_argument("--uv-layer", default=None)
+    p.add_argument("--ao-distance", type=float, default=None,
+                   help="AO ray reach in meters (default: 5%% of the low's bounding-box diagonal)")
     p.add_argument("--save", default=None)
     bx.cli(run, p)

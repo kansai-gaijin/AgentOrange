@@ -30,6 +30,48 @@ def _apply_all(ob):
             bpy.ops.object.modifier_apply(modifier=name)
 
 
+def _quadriflow_check(me):
+    """Blender's own test before QuadriFlow (object_remesh.cc). It refuses a mesh with any edge used by more than two faces,
+    any face flipped against its neighbour, any wire edge, or any edge shorter than 1e-4 in every axis. Returns those counts
+    (all zero = QuadriFlow will run)."""
+    import numpy as np
+    ev = np.empty(len(me.edges) * 2, "i")
+    me.edges.foreach_get("vertices", ev)
+    ev = ev.reshape(-1, 2)
+    co = np.empty(len(me.vertices) * 3, "f")
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    cv = np.empty(len(me.loops), "i")
+    me.loops.foreach_get("vertex_index", cv)
+    ce = np.empty(len(me.loops), "i")
+    me.loops.foreach_get("edge_index", ce)
+    nf = np.bincount(ce, minlength=len(ev))
+    order = np.argsort(ce, kind="stable")
+    e_s, v_s = ce[order], cv[order]
+    pair = (e_s[1:] == e_s[:-1]) & (nf[e_s[1:]] == 2)
+    flips = int((pair & (v_s[1:] == v_s[:-1])).sum())
+    short = int((np.abs(co[ev[:, 0]] - co[ev[:, 1]]) <= 1e-4).all(1).sum())
+    return {"over_two_faces": int((nf > 2).sum()), "flipped": flips, "wire": int((nf == 0).sum()), "too_short": short}
+
+
+def _prep_for_quadriflow(ob):
+    """The voxel remesher's output is closed and manifold but keeps a few edges shorter than 1e-4 (QuadriFlow refuses even
+    one). Two light smoothing passes spread most of them; what is left is collapsed, and the loose edges that leaves are
+    dropped. Merging by distance instead breaks the surface (edges with three faces, flips)."""
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    for _ in range(2):
+        bmesh.ops.smooth_vert(bm, verts=bm.verts, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+    bmesh.ops.dissolve_degenerate(bm, dist=1.5e-4, edges=list(bm.edges))
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
+    bmesh.ops.delete(bm, geom=[e for e in bm.edges if not e.link_faces], context="EDGES")
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_edges], context="VERTS")
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
+
+
 def run(objects=None, method="quadriflow", tris=10000, voxel=0.0, symmetry=False, **_):
     bx.object_mode()
     out = {}
@@ -54,6 +96,9 @@ def run(objects=None, method="quadriflow", tris=10000, voxel=0.0, symmetry=False
             low.data.remesh_voxel_size = voxel or max(math.sqrt(area / max(faces * 4, 1)), 1e-4)
             with _ctx(low):
                 bpy.ops.object.voxel_remesh()
+            _prep_for_quadriflow(low)
+            why = _quadriflow_check(low.data)
+            with _ctx(low):
                 res = bpy.ops.object.quadriflow_remesh(**qf)
             if res != {"FINISHED"}:
                 remeshed, low.data = low.data, orig
@@ -64,7 +109,8 @@ def run(objects=None, method="quadriflow", tris=10000, voxel=0.0, symmetry=False
             else:
                 bpy.data.meshes.remove(orig)
             if res != {"FINISHED"}:
-                raise RuntimeError("quadriflow failed on voxel remesh and source (non-manifold?)")
+                raise RuntimeError(f"quadriflow refused the voxel remesh {why} and the source "
+                                   f"{_quadriflow_check(low.data)} (Blender's manifold test); try --voxel larger")
         elif method == "decimate":
             d = low.modifiers.new("Decimate", "DECIMATE")
             d.decimate_type = "COLLAPSE"
@@ -82,6 +128,10 @@ def run(objects=None, method="quadriflow", tris=10000, voxel=0.0, symmetry=False
             sw = low.modifiers.new("Shrinkwrap", "SHRINKWRAP")
             sw.target, sw.wrap_method, sw.wrap_mode = src, "PROJECT", "ON_SURFACE"
             sw.use_negative_direction = sw.use_positive_direction = True
+            # without a limit a vertex whose normal misses the near surface jumps to a far one: needle spikes on thin
+            # parts (cords, straps, fingers). The low is already within about a voxel of the source.
+            vox = getattr(low.data, "remesh_voxel_size", 0.0) if method == "quadriflow" else 0.0
+            sw.project_limit = 4 * vox if vox > 0 else 0.02 * src.dimensions.length
             _apply_all(low)
         src.hide_set(True)
         src.hide_render = True
