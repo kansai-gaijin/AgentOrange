@@ -210,6 +210,8 @@ def run(low=None, high=None, maps=None, res=2048, samples=64, margin_px=16, extr
             img.colorspace_settings.name = "Non-Color" if data else "sRGB"
             if key == "normal":
                 img.generated_color = (0.5, 0.5, 1, 1)
+            elif key in ("ao", "thickness"):
+                img.generated_color = (1, 1, 1, 1)  # a texel whose ray finds no high keeps this: unoccluded, not black
             targets = _target_node(lo, img)
             undo = []
             try:
