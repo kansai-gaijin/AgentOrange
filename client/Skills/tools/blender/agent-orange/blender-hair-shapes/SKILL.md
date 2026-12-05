@@ -284,6 +284,12 @@ Build all of this in one collection, `HairShapes`.
     can also sculpt it further.
   - Guides follow its columns, so give it as many columns as you want guides.
   - Keep its loops running across the hair, and its root edge creased (`crease_edge` = 1).
+- **Geometric shapes:** any low-poly mesh shell over the head converts too, the easiest kind to
+  model by hand: a few boxy faces per section, rooted by a creased edge or a UV seam along the
+  hairline or part. `hair(smoothness=, density=)` rounds it (Catmull-Clark levels) and makes it denser
+  (each level doubles the guides across it) before the guides are taken, and `layers=True` breaks it
+  into wandering clumps of wandering strands. Low poly with smoothness 2 and density 2 gave about 200
+  guides on a long-hair shell.
 
 Rules that make it look like hair:
 - **Fill the volume:** the tubes together are the hair's whole volume as the reference shows it.
@@ -373,9 +379,24 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
 - **How a lock becomes strands:** each lock gives `guides` strands round its edge, two inner rings
   of guides, and its centre line. Each guide then gets `children` copies around it, so a lock is
   a solid bundle.
-- **Hand-made meshes:** any mesh in the collection with a creased root edge converts too.
+- **Hand-made meshes:** any mesh in the collection with a creased root edge, or a UV seam along its
+  root, converts too. It is smoothed (`smoothness`) and made denser (`density`) first; 0 and 0 (the
+  default) keep it as modelled, one guide per root vertex. The sidebar's Convert uses 2 and 1.
 - **Every detail stays a live modifier** on the hair object, so you can tune it there:
   Duplicate → Clump → Trim → Frizz → Noise → (Curl) → Profile.
+- **Children for big shapes:** `hair(..., layers=True)` (or a dict of `strand_layers()` settings) makes
+  the children as copies of copies instead of Duplicate → Clump: 7 copies of every guide, each wandering
+  off it on its own noise (`wander1`, 12 mm), then 10 of each of those wandering on their own
+  (`wander2`, 4 mm), about one wave per `wave` (70 mm). Big clumps of finer strands, from noise
+  alone. Use it on mesh shapes; on thin curve locks a centimetre of wander leaves the lock, so keep
+  Duplicate → Clump there. The sidebar's Convert picks Layers by itself when a section has meshes.
+  - Crimped or wavy: `wander1` 24 mm, `wander2` 7 mm. Tips that meet: `clumping` 0.5–1.
+  - Strands: guides × layer1 × layer2. The roots keep `root_share` (30%) of the wander and reach full
+    wander `root_fade` (30 mm) out, so the roots stay near the scalp.
+- **Per-strand colour:** `hair_material(..., vary=0.25, alt=rgb, alt_share=0.5)`: each strand up to 25%
+  lighter or darker, and about half of them a second colour (still dark at the root). One colour
+  for every strand reads as a smooth surface. Direct colours on the hair BSDF come out much lighter
+  than the number: dark brown is about (0.05, 0.022, 0.012) at the tip, (0.002, 0.0015, 0.0015) at the root.
 - **Colour:** for a colour change down a braid, choose gradient stops by where the change falls
   along that strand. A separate material per section is fine: put each section in its own shapes
   collection and call `hair()` once per collection.
@@ -390,6 +411,7 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
 | One smooth sheet (low detail in `compare`) | `clump` ↑, fewer and more varied locks | bangs and lengths 0.6–0.8 |
 | Blunt, cut-off tips | `trim` (m, random per strand) | 10–20% of the shortest lock |
 | Too clean, plastic | `frizz`, `noise` (real offsets, whatever the strand's length) | 0.3–1 mm, 0.5–2 mm |
+| A big shape reads as a helmet | `layers=True`; `smoothness`, `density` ↑ on low-poly meshes | wander 12/4 mm straight, 24/7 mm crimped; smoothness 2, density 1–2 |
 | Waves or curls | `curl` (m radius) | 2–6 mm |
 | Stragglers | `strays(amount, frizz, noise, curl, trim)` | 2 per guide, a few mm of frizz |
 | Baby hair | `baby_hair(hairline_points, band, length, density, flow, fan)` | band 8–14 mm, length 8–15 mm, density 250,000–650,000 |

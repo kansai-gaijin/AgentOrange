@@ -71,6 +71,7 @@ except ImportError:  # imported or run as a plain script
 
 SHAPES = "HairShapes"
 CORE = "AO Shapes to Hair"
+CORE_VERSION = 2  # 2: mesh shapes rooted by crease or UV seam, smoothed and made denser before the guides
 ASSETS = ("Duplicate Hair Curves", "Clump Hair Curves", "Trim Hair Curves", "Frizz Hair Curves", "Hair Curves Noise",
           "Curl Hair Curves", "Set Hair Curve Profile")
 
@@ -934,10 +935,17 @@ def core_group():
     crease_edge on the start ring; meshes come in with their own crease_edge. Then on the joined mesh:
     hops from the creased root (Shortest Edge Paths), drop edges whose ends are equally far (the ones
     running across the hair), Mesh to Curve, and reverse any strand that doesn't start at its root.
-    The lock centre lines join the result, so a lock is filled, not hollow."""
-    if CORE in bpy.data.node_groups:
-        return _drop_previews(bpy.data.node_groups[CORE])
+    The lock centre lines join the result, so a lock is filled, not hollow.
+    Mesh shapes (version 2): the root is the creased edge or the UV seam, and the shape is smoothed (Smoothness:
+    Catmull-Clark levels) and made denser (Density: plain subdivision levels) before the guides are taken, so a
+    few big low-poly shapes give guides that follow their surface, not one guide per original vertex."""
+    ng = bpy.data.node_groups.get(CORE)
+    if ng is not None and ng.get("hs_version", 1) >= CORE_VERSION:
+        return _drop_previews(ng)
+    if ng is not None:  # an older one in this file: keep it for the modifiers that use it, build the new one
+        ng.name = f"{CORE} (v{ng.get('hs_version', 1)})"
     ng = bpy.data.node_groups.new(CORE, "GeometryNodeTree")
+    ng["hs_version"] = CORE_VERSION
     io = ng.interface
     io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     s = io.new_socket("Shapes", in_out="INPUT", socket_type="NodeSocketCollection")
@@ -947,6 +955,12 @@ def core_group():
     s.default_value, s.min_value = 24, 4
     s = io.new_socket("Fill", in_out="INPUT", socket_type="NodeSocketFloat")
     s.default_value, s.min_value, s.max_value = 0.55, 0.0, 1.0
+    s = io.new_socket("Smoothness", in_out="INPUT", socket_type="NodeSocketInt")
+    s.default_value, s.min_value, s.max_value = 0, 0, 4
+    s.description = "Mesh shapes: Catmull-Clark levels before the guides are taken (rounds a low-poly shape)"
+    s = io.new_socket("Density", in_out="INPUT", socket_type="NodeSocketInt")
+    s.default_value, s.min_value, s.max_value = 0, 0, 4
+    s.description = "Mesh shapes: plain subdivision levels on top; each level doubles the guides across the shape"
     io.new_socket("Material", in_out="INPUT", socket_type="NodeSocketMaterial")
     io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     N, L = ng.nodes.new, ng.links.new
@@ -1012,9 +1026,30 @@ def core_group():
     L(tube.outputs[0], _in(crease, "Geometry"))
     L(_out(cap, "Root"), _in(crease, "Value"))  # read on edges: true only where both ends are on the start ring
 
+    # mesh shapes: root = creased edge or UV seam (stored as the crease), then smoothed and made denser
+    cr_in, seam_in = N("GeometryNodeInputNamedAttribute"), N("GeometryNodeInputNamedAttribute")
+    cr_in.data_type, seam_in.data_type = "FLOAT", "FLOAT"
+    _in(cr_in, "Name").default_value = "crease_edge"
+    _in(seam_in, "Name").default_value = "uv_seam"
+    either = N("ShaderNodeMath")
+    either.operation = "MAXIMUM"
+    L(_out(cr_in, "Attribute"), either.inputs[0])
+    L(_out(seam_in, "Attribute"), either.inputs[1])
+    root_mark = N("GeometryNodeStoreNamedAttribute")
+    root_mark.data_type, root_mark.domain = "FLOAT", "EDGE"
+    _in(root_mark, "Name").default_value = "crease_edge"
+    L(_out(sep, "Mesh"), _in(root_mark, "Geometry"))
+    L(either.outputs[0], _in(root_mark, "Value"))
+    smooth = N("GeometryNodeSubdivisionSurface")
+    L(root_mark.outputs[0], _in(smooth, "Mesh"))
+    L(_out(gin, "Smoothness"), _in(smooth, "Level"))
+    dense = N("GeometryNodeSubdivideMesh")
+    L(smooth.outputs[0], _in(dense, "Mesh"))
+    L(_out(gin, "Density"), _in(dense, "Level"))
+
     join_mesh = N("GeometryNodeJoinGeometry")
     L(crease.outputs[0], join_mesh.inputs[0])
-    L(_out(sep, "Mesh"), join_mesh.inputs[0])
+    L(dense.outputs[0], join_mesh.inputs[0])
     _drop_previews(ng)
 
     # mesh -> strands: hops from the creased root, keep the edges that run along the hair
@@ -1355,11 +1390,13 @@ def _keep_out(ob, head, cap=None, avoid=None):
     return _modifier(ob, keep_out_group(), vals, name="Keep Out Of Head")
 
 
-def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, children=60, spread=0.0025, clump=0.55, clump_shape=0.3,
+def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0, density=0, children=60, spread=0.0025, clump=0.55, clump_shape=0.3,
          tip_spread=0.0, trim=0.02, frizz=0.0006, noise=0.0012, noise_scale=40.0, curl=0.0, strand_radius=0.00006,
-         material=None, parent=None, viewport=0.1, seed=0, cumulative=False, cap=None, avoid=None):
+         material=None, parent=None, viewport=0.1, seed=0, cumulative=False, cap=None, avoid=None, layers=None):
     """Strand hair from every lock in `collection`. Guides: `guides` per lock round its edge, two inner
-    rings (at `fill` and fill x 0.4 of its radius) and the centre line, each `points` long. Then live
+    rings (at `fill` and fill x 0.4 of its radius) and the centre line, each `points` long. Mesh shapes (rooted
+    by a creased edge or a UV seam) are first smoothed (`smoothness` Catmull-Clark levels) and made denser
+    (`density` plain levels, each doubling the guides across the shape; 0 and 0 keep it as modelled). Then live
     modifiers, top to bottom:
       Duplicate (children per guide, spread m around it; `viewport`: the share of them shown in the
       viewport, 0.1 by default, as a full head in Material Preview can crash Blender; renders get all) -> Clump (factor, shape,
@@ -1370,15 +1407,22 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, children=60, 
     long braid; True gives the bundled groups' default, where offsets add up along the strand.
     Last before the profile, Keep Out Of Head (with `parent`, the head): each strand's root onto the
     hair cap (`cap`, from hair_cap()), and any point that frizz, noise or clumping pushed into the head
-    back out of it. Tune them on the modifiers afterwards. Returns the hair object."""
+    back out of it. Tune them on the modifiers afterwards.
+    `layers` (True, or a dict of strand_layers() settings) makes the children the other way instead of
+    Duplicate and Clump: copies of copies, each wandering on its own (see layers_group()). It breaks a
+    big geometric shape up into clumps and strands like a groom; Duplicate and Clump suit thin locks,
+    where a centimetre of wander would leave the lock. Returns the hair object."""
     g = _assets()
     ob = _curves_object(name, parent)
-    vals = {"Guides per Lock": guides, "Points per Guide": points, "Fill": fill}
+    vals = {"Guides per Lock": guides, "Points per Guide": points, "Fill": fill, "Smoothness": smoothness, "Density": density}
     if material:
         vals["Material"] = material
     md = _modifier(ob, core_group(), vals, name="Shapes to Hair")
     ident = next(i.identifier for i in core_group().interface.items_tree if getattr(i, "name", "") == "Shapes")
     getattr(md.properties.inputs, ident).value = bpy.data.collections[collection]
+    if layers:
+        strand_layers(ob, **{"viewport": viewport, "seed": seed, **(layers if isinstance(layers, dict) else {})})
+        children = clump = 0
     if children > 0:
         _modifier(ob, g["Duplicate Hair Curves"], {"Amount": children, "Viewport Amount": viewport, "Radius": spread,
                                                    "Even Thickness": True, "Seed": seed})
@@ -1846,6 +1890,133 @@ def thin_tips_group():
     return ng
 
 
+LAYERS = "HS Strand Layers"
+LAYERS_VERSION = 1
+
+
+def layers_group():
+    """Children in two layers, each strand wandering on its own: Layer 1 copies of every guide, each
+    pushed off it by its own noise (up to Wander 1 m), then Layer 2 copies of each of those, pushed by
+    their own smaller noise (Wander 2). Every copy reads a 4D noise at its points with its own W, so it
+    waves on its own (about one wave per Wave Length m) while staying near the copy it came from: big
+    wandering clumps of finer wandering strands, from noise alone. The push fades in over the first
+    Root Fade m from the root (Root Share of it at the root itself), so roots stay near the scalp, and
+    Clumping fades it out towards the tips (1: tips meet their parent). Viewport: the share of Layer 2
+    copies shown in the viewport (renders get all)."""
+    ng = bpy.data.node_groups.get(LAYERS)
+    if ng is not None and ng.get("hs_version", 1) >= LAYERS_VERSION:
+        return ng
+    if ng is not None:
+        ng.name = f"{LAYERS} (v{ng.get('hs_version', 1)})"
+    ng = bpy.data.node_groups.new(LAYERS, "GeometryNodeTree")
+    ng["hs_version"] = LAYERS_VERSION
+    ng.is_modifier = True
+    io = ng.interface
+    io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+
+    def sock(name, kind, default, lo, hi, desc, subtype=None):
+        s = io.new_socket(name, in_out="INPUT", socket_type=kind)
+        s.default_value, s.min_value, s.max_value, s.description = default, lo, hi, desc
+        if subtype:
+            s.subtype = subtype
+
+    sock("Layer 1", "NodeSocketInt", 7, 1, 100, "Copies of every guide")
+    sock("Wander 1", "NodeSocketFloat", 0.012, 0.0, 1.0, "How far each first-layer copy wanders off its guide", "DISTANCE")
+    sock("Layer 2", "NodeSocketInt", 10, 1, 200, "Copies of every first-layer strand")
+    sock("Wander 2", "NodeSocketFloat", 0.004, 0.0, 1.0, "How far each second-layer copy wanders off its parent", "DISTANCE")
+    sock("Wave Length", "NodeSocketFloat", 0.07, 0.001, 10.0, "About how long one wave of the wander is", "DISTANCE")
+    sock("Root Fade", "NodeSocketFloat", 0.03, 0.0, 1.0, "The wander grows to full over this far from the root", "DISTANCE")
+    sock("Root Share", "NodeSocketFloat", 0.3, 0.0, 1.0, "The share of the wander at the root itself", "FACTOR")
+    sock("Clumping", "NodeSocketFloat", 0.0, 0.0, 1.0, "1: the wander fades out towards the tip, so tips meet", "FACTOR")
+    sock("Viewport", "NodeSocketFloat", 0.1, 0.0, 1.0, "The share of second-layer copies shown in the viewport", "FACTOR")
+    io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
+    io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes.new, ng.links.new
+    gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+
+    def math(op, a, b=None, c=None):
+        n = N("ShaderNodeMath")
+        n.operation = op
+        for s, v in zip(n.inputs, (a, b, c)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                s.default_value = v
+            else:
+                L(v, s)
+        return n.outputs[0]
+
+    # how much of the wander each point gets: fades in from the root, out to the tip by Clumping
+    par = N("GeometryNodeSplineParameter")
+    fade_in = math("MINIMUM", math("DIVIDE", _out(par, "Length"), math("MAXIMUM", _out(gin, "Root Fade"), 1e-6)), 1.0)
+    root_share = _out(gin, "Root Share")
+    grow = math("ADD", root_share, math("MULTIPLY", math("SUBTRACT", 1.0, root_share), fade_in))
+    clump = math("SUBTRACT", 1.0, math("MULTIPLY", _out(gin, "Clumping"), _out(par, "Factor")))
+    weight = math("MULTIPLY", grow, clump)
+    freq = math("DIVIDE", 1.0, math("MAXIMUM", _out(gin, "Wave Length"), 1e-5))
+
+    def layer(geo, amount, wander, salt):
+        dup = N("GeometryNodeDuplicateElements")
+        dup.domain = "SPLINE"
+        L(geo, _in(dup, "Geometry"))
+        L(amount, _in(dup, "Amount"))
+        # one W per strand (its index, hashed), so neighbours don't share a noise
+        idx = N("GeometryNodeCurveOfPoint")
+        rnd = N("FunctionNodeRandomValue")
+        rnd.data_type = "FLOAT"
+        _in(rnd, "Max").default_value = 1000.0
+        L(_out(idx, "Curve Index"), _in(rnd, "ID"))
+        L(math("ADD", _out(gin, "Seed"), salt), _in(rnd, "Seed"))
+        noise = N("ShaderNodeTexNoise")
+        noise.noise_dimensions = "4D"
+        L(N("GeometryNodeInputPosition").outputs[0], _in(noise, "Vector"))
+        L(_out(rnd, "Value"), _in(noise, "W"))
+        L(freq, _in(noise, "Scale"))
+        _in(noise, "Detail").default_value = 1.0
+        centred = N("ShaderNodeVectorMath")
+        centred.operation = "SUBTRACT"
+        L(_out(noise, "Color"), centred.inputs[0])
+        centred.inputs[1].default_value = (0.5, 0.5, 0.5)
+        scaled = N("ShaderNodeVectorMath")
+        scaled.operation = "SCALE"
+        L(centred.outputs[0], scaled.inputs[0])
+        L(math("MULTIPLY", math("MULTIPLY", wander, weight), 2.0), _in(scaled, "Scale"))
+        setp = N("GeometryNodeSetPosition")
+        L(_out(dup, "Geometry"), _in(setp, "Geometry"))
+        L(scaled.outputs[0], _in(setp, "Offset"))
+        return setp.outputs[0]
+
+    # Layer 2 in the viewport: a share of the copies, at least one
+    isvp = N("GeometryNodeIsViewport")
+    vp_amount = math("MAXIMUM", math("ROUND", math("MULTIPLY", _out(gin, "Layer 2"), _out(gin, "Viewport"))), 1.0)
+    amount2 = N("GeometryNodeSwitch")
+    amount2.input_type = "INT"
+    L(isvp.outputs[0], _in(amount2, "Switch"))
+    L(_out(gin, "Layer 2"), _in(amount2, "False"))
+    L(vp_amount, _in(amount2, "True"))
+    first = layer(_out(gin, "Geometry"), _out(gin, "Layer 1"), _out(gin, "Wander 1"), 0)
+    second = layer(first, amount2.outputs[0], _out(gin, "Wander 2"), 7)
+    L(second, gout.inputs[0])
+    return ng
+
+
+def strand_layers(ob, layer1=7, wander1=0.012, layer2=10, wander2=0.004, wave=0.07, root_fade=0.03,
+                  root_share=0.3, clumping=0.0, viewport=0.1, seed=0):
+    """Adds (or updates) Strand Layers on live hair, right after Shapes to Hair: the children made the way
+    a groom breaks up, big wandering clumps of finer wandering strands (see layers_group()). It takes
+    the place of Duplicate and Clump, which it turns off. Strands: guides x layer1 x layer2."""
+    md = ob.modifiers.get("Strand Layers") or _modifier(ob, layers_group(), {}, name="Strand Layers")
+    _set_inputs(md, {"Layer 1": layer1, "Wander 1": wander1, "Layer 2": layer2, "Wander 2": wander2, "Wave Length": wave,
+                     "Root Fade": root_fade, "Root Share": root_share, "Clumping": clumping, "Viewport": viewport,
+                     "Seed": seed})
+    names = [m.name for m in ob.modifiers]
+    ob.modifiers.move(names.index("Strand Layers"), names.index("Shapes to Hair") + 1)
+    for n in ("Duplicate Hair Curves", "Clump Hair Curves", "Clump Map"):
+        if n in ob.modifiers:
+            ob.modifiers[n].show_viewport = ob.modifiers[n].show_render = False
+    return md
+
+
 def _set_inputs(md, vals):
     for k, v in vals.items():
         ident = next(i.identifier for i in md.node_group.interface.items_tree
@@ -1956,34 +2127,93 @@ def big_clumps(ob, size=0.012, factor=0.7, shape=0.3, along=0.6, seed=0):
     return md
 
 
-def hair_material(name, stops=((0.0, (0.012, 0.010, 0.010)),), roughness=0.3, radial_roughness=0.3, coat=0.0):
+def hair_material(name, stops=((0.0, (0.012, 0.010, 0.010)),), roughness=0.3, radial_roughness=0.3, coat=0.0,
+                  vary=0.0, alt=None, alt_share=0.5):
     """Principled Hair BSDF coloured directly. stops: (position 0 root .. 1 tip, linear RGB) pairs; one
     stop is a flat colour, more make a root-to-tip gradient along each strand (Hair Info Intercept).
-    For a gradient that starts part way down a braid, put the change where it should be on that strand."""
+    For a gradient that starts part way down a braid, put the change where it should be on that strand.
+    Per strand, so the hair doesn't read as one smooth surface: `vary` makes each strand up to that
+    share lighter or darker; `alt` (linear RGB) is a second colour that about `alt_share` of the strands
+    take instead of the last stop, still darkened at the root by the earlier stops (mixed brown, a few
+    lighter or redder strands through darker ones)."""
     mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     nt = mat.node_tree
     nt.nodes.clear()
-    out = nt.nodes.new("ShaderNodeOutputMaterial")
-    h = nt.nodes.new("ShaderNodeBsdfHairPrincipled")
+    N, L = nt.nodes.new, nt.links.new
+    out = N("ShaderNodeOutputMaterial")
+    h = N("ShaderNodeBsdfHairPrincipled")
     h.model, h.parametrization = "CHIANG", "COLOR"
     h.inputs["Roughness"].default_value = roughness
     h.inputs["Radial Roughness"].default_value = radial_roughness
     h.inputs["Coat"].default_value = coat
+    info = N("ShaderNodeHairInfo")
     if len(stops) == 1:
+        col = None
         h.inputs["Color"].default_value = (*stops[0][1], 1.0)
     else:
-        info = nt.nodes.new("ShaderNodeHairInfo")
-        ramp = nt.nodes.new("ShaderNodeValToRGB")
+        ramp = N("ShaderNodeValToRGB")
         els = ramp.color_ramp.elements
         els[0].position, els[0].color = stops[0][0], (*stops[0][1], 1.0)
         els[1].position, els[1].color = stops[1][0], (*stops[1][1], 1.0)
-        for pos, col in stops[2:]:
+        for pos, c in stops[2:]:
             e = els.new(pos)
-            e.color = (*col, 1.0)
-        nt.links.new(info.outputs["Intercept"], ramp.inputs[0])
-        nt.links.new(ramp.outputs[0], h.inputs["Color"])
-    nt.links.new(h.outputs[0], out.inputs["Surface"])
-    eevee_branch(mat)
+            e.color = (*c, 1.0)
+        L(info.outputs["Intercept"], ramp.inputs[0])
+        col = ramp.outputs[0]
+    if alt is not None:
+        # which strands take alt: a soft step on the strand's random number
+        pick = N("ShaderNodeMapRange")
+        pick.interpolation_type = "SMOOTHSTEP"
+        L(info.outputs["Random"], pick.inputs["Value"])
+        pick.inputs["From Min"].default_value = 1.0 - alt_share - 0.05
+        pick.inputs["From Max"].default_value = 1.0 - alt_share + 0.05
+        fac = pick.outputs["Result"]
+        if col is not None and len(stops) > 1:
+            # alt grows in where the gradient reaches its last colour, so roots stay dark
+            grow = N("ShaderNodeMapRange")
+            L(info.outputs["Intercept"], grow.inputs["Value"])
+            grow.inputs["From Min"].default_value = stops[0][0]
+            grow.inputs["From Max"].default_value = max(stops[-2][0], stops[0][0] + 0.01)
+            both = N("ShaderNodeMath")
+            both.operation = "MULTIPLY"
+            L(fac, both.inputs[0])
+            L(grow.outputs["Result"], both.inputs[1])
+            fac = both.outputs[0]
+        mix = N("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        L(fac, _in(mix, "Factor"))
+        if col is not None:
+            L(col, _in(mix, "A"))
+        else:
+            _in(mix, "A").default_value = (*stops[0][1], 1.0)
+        _in(mix, "B").default_value = (*alt, 1.0)
+        col = _out(mix, "Result")
+    if vary > 0:
+        shade = N("ShaderNodeMapRange")
+        shade.inputs["To Min"].default_value = 1.0 - vary
+        shade.inputs["To Max"].default_value = 1.0 + vary
+        mul = N("ShaderNodeMix")
+        mul.data_type, mul.blend_type = "RGBA", "MULTIPLY"
+        _in(mul, "Factor").default_value = 1.0
+        if col is not None:
+            L(col, _in(mul, "A"))
+        else:
+            _in(mul, "A").default_value = (*stops[0][1], 1.0)
+        # a second random number, so how light a strand is doesn't follow which colour it took
+        rnd = N("ShaderNodeMath")
+        rnd.operation = "FRACT"
+        times = N("ShaderNodeMath")
+        times.operation = "MULTIPLY"
+        L(info.outputs["Random"], times.inputs[0])
+        times.inputs[1].default_value = 7.31
+        L(times.outputs[0], rnd.inputs[0])
+        L(rnd.outputs[0], shade.inputs["Value"])
+        L(shade.outputs["Result"], _in(mul, "B"))
+        col = _out(mul, "Result")
+    if col is not None:
+        L(col, h.inputs["Color"])
+    L(h.outputs[0], out.inputs["Surface"])
+    eevee_branch(mat, variation=0.0 if vary > 0 else 0.15)
     return mat
 
 

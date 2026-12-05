@@ -8,7 +8,7 @@ the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
   Use        follow the head (cut-scenes in Blender), export a groom (.abc) for a game engine
 """
 import bpy
-from bpy.props import BoolProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
 from . import hair_shapes as hs
@@ -35,9 +35,9 @@ def _viewport_share(scene, _context=None):
     """Sets how many of the children every live hair object shows in the viewport (renders get all)."""
     for ob in bpy.data.objects:
         for md in ob.modifiers:
-            if md.type == "NODES" and md.node_group and md.node_group.name.startswith("Duplicate Hair Curves"):
+            if md.type == "NODES" and md.node_group and md.node_group.name.startswith(("Duplicate Hair Curves", hs.LAYERS)):
                 for i in md.node_group.interface.items_tree:
-                    if getattr(i, "in_out", "") == "INPUT" and i.name == "Viewport Amount":
+                    if getattr(i, "in_out", "") == "INPUT" and i.name in ("Viewport Amount", "Viewport"):
                         getattr(md.properties.inputs, i.identifier).value = scene.hs_viewport
         if ob.type == "CURVES" and ob.modifiers:
             ob.update_tag()
@@ -125,6 +125,20 @@ class HS_OT_convert(bpy.types.Operator):
     bl_label = "Convert Section"
     bl_options = {"REGISTER", "UNDO"}
     guides: IntProperty(name="Guides per lock", default=10, min=1, max=64)
+    smoothness: IntProperty(name="Smoothness", default=2, min=0, max=4,
+                            description="Mesh shapes: smoothing levels before the guides (a low-poly shape turns round)")
+    density: IntProperty(name="Density", default=1, min=0, max=4,
+                         description="Mesh shapes: each level doubles the guides across the shape")
+    style: EnumProperty(name="Children", default="AUTO", items=(
+        ("AUTO", "Auto", "Layers when the section has mesh shapes, Clumps for curve locks only"),
+        ("LAYERS", "Layers", "Copies of copies, each wandering on its own: big shapes break up like a groom"),
+        ("CLUMPS", "Clumps", "Children spread round each guide and clumped to it: thin locks stay thin")))
+    wander1: FloatProperty(name="Wander (clumps)", default=0.012, min=0.0, unit="LENGTH", precision=4,
+                           description="Layers: how far each clump wanders off its guide")
+    wander2: FloatProperty(name="Wander (strands)", default=0.004, min=0.0, unit="LENGTH", precision=4,
+                           description="Layers: how far each strand wanders off its clump")
+    wave: FloatProperty(name="Wave length", default=0.07, min=0.001, unit="LENGTH", precision=3,
+                        description="Layers: about how long one wave of the wander is")
     children: IntProperty(name="Children per guide", default=60, min=0, max=400)
     spread: FloatProperty(name="Spread", default=0.0025, min=0.0, unit="LENGTH", precision=4)
     clump: FloatProperty(name="Clump", default=0.55, min=0.0, max=1.0)
@@ -143,7 +157,12 @@ class HS_OT_convert(bpy.types.Operator):
         surf = _surface(context)
         hs.preview(coll.name, on=False)
         mat = context.scene.hs_material
-        ob = hs.hair(f"Hair {coll.name}", coll.name, guides=self.guides, children=self.children, spread=self.spread,
+        style = self.style
+        if style == "AUTO":
+            style = "LAYERS" if any(o.type == "MESH" for o in coll.all_objects) else "CLUMPS"
+        layers = {"wander1": self.wander1, "wander2": self.wander2, "wave": self.wave} if style == "LAYERS" else None
+        ob = hs.hair(f"Hair {coll.name}", coll.name, guides=self.guides, smoothness=self.smoothness, density=self.density,
+                     layers=layers, children=self.children, spread=self.spread,
                      clump=self.clump, trim=self.trim, frizz=self.frizz, noise=self.noise, curl=self.curl,
                      strand_radius=self.strand_radius, material=mat, parent=surf, viewport=context.scene.hs_viewport,
                      cap=context.scene.hs_cap)
