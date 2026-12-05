@@ -1,7 +1,7 @@
 ---
 name: blender-hair-shapes
 description: Realistic strand hair in Blender 5.3 built from shapes. Measure the references with cameras fitted to them, make a hair cap that all hair grows from, block the hairstyle out as locks (curves with a radius, or creased mesh strips), match the blockout to the references in millimetres, then convert it to strand hair with Geometry Nodes. It stays editable by hand, and bakes to brushable curves and Alembic grooms for game engines. The locks become the clumps; tapered tips, stray hairs and baby hair are added on top. Use for any styled hair from references: bangs, parts, pigtails, braids, buns, ponytails.
-license: MIT
+license: GPL-3.0-or-later
 ---
 
 # Hair from shapes
@@ -290,6 +290,36 @@ Build all of this in one collection, `HairShapes`.
   (each level doubles the guides across it) before the guides are taken, and `layers=True` breaks it
   into wandering clumps of wandering strands. Low poly with smoothness 2 and density 2 gave about 200
   guides on a long-hair shell.
+
+### Locks drawn as curves and walls (Hair Shapes)
+The easiest polygonal hair shapes: curves over the head, walls between them. **Hair Shapes** is HairMesh
+by Riel (a port of Stylized HairMesh Creator by catarackta, GPL-3.0-or-later), inside this add-on.
+Its own curves, walls, crowns, guides, symmetry and conversion are used as they are; Hair from Shapes
+only adds the root of each converted lock and the strands.
+- **By hand:** sidebar > Hair > Hair Shapes > New Project (with the head active), then the Hair
+  Shapes tool (Shift+Alt+H): **2** draws a curve (click along the head root first, Enter), **F** makes
+  walls between the selected curves (Alt+F closes them into a volume lock), **D** > Conversion >
+  Convert, Confirm. Then **Strands from Hair Shapes**: one live hair object per group.
+- **From code** (`hs.shapes`, the same project the tool shows, so a person can carry on by hand):
+```python
+S = hs.shapes
+S.project(head, "hair")
+back = S.group("Back")                                     # a group converts to one mesh: a section
+cs = [S.curve(back, pts) for pts in curves_root_to_tip]   # world points, on or 3-5 mm off the head
+S.walls(cs, closed=False, segs=3, bulge=0.15)              # in order across the lock; closed: a volume lock
+side = S.group("Side"); ...; S.mirror(side)                # symmetry: mirrored across the head when converted
+S.convert()                                                # the ticked groups to quad meshes, confirmed
+hair = S.strands(material=mat, parent=head, cap=cap)       # {group: hair}, layers on, density 1
+```
+- **The root** of each lock is its walls' first row: every curve's first point (a lock rooted on a
+  crown's connector roots there). Draw every curve root first; the mesh's `hs_roots` says how many
+  root edges it got (segs × walls, twice with symmetry). 0 means no strands from it.
+- **Live:** each group's strands read its section `Strands <group>` (a collection outside the scene,
+  kept filled by the tool as it converts). Edit curves or walls, Convert and Confirm again, and the
+  strands follow. The converted meshes can stay hidden (Live view): the strands still read them.
+- Its project lives in the .blend (a text block) and saves as `.hairmesh` (File > Export), the
+  format HairMesh and the original app read. The separate HairMesh add-on must be off: with it on,
+  Hair Shapes stays off (their operators share names), and the sidebar says so.
 
 Rules that make it look like hair:
 - **Fill the volume:** the tubes together are the hair's whole volume as the reference shows it.

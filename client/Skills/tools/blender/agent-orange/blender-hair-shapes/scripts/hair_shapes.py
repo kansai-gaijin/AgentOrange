@@ -1,4 +1,4 @@
-"""Hair from shapes: block a hairstyle out as hair locks (curves with a radius per point, or meshes
+"""Hair from Shapes (GPL-3.0-or-later): block a hairstyle out as hair locks (curves with a radius per point, or meshes
 with a creased root edge), check the blockout, then turn it into strand hair with Geometry Nodes.
 
 Blockout (all in one collection, HairShapes by default):
@@ -23,6 +23,11 @@ Hair:
   big_clumps(hair, size)             clumps of many strands about `size` across (thin_tips clump_amount: per-clump lengths)
   hair_material(name, stops)         Principled Hair, one colour or a root-to-tip gradient, plus an EEVEE output
   eevee_branch(mat)                  gives an existing hair material its EEVEE output (EEVEE can't draw hair BSDFs)
+Make the shapes (shape_tools.py, as hs.shapes; the Hair Shapes tool, HairMesh by Riel, does the same by hand):
+  shapes.project(head)               a Hair Shapes project on the head
+  shapes.group(name) / curve(group, points) / walls(curves, closed, segs, bulge) / mirror(group)
+                                     curves over the head root to tip, walls between them: a row of walls is a lock
+  shapes.convert() / strands(...)    the locks to quad meshes, then live hair() on every converted group
 Match the references (hair_match.py):
   ref_camera(ref, head, az)          a camera fitted to a reference picture of this head, from the bare head
   measure(cam)                       the reference's hair in metres: edges, bang line, hairline, lowest points
@@ -64,10 +69,12 @@ from mathutils.bvhtree import BVHTree
 try:  # inside the add-on (a package)
     from .hair_match import compare, measure, ref_camera, sections  # noqa: F401  (hs.ref_camera, hs.measure, ...)
     from .hair_match import _flat, _load, _save
+    from . import shape_tools as shapes  # noqa: F401  (hs.shapes: the Hair Shapes tools from code)
 except ImportError:  # imported or run as a plain script
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from hair_match import compare, measure, ref_camera, sections  # noqa: E402,F401
     from hair_match import _flat, _load, _save  # noqa: E402
+    import shape_tools as shapes  # noqa: E402,F401
 
 SHAPES = "HairShapes"
 CORE = "AO Shapes to Hair"

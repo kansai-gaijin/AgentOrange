@@ -1,6 +1,8 @@
-"""Hair from Shapes, as a Blender add-on: the same library agents call (hair_shapes.py), as buttons in
+"""Hair from Shapes (GPL-3.0-or-later), as a Blender add-on: the same library agents call (hair_shapes.py), as buttons in
 the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
 
+  Hair Shapes  draw locks on the head (curves, walls, crowns: HairMesh by Riel, a port of Stylized HairMesh
+             Creator by catarackta), then strands on every converted group
   Shapes     tubes on or off, stack the sections (the collection's children, the first nearest the scalp)
   Convert    the active section collection to live hair, with its settings in the redo panel;
              Cards to Hair: imported hair cards, a section and hair each (a re-import keeps the hair)
@@ -328,6 +330,38 @@ class HS_OT_export_groom(_Bake, bpy.types.Operator, ExportHelper):
         return {"FINISHED"}
 
 
+class HS_OT_shape_strands(bpy.types.Operator):
+    """Grow strands on every group of the Hair Shapes project that has converted meshes (one hair object per group,
+    live: it follows every conversion). A group that already has strands keeps them"""
+    bl_idname = "hair_shapes.shape_strands"
+    bl_label = "Strands from Hair Shapes"
+    bl_options = {"REGISTER", "UNDO"}
+    smoothness: IntProperty(name="Smoothness", default=0, min=0, max=4,
+                            description="Smoothing levels before the guides (converted meshes are smooth already)")
+    density: IntProperty(name="Density", default=1, min=0, max=4, description="Each level doubles the guides across a lock")
+    wander1: FloatProperty(name="Wander (clumps)", default=0.012, min=0.0, unit="LENGTH", precision=4)
+    wander2: FloatProperty(name="Wander (strands)", default=0.004, min=0.0, unit="LENGTH", precision=4)
+    wave: FloatProperty(name="Wave length", default=0.07, min=0.001, unit="LENGTH", precision=3)
+    strand_radius: FloatProperty(name="Strand radius", default=0.00006, min=0.0, unit="LENGTH", precision=5)
+
+    @classmethod
+    def poll(cls, context):
+        return any(o.get("hairmesh_type") == "mesh" for o in context.scene.objects)
+
+    def execute(self, context):
+        from . import shape_tools
+        try:
+            made = shape_tools.strands(material=context.scene.hs_material, parent=_surface(context), cap=context.scene.hs_cap,
+                                       layers={"wander1": self.wander1, "wander2": self.wander2, "wave": self.wave},
+                                       smoothness=self.smoothness, density=self.density, strand_radius=self.strand_radius,
+                                       viewport=context.scene.hs_viewport)
+        except RuntimeError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Strands on {len(made)} group(s): " + ", ".join(made))
+        return {"FINISHED"}
+
+
 class HS_PT_panel(bpy.types.Panel):
     bl_label = "Hair from Shapes"
     bl_space_type = "VIEW_3D"
@@ -342,6 +376,16 @@ class HS_PT_panel(bpy.types.Panel):
         col.prop(sc, "hs_cap", text="Hair cap")
         col.prop(sc, "hs_material", text="Material")
         col.prop(sc, "hs_viewport", text="Viewport", slider=True)
+        box = lay.box()
+        box.label(text="Hair Shapes (draw locks on the head)")
+        if _tools_on:
+            row = box.row(align=True)
+            row.operator("hairmesh.new_project", text="New Project")
+            row.operator("hairmesh.toggle_tool", text="Tool (Shift+Alt+H)")
+            box.operator("hair_shapes.shape_strands")
+            box.label(text="Curves root to tip, walls between them, Convert (D), then Strands", icon="INFO")
+        else:
+            box.label(text="Off: the separate HairMesh add-on is enabled", icon="ERROR")
         box = lay.box()
         box.label(text="Shapes")
         row = box.row(align=True)
@@ -369,7 +413,7 @@ class HS_PT_panel(bpy.types.Panel):
 
 
 CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
-           HS_OT_game_budget, HS_OT_export_groom, HS_PT_panel)
+           HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_PT_panel)
 
 
 def register():
@@ -388,9 +432,38 @@ def register():
                                                             "A full head at 1 can crash Material Preview")
     for c in CLASSES:
         bpy.utils.register_class(c)
+    _shape_tools(True)
+
+
+def _separate_hairmesh():
+    """The separate HairMesh add-on, when it is enabled too: its operators have the same names as ours."""
+    return next((k for k in bpy.context.preferences.addons.keys() if k == "hairmesh" or k.endswith(".hairmesh")), None)
+
+
+_tools_on = False
+
+
+def _shape_tools(on):
+    """Hair Shapes, the shape tools (curves over the head, walls, locks, crowns; HairMesh by Riel, a port of
+    Stylized HairMesh Creator by catarackta, GPL-3.0-or-later): registered with the add-on unless the separate
+    HairMesh is enabled, whose operators would clash with them."""
+    global _tools_on
+    from . import hairmesh
+    if on:
+        other = _separate_hairmesh()
+        if other:
+            print(f"Hair from Shapes: the separate HairMesh add-on ({other}) is enabled, so Hair Shapes stays off; "
+                  "disable HairMesh and enable Hair from Shapes again to use it")
+            return
+        hairmesh.register()
+        _tools_on = True
+    elif _tools_on:
+        hairmesh.unregister()
+        _tools_on = False
 
 
 def unregister():
+    _shape_tools(False)
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
     del bpy.types.Scene.hs_shapes, bpy.types.Scene.hs_surface, bpy.types.Scene.hs_material, bpy.types.Scene.hs_viewport

@@ -1,16 +1,20 @@
 schema_version = "1.0.0"
 
 id = "hair_from_shapes"
-version = "1.1.0"
+version = "1.2.0"
 name = "Hair from Shapes"
 tagline = "Shape hair as locks, convert to strands, brush, bake and export"
 maintainer = "Agent Orange"
 type = "add-on"
 blender_version_min = "5.3.0"
-license = ["SPDX:MIT"]
+# Hair Shapes, the shape tools inside (the hairmesh folder), is HairMesh by Riel, a port of Stylized HairMesh Creator
+# by catarackta (https://catarackta.netlify.app/), GPL-3.0-or-later with the original author's written permission
+# (hairmesh/CREDITS.md). Its logo is left out (hairmesh/TRADEMARKS.md); its other icons are CC0-1.0.
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = ["2026 Agent Orange", "2026 Riel", "2026 catarackta"]
 
 [permissions]
-files = "Export grooms and write check pictures"
+files = "Export grooms and pictures, read and write .hairmesh projects"
 
 [build]
 paths_exclude_pattern = ["__pycache__/", "/.git/", "*.pyc"]
