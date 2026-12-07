@@ -12,10 +12,13 @@ the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
 """
 import sys
 
-# Installed again over an older version (or Reload Scripts), Blender runs this file again but keeps the modules it
-# imported before: without this the buttons would be new and the code behind them old until a restart
+# Installed again over an older version (or Reload Scripts), Blender runs this file again in the same module and keeps
+# the modules it imported before, in sys.modules and as names here (from . import x finds those first): without this
+# the buttons would be new and the code behind them old until a restart
 for _k in [k for k in sys.modules if k.startswith(__name__ + ".")]:
     del sys.modules[_k]
+for _n in [n for n, v in globals().items() if isinstance(v, type(sys)) and v.__name__.startswith(__name__ + ".")]:
+    del globals()[_n]
 
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
