@@ -1,6 +1,7 @@
 """Hair from Shapes (GPL-3.0-or-later), as a Blender add-on: the same library agents call (hair_shapes.py), as buttons in
 the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
 
+  Hair cap   Make: the scalp inside a hairline found from the ears, in the hair's colour; the hair roots on it
   Hair Shapes  draw locks on the head (curves, walls, crowns: HairMesh by Riel, a port of Stylized HairMesh
              Creator by catarackta), then strands on every converted group
   Shapes     tubes on or off, stack the sections (the collection's children, the first nearest the scalp)
@@ -47,6 +48,25 @@ def _viewport_share(scene, _context=None):
 
 def _hair_selected(context):
     return [o for o in context.selected_objects if o.type == "CURVES"]
+
+
+def _root_colour(mat):
+    """The hair's colour at the root, linear RGB, from its material: Principled Hair coloured directly (its Color, or
+    the first stop of a gradient), Principled BSDF (Base Color) or Hair BSDF. None when it has none of them."""
+    if mat is None or mat.node_tree is None:
+        return None
+    for kind, name in (("ShaderNodeBsdfHairPrincipled", "Color"), ("ShaderNodeBsdfPrincipled", "Base Color"),
+                       ("ShaderNodeBsdfHair", "Color")):
+        for n in mat.node_tree.nodes:
+            if n.bl_idname != kind or name not in n.inputs or getattr(n, "parametrization", "COLOR") != "COLOR":
+                continue
+            sock = n.inputs[name]
+            if not sock.is_linked:
+                return tuple(sock.default_value[:3])
+            src = sock.links[0].from_node
+            if src.bl_idname == "ShaderNodeValToRGB":
+                return tuple(src.color_ramp.elements[0].color[:3])
+    return None
 
 
 class HS_OT_tubes(bpy.types.Operator):
@@ -362,6 +382,51 @@ class HS_OT_shape_strands(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class HS_OT_make_cap(bpy.types.Operator):
+    """The hair cap: the Head's scalp inside a hairline found from its ears, as its own mesh just over the head in the
+    hair's colour, so no skin shows between strands. It becomes the Hair cap and the Head's hair roots on it. Made
+    again, it replaces the cap this button made"""
+    bl_idname = "hair_shapes.make_cap"
+    bl_label = "Make Hair Cap"
+    bl_options = {"REGISTER", "UNDO"}
+    front: FloatProperty(name="Forehead", default=0.45, min=0.0, max=1.0, subtype="FACTOR",
+                         description="The hairline over the forehead: how far up from the ears' tops to the top of the head")
+    sideburn: FloatProperty(name="Sideburns", default=0.5, min=0.0, max=1.0, subtype="FACTOR",
+                            description="How far down in front of each ear the hairline comes, as a share of the ear")
+    nape: FloatProperty(name="Nape", default=0.012, min=0.0, max=0.05, unit="LENGTH", precision=3,
+                        description="How far below the earlobes the hairline is at the back of the neck")
+    fade: FloatProperty(name="Soft edge", default=0.006, min=0.0, max=0.03, unit="LENGTH", precision=3,
+                        description="How wide the cap's edge fades out across the hairline")
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.hs_surface is not None
+
+    def execute(self, context):
+        sc = context.scene
+        head = sc.hs_surface
+        try:
+            line = hs.hairline(head, front=self.front, nape=self.nape, sideburn=self.sideburn)
+        except ValueError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        old = sc.hs_cap if sc.hs_cap is not None and sc.hs_cap.get("hs_cap_of") == head.name else None
+        colour = _root_colour(sc.hs_material)
+        cap = hs.hair_cap(head, line, fade=self.fade, **({"color": colour} if colour else {}))
+        cap["hs_cap_of"] = head.name
+        sc.hs_cap = cap
+        hair = hs.use_cap(cap, head)
+        if old is not None:
+            me = old.data
+            bpy.data.objects.remove(old)
+            if me is not None and me.users == 0:
+                bpy.data.meshes.remove(me)
+            cap.name = cap.data.name = "HairCap"
+        self.report({"INFO"}, f"{cap.name}: {len(cap.data.polygons)} faces on {head.name}; "
+                              f"{len(hair)} hair object(s) root on it")
+        return {"FINISHED"}
+
+
 class HS_PT_panel(bpy.types.Panel):
     bl_label = "Hair from Shapes"
     bl_space_type = "VIEW_3D"
@@ -373,7 +438,9 @@ class HS_PT_panel(bpy.types.Panel):
         col = lay.column(align=True)
         col.prop(sc, "hs_shapes", text="Shapes")
         col.prop(sc, "hs_surface", text="Head")
-        col.prop(sc, "hs_cap", text="Hair cap")
+        row = col.row(align=True)
+        row.prop(sc, "hs_cap", text="Hair cap")
+        row.operator("hair_shapes.make_cap", text="Make")
         col.prop(sc, "hs_material", text="Material")
         col.prop(sc, "hs_viewport", text="Viewport", slider=True)
         box = lay.box()
@@ -413,7 +480,7 @@ class HS_PT_panel(bpy.types.Panel):
 
 
 CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
-           HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_PT_panel)
+           HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_PT_panel)
 
 
 def register():

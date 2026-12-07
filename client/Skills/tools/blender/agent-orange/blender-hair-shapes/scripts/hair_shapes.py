@@ -45,6 +45,7 @@ Hand it over:
   game_budget(objects, strands)      fewer, wider strands for a game (50,000: MetaHuman LOD0), still live
   hairline(head)                     a human hairline found from the head (its ears), for the cap
   hair_cap(head, hairline)           the scalp all hair grows from; make it first
+  use_cap(cap, head)                 hair grown before the cap (or a cap made again) roots on it
   to_cap(cap, locks)                 every lock rooted on the cap (strays routed back along their lock)
   export_groom(objects, path)        an Alembic groom to Epic's schema: group ids, root UVs, guides, in cm
   (this folder is also the "Hair from Shapes" Blender extension: the same, as sidebar buttons)
@@ -665,6 +666,24 @@ def hair_cap(head, hairline_points, color=(0.012, 0.010, 0.010), apex=None, offs
         print(f"HAIR CAP: couldn't bind it to {h.name} ({e}); it moves with the head only by its parent")
     print(f"HAIR CAP {name}: {len(cap_me.polygons)} faces of {len(me.polygons)} on {h.name}")
     return cap
+
+
+def use_cap(cap, head):
+    """Hair already grown from `head` roots on `cap` from now on (a cap made after the hair, or made again): every
+    Keep Out Of Head modifier whose Head is `head` takes the cap. Returns the hair objects changed."""
+    cap, head = _ob(cap), _ob(head)
+    changed = []
+    for ob in bpy.data.objects:
+        for md in ob.modifiers:
+            if md.type != "NODES" or md.node_group is None or not md.node_group.name.startswith(KEEP_OUT):
+                continue
+            ids = {i.name: i.identifier for i in md.node_group.interface.items_tree if getattr(i, "in_out", "") == "INPUT"}
+            if "Head" not in ids or "Cap" not in ids or getattr(md.properties.inputs, ids["Head"]).value != head:
+                continue
+            getattr(md.properties.inputs, ids["Cap"]).value = cap
+            ob.update_tag()
+            changed.append(ob)
+    return changed
 
 
 def _cap_material(name, color):
