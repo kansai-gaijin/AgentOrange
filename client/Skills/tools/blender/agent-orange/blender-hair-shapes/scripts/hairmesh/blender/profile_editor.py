@@ -36,6 +36,7 @@ from bpy.props import EnumProperty
 from ..core import profedit as PE, tube as TB
 from . import live, owner, pick, select, session
 from .coords import to_blender
+from .ops_draw import NAV_MOUSE                                      # (Hair from Shapes: the keymap's navigation buttons)
 
 GAP_PX = 14                                                         # between two frames, in the original's pixels
 MARGIN_PX = 48                                                      # from the region's bottom edge
@@ -295,7 +296,7 @@ class HAIRMESH_OT_profile_editor(bpy.types.Operator):
             return {'RUNNING_MODAL'}
         if t in {'RET', 'NUMPAD_ENTER', 'ESC'} and v == 'PRESS':
             return self._finish(context)
-        if t in {'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN', 'TRACKPADZOOM'}:
+        if t in {'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN', 'TRACKPADZOOM'} or t in NAV_MOUSE:   # (Hair from Shapes: or a keymap's navigation button)
             return {'PASS_THROUGH'}                                 # (the view moves; the frames stay)
         return {'RUNNING_MODAL'}
 

@@ -17,7 +17,7 @@ from ..core.gestures import drag_step
 from . import draw as drawmod, errorlog, live, select, session
 from .ops_draw import NAV_EVENTS
 
-NAV = frozenset(NAV_EVENTS)                                         # (the viewport's navigation, the numpad's views too)
+NAV = NAV_EVENTS                                                    # (the viewport's navigation, the numpad's views too; Hair from Shapes: the set itself, so the keymap's buttons join it)
 SEL_KEYS = ('sel_curves', 'sel_anchors', 'edge_sel')                # (the selections a release stores in Scene.hairmesh)
 
 

@@ -29,6 +29,41 @@ from .coords import f32, to_blender
 NAV_EVENTS = {'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'WHEELINMOUSE', 'WHEELOUTMOUSE', 'TRACKPADPAN', 'TRACKPADZOOM', 'MOUSEROTATE', 'MOUSESMARTZOOM',
               'NUMPAD_0', 'NUMPAD_1', 'NUMPAD_2', 'NUMPAD_3', 'NUMPAD_4', 'NUMPAD_5', 'NUMPAD_6', 'NUMPAD_7', 'NUMPAD_8', 'NUMPAD_9', 'NUMPAD_PERIOD',
               'NUMPAD_MINUS', 'NUMPAD_PLUS', 'NUMPAD_SLASH', 'NUMPAD_ASTERIX', 'HOME', 'NDOF_MOTION'}
+NAV_BASE = frozenset(NAV_EVENTS)
+# (Hair from Shapes: the mouse buttons the user's own keymap moves the view with, e.g. orbit on side button 5 and pan
+# on 4, join NAV_EVENTS, so a curve can be drawn while the view turns. Mouse buttons only: a key such as Ctrl + Minus
+# (zoom) must stay a key in the modals that read it, the typed value of a move. NAV_MOUSE: what the keymap added.)
+NAV_OPS = frozenset(('view3d.rotate', 'view3d.move', 'view3d.zoom', 'view3d.dolly', 'view3d.navigate', 'view3d.walk', 'view3d.fly',
+                     'view3d.view_orbit', 'view3d.view_pan', 'view3d.view_roll', 'view3d.zoom_border'))
+NAV_MOUSE = set()
+
+
+def nav_refresh(context=None):
+    """(Hair from Shapes) NAV_EVENTS, POINTER NAV and the scissors' LEAD_GONE with the mouse buttons the user's 3D View keymap
+    gives the view's navigation; the sets are shared, so every modal that reads them sees the change"""
+    try:
+        kc = (context or bpy.context).window_manager.keyconfigs.user
+        km = kc.keymaps.get('3D View') if kc else None
+        found = set()
+        for k in (km.keymap_items if km else ()):
+            t = k.type
+            mouse = t.endswith('MOUSE') or t.startswith(('TRACKPAD', 'NDOF'))
+            if k.active and k.idname in NAV_OPS and mouse and t not in ('LEFTMOUSE', 'RIGHTMOUSE') and t not in NAV_BASE \
+                    and not t.startswith('WHEEL'):                          # (the wheel is Blender's already, or the circle's size)
+                found.add(t)
+    except Exception:
+        errorlog.record('draw: the navigation keys of the keymap')
+        return
+    from . import ops_scissors
+    for S in (NAV_EVENTS, pointer.NAV, ops_scissors.LEAD_GONE):
+        S.difference_update(NAV_MOUSE - NAV_BASE)
+        S.update(found)
+    NAV_MOUSE.clear(); NAV_MOUSE.update(found)
+
+
+def _nav_refresh_later():
+    nav_refresh()
+    return None
 
 
 KEYS = ((('LMB',), 'Place Anchor'), (('Enter', 'RMB'), 'Finish Curve'), (('Esc',), 'Finish, Back to Select'))
@@ -102,6 +137,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             return {'PASS_THROUGH'}                                 # LMB means select in the other sub-tools
         if context.area is None or context.area.type != 'VIEW_3D' or context.region is None or context.region_data is None:
             return {'PASS_THROUGH'}
+        nav_refresh(context)                                        # (Hair from Shapes: the keymap's navigation buttons, as they are now)
         self.root = session.find_root(context)
         self.P = session.get_project(self.root)
         if hm.draw_mode == 'FREEHAND':
@@ -685,6 +721,7 @@ def register():
     bpy.utils.register_class(HAIRMESH_OT_draw_curve)
     bpy.utils.register_class(HAIRMESH_OT_draw_hover)
     bpy.utils.register_class(HAIRMESH_MT_draw_target)
+    bpy.app.timers.register(_nav_refresh_later, first_interval=0.5)   # (Hair from Shapes: the user keyconfig is ready after the add-ons)
 
 
 def unregister():

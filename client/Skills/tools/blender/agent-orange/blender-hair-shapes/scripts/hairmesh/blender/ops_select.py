@@ -41,7 +41,7 @@ from ..core.selection import Selection
 from ..core.vec3 import V3
 from . import draw as drawmod, live, modal_keys, owner, pick, pointer, select, session, slow
 from .coords import f32
-from .ops_draw import NAV_EVENTS, head_visible, model_cam, model_ray
+from .ops_draw import NAV_EVENTS, NAV_MOUSE, head_visible, model_cam, model_ray
 
 PICK_ANCHOR_PX = 10                                                 # pickAnchor (8426)
 PICK_CURVE_PX = 7                                                   # pickCurve (8432)
@@ -1161,7 +1161,7 @@ class HAIRMESH_OT_select_circle(bpy.types.Operator):
             self._circle(context, event)
             if self.painting is not None:
                 self._paint(context, event)
-        elif t == 'MIDDLEMOUSE':
+        elif t == 'MIDDLEMOUSE' or t in NAV_MOUSE:                  # (Hair from Shapes: or a mouse button the keymap navigates with)
             # the close of lot 1.4c (question 15 of the stop of phase 2b, the owner's answer B): the middle button is
             # Blender's navigation inside the circle too (turn, Shift: pan, Ctrl: zoom); the circle stays on
             return {'PASS_THROUGH'}
