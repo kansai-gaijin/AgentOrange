@@ -95,8 +95,8 @@ cap = hs.hair_cap(head, hairline, color=root_rgb)
   with the reference before any lock.
 - **It stays in Blender:** only the curves go to the engine. The cap is where they grow from, what
   the brushes and `follow` attach to, and where the roots' UVs come from: it keeps the head's UVs.
-- **Hair made before the cap:** `hs.use_cap(cap, head)` roots it on the cap. By hand, **Make** next to
-  Hair cap in the panel does all of it: the hairline, the cap in the colour of the panel's Material,
+- **Hair made before the cap:** `hs.use_cap(cap, head)` roots it on the cap. By hand, **+** (Make Hair Cap)
+  next to Hair cap in the panel does all of it: the hairline, the cap in the colour of the panel's Material,
   and the hair already there rooted on it.
 
 Then the rules carry through every step:

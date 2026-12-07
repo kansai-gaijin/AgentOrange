@@ -1,7 +1,7 @@
 """Hair from Shapes (GPL-3.0-or-later), as a Blender add-on: the same library agents call (hair_shapes.py), as buttons in
 the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
 
-  Hair cap   Make: the scalp inside a hairline found from the ears, in the hair's colour; the hair roots on it
+  Hair cap   + (Make Hair Cap): the scalp inside a hairline found from the ears, in the hair's colour; the hair roots on it
   Hair Shapes  draw locks on the head (curves, walls, crowns: HairMesh by Riel, a port of Stylized HairMesh
              Creator by catarackta), then strands on every converted group
   Shapes     tubes on or off, stack the sections (the collection's children, the first nearest the scalp)
@@ -10,6 +10,13 @@ the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
   Bake       guides (comb them, the children stay live), strands (everything real), unbake
   Use        follow the head (cut-scenes in Blender), export a groom (.abc) for a game engine
 """
+import sys
+
+# Installed again over an older version (or Reload Scripts), Blender runs this file again but keeps the modules it
+# imported before: without this the buttons would be new and the code behind them old until a restart
+for _k in [k for k in sys.modules if k.startswith(__name__ + ".")]:
+    del sys.modules[_k]
+
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
@@ -440,7 +447,7 @@ class HS_PT_panel(bpy.types.Panel):
         col.prop(sc, "hs_surface", text="Head")
         row = col.row(align=True)
         row.prop(sc, "hs_cap", text="Hair cap")
-        row.operator("hair_shapes.make_cap", text="Make")
+        row.operator("hair_shapes.make_cap", text="", icon="ADD")
         col.prop(sc, "hs_material", text="Material")
         col.prop(sc, "hs_viewport", text="Viewport", slider=True)
         box = lay.box()
