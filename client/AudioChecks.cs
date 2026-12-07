@@ -53,7 +53,15 @@ internal static class AudioChecks
         var copying = process.StandardOutput.BaseStream.CopyToAsync(output);
         var errors = process.StandardError.ReadToEndAsync();
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        await process.WaitForExitAsync(limit.Token);
+        try
+        {
+            await process.WaitForExitAsync(limit.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw new InvalidOperationException("ffmpeg took longer than 2 minutes to decode it, so it was stopped.");
+        }
         await copying;
         if (process.ExitCode != 0) throw new InvalidOperationException($"ffmpeg couldn't read it: {(await errors).Trim()}");
         return output.ToArray();

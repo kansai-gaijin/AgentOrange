@@ -105,17 +105,25 @@ internal static class AssetChecks
         }
     }
 
-    /// <summary>The whole check, a line per thing it looked at, for an agent.</summary>
-    public static string Describe(AssetCheck check)
+    /// <summary>
+    /// The check for an agent: one line when it's clean, and otherwise a line for each thing that
+    /// didn't pass, with the passes counted, so a clean check costs almost nothing to read. Everything
+    /// gives every line, passes too, as the card's tooltip shows.
+    /// </summary>
+    public static string Describe(AssetCheck check, bool everything = false)
     {
         var what = check.About ?? $"{check.Objects} {(check.Objects == 1 ? "object" : "objects")}, {check.Triangles:N0} triangles"
             + (check.Dimensions is [var x, var y, var z] ? $", {x:0.###} × {y:0.###} × {z:0.###} m" : "");
         var lines = new List<string> { $"{check.Path}: {check.Summary}. {what}. Checked {(check.Tool == "Agent Orange" ? "by Agent Orange" : $"in {check.Tool}")}." };
-        foreach (var item in check.Checks.OrderBy(each => each.Result switch { "fail" => 0, "warn" => 1, "skipped" => 2, _ => 3 }))
+        var shown = everything ? check.Checks : [.. check.Checks.Where(each => each.Result != "pass")];
+        foreach (var item in shown.OrderBy(each => each.Result switch { "fail" => 0, "warn" => 1, "skipped" => 2, _ => 3 }))
         {
             var mark = item.Result switch { "fail" => "FAIL", "warn" => "warn", "skipped" => "skipped", _ => "pass" };
             lines.Add($"- {mark}: {item.Name}. {item.Detail}");
         }
+        var passed = check.Checks.Count(each => each.Result == "pass");
+        if (!everything && passed > 0 && shown.Count > 0)
+            lines.Add($"- {passed} other {(passed == 1 ? "check" : "checks")} passed: {string.Join(", ", check.Checks.Where(each => each.Result == "pass").Select(each => each.Name.ToLowerInvariant()))}.");
         return string.Join("\n", lines);
     }
 }

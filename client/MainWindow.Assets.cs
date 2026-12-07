@@ -183,7 +183,7 @@ public partial class MainWindow
                 FontSize = 12.5,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(15, 2, 0, 0),
-                ToolTip = new TextBlock { Text = $"Checked {check.At.ToLocalTime():d MMM, HH:mm}\n" + AssetChecks.Describe(check), TextWrapping = TextWrapping.Wrap, MaxWidth = 520 },
+                ToolTip = new TextBlock { Text = $"Checked {check.At.ToLocalTime():d MMM, HH:mm}\n" + AssetChecks.Describe(check, everything: true), TextWrapping = TextWrapping.Wrap, MaxWidth = 520 },
             };
             AutomationProperties.SetName(checkLine, check.Summary);
             lines.Children.Add(checkLine);

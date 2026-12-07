@@ -211,8 +211,8 @@ def check():
 
         trees.append((name, bm, BVHTree.FromBMesh(bm, epsilon=0.0) if bm.faces and not is_collision(name) else None))
 
-    def counted(found, what):
-        return "; ".join(f"{n}: {plural(c, what)}" for n, c in found[:LISTED]) + (f"; and {len(found) - LISTED} more objects" if len(found) > LISTED else "")
+    def counted(found, what, many=None):
+        return "; ".join(f"{n}: {plural(c, what, many)}" for n, c in found[:LISTED]) + (f"; and {len(found) - LISTED} more objects" if len(found) > LISTED else "")
 
     add("loose", "No loose vertices or edges",
         "fail" if loose_vertices or loose_edges else "pass",
@@ -307,7 +307,214 @@ def check():
 
     for _, bm in pieces:
         bm.free()
+    check_animation(add, armatures, shaped)
     write(out, path, started, checks, shaped, armatures, actions, triangles, vertices, size)
+
+
+# Animation: each clip of each rig is played through and measured. The ideas follow BoneDry's track
+# lint (github.com/wrong-nebula/bonedry, MIT): rotations keyed the long way round, planted feet that
+# slide, sudden jumps between frames, and skin that collapses when posed (the "candy wrapper").
+MOST_FRAMES_PER_CLIP = 600
+MOST_CLIPS = 24
+POSES_FOR_SKIN = 8
+MOST_TRIANGLES_FOR_SKIN = 200_000
+
+
+def fcurves_of(action):
+    """Every F-curve in an action, in Blender's layered actions (4.4 on) and the older kind."""
+    layers = getattr(action, "layers", None)
+    if layers:
+        for layer in layers:
+            for strip in layer.strips:
+                for bag in getattr(strip, "channelbags", []):
+                    yield from bag.fcurves
+    elif hasattr(action, "fcurves"):
+        yield from action.fcurves
+
+
+def bone_of(data_path):
+    if data_path.startswith('pose.bones["'):
+        return data_path[len('pose.bones["'):].split('"]', 1)[0]
+    return None
+
+
+def play(armature, action):
+    """Puts one clip on the rig on its own, with the NLA off so other clips don't blend in."""
+    data = armature.animation_data or armature.animation_data_create()
+    data.use_nla = False
+    data.action = action
+    if hasattr(data, "action_slot") and data.action_slot is None:
+        suitable = list(getattr(data, "action_suitable_slots", []))
+        if suitable:
+            data.action_slot = suitable[0]
+
+
+def triangle_areas(o, depsgraph):
+    import numpy
+    evaluated = o.evaluated_get(depsgraph)
+    mesh = evaluated.to_mesh()
+    try:
+        mesh.calc_loop_triangles()
+        points = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float64)
+        mesh.vertices.foreach_get("co", points)
+        points = points.reshape(-1, 3)
+        corners = numpy.empty(len(mesh.loop_triangles) * 3, dtype=numpy.int64)
+        mesh.loop_triangles.foreach_get("vertices", corners)
+        corners = corners.reshape(-1, 3)
+        a, b, c = points[corners[:, 0]], points[corners[:, 1]], points[corners[:, 2]]
+        return 0.5 * numpy.linalg.norm(numpy.cross(b - a, c - a), axis=1)
+    finally:
+        evaluated.to_mesh_clear()
+
+
+def check_animation(add, armatures, shaped):
+    import numpy
+    scene = bpy.context.scene
+    clips = []  # (armature, action)
+    for armature in armatures:
+        bone_names = {b.name for b in armature.pose.bones}
+        for action in bpy.data.actions:
+            if any(bone_of(c.data_path) in bone_names for c in fcurves_of(action)):
+                clips.append((armature, action))
+    if not clips:
+        return
+    skipped_clips = max(0, len(clips) - MOST_CLIPS)
+    clips = clips[:MOST_CLIPS]
+
+    flips, slides, jumps, collapses = [], [], [], []
+    footed = False
+    for armature, action in clips:
+        label = f"{action.name}" if len(armatures) == 1 else f"{armature.name}'s {action.name}"
+        play(armature, action)
+        start, end = int(math.floor(action.frame_range[0])), int(math.ceil(action.frame_range[1]))
+        step = max(1, math.ceil((end - start + 1) / MOST_FRAMES_PER_CLIP))
+        frames = list(range(start, end + 1, step))
+        fps = scene.render.fps / scene.render.fps_base
+        seconds_per_step = step / fps
+
+        # Rotations keyed the long way round: two keys of a quaternion more than half a turn apart in
+        # sign, so the bone spins nearly all the way round between them.
+        by_bone = {}
+        for curve in fcurves_of(action):
+            bone = bone_of(curve.data_path)
+            if bone and curve.data_path.endswith(".rotation_quaternion") and 0 <= curve.array_index < 4:
+                by_bone.setdefault(bone, [None] * 4)[curve.array_index] = curve
+        for bone, curves in by_bone.items():
+            pose_bone = armature.pose.bones.get(bone)
+            if pose_bone is None or pose_bone.rotation_mode != "QUATERNION" or None in curves:
+                continue
+            keyed = sorted({round(k.co.x, 3) for c in curves for k in c.keyframe_points})
+            previous = None
+            for frame in keyed:
+                q = [c.evaluate(frame) for c in curves]
+                if previous is not None and sum(x * y for x, y in zip(previous[1], q)) < 0:
+                    flips.append(f"{bone} in {label} between frames {previous[0]:g} and {frame:g}")
+                    break
+                previous = (frame, q)
+
+        # Rest pose: the rig's height, its feet (the lowest bone at the end of each low chain, with a
+        # parent), and each skinned mesh's triangle areas at rest.
+        rest_heads = {b.name: armature.matrix_world @ b.head_local for b in armature.data.bones}
+        heights = [p.z for p in rest_heads.values()]
+        height = max(max(heights) - min(heights), 1e-3)
+        low = {b.name for b in armature.data.bones if b.parent and rest_heads[b.name].z <= min(heights) + 0.15 * height}
+        feet = [name for name in low if not any(child.name in low for child in armature.data.bones[name].children)]
+        skinned = [o for o in shaped if o.type == "MESH" and any(m.type == "ARMATURE" and m.object == armature for m in o.modifiers)]
+        rest_areas = {}
+        if skinned:
+            armature.data.pose_position = "REST"
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            depsgraph.update()
+            for o in skinned:
+                areas = triangle_areas(o, depsgraph)
+                if 0 < len(areas) <= MOST_TRIANGLES_FOR_SKIN:
+                    rest_areas[o.name] = areas
+            armature.data.pose_position = "POSE"
+
+        # Play it through: each bone's place and turn per frame, and the skin at a few poses.
+        skin_frames = set(frames[:: max(1, len(frames) // POSES_FOR_SKIN)][:POSES_FOR_SKIN] + [frames[-1]])
+        places = {b.name: [] for b in armature.pose.bones}
+        turns = {b.name: [] for b in armature.pose.bones}
+        worst_skin = (0.0, None, None)  # (share collapsed, mesh, frame)
+        for frame in frames:
+            scene.frame_set(frame)
+            for pose_bone in armature.pose.bones:
+                places[pose_bone.name].append(armature.matrix_world @ pose_bone.head)
+                turns[pose_bone.name].append((armature.matrix_world @ pose_bone.matrix).to_quaternion())
+            if frame in skin_frames and rest_areas:
+                depsgraph = bpy.context.evaluated_depsgraph_get()
+                for o in skinned:
+                    if o.name not in rest_areas:
+                        continue
+                    areas = triangle_areas(o, depsgraph)
+                    rest = rest_areas[o.name]
+                    if len(areas) != len(rest):
+                        continue
+                    counted_rest = rest > 1e-10
+                    if not counted_rest.any():
+                        continue
+                    share = float(numpy.count_nonzero(areas[counted_rest] < 0.2 * rest[counted_rest])) / float(numpy.count_nonzero(counted_rest))
+                    if share > worst_skin[0]:
+                        worst_skin = (share, o.name, frame)
+        if worst_skin[0] > 0.015:
+            collapses.append(f"{worst_skin[1]} in {label} at frame {worst_skin[2]}: {worst_skin[0] * 100:.1f}% of its triangles shrink to under a fifth of their size")
+
+        # Planted feet that slide. A foot is planted when it's near the lowest any foot gets and hardly
+        # moving up or down. An in-place cycle moves planted feet back at the walking speed, so the
+        # slide is how far a planted foot's speed is from the usual planted speed.
+        if feet and len(frames) > 1:
+            ground = min(p.z for name in feet for p in places[name])
+            near = ground + max(0.03, 0.02 * height)
+            planted = []  # (foot, frame, horizontal velocity)
+            for name in feet:
+                track = places[name]
+                for i in range(1, len(track)):
+                    a, b = track[i - 1], track[i]
+                    if a.z <= near and b.z <= near and abs(b.z - a.z) / seconds_per_step <= 0.1 * height:
+                        planted.append((name, frames[i], ((b.x - a.x) / seconds_per_step, (b.y - a.y) / seconds_per_step)))
+            if len(planted) >= 4:
+                footed = True
+                usual_x = float(numpy.median([v[0] for _, _, v in planted]))
+                usual_y = float(numpy.median([v[1] for _, _, v in planted]))
+                allowed = max(0.05, 0.12 * height)
+                worst = {}
+                for name, frame, (vx, vy) in planted:
+                    slide = math.hypot(vx - usual_x, vy - usual_y)
+                    if slide > allowed and slide > worst.get(name, (0, 0))[0]:
+                        worst[name] = (slide, frame)
+                for name, (slide, frame) in sorted(worst.items()):
+                    slides.append(f"{name} in {label} slides {slide:.2f} m/s at frame {frame} (allowed {allowed:.2f})")
+
+        # Sudden jumps: a bone turning more than 70 degrees in one frame, or moving a tenth of the rig's
+        # height in one frame when it usually moves far less.
+        if step == 1 and len(frames) > 2:
+            for pose_bone in armature.pose.bones:
+                name = pose_bone.name
+                track, spins = places[name], turns[name]
+                moves = [(track[i] - track[i - 1]).length for i in range(1, len(track))]
+                usual = float(numpy.median(moves)) if moves else 0.0
+                for i in range(1, len(track)):
+                    # q and -q are the same turn, so the shorter way round is the one that counts.
+                    angle = spins[i - 1].rotation_difference(spins[i]).angle
+                    angle = min(angle, 2 * math.pi - angle)
+                    if angle > math.radians(70) or (moves[i - 1] > 0.1 * height and moves[i - 1] > 8 * max(usual, 1e-6)):
+                        jumps.append(f"{name} in {label} at frame {frames[i]} ({math.degrees(angle):.0f}°, {moves[i - 1]:.3g} m)")
+                        break
+
+    played = f"{plural(len(clips), 'clip')} played through" + (f", {skipped_clips} more not checked" if skipped_clips else "")
+    add("anim_flips", "Rotations take the short way",
+        "warn" if flips else "pass",
+        "Bones keyed so they spin nearly all the way round between two keys (quaternion signs flip): " + names(flips) + ". Usually a mistake; flip the later key's sign." if flips else f"No long-way rotations in {played}.")
+    add("foot_slide", "Planted feet stay put",
+        "warn" if slides else ("pass" if footed else "skipped"),
+        "Feet sliding while on the ground: " + names(slides) + ". Fine for a skid; otherwise fix the feet with IK or match the root's speed." if slides
+        else f"No planted foot slides in {played}." if footed else "No bones near the ground to treat as feet, or no foot is ever planted.")
+    add("anim_jumps", "No sudden jumps",
+        "warn" if jumps else "pass",
+        "Bones that jump in a single frame: " + names(jumps) + ". Fine for a cut or a snap meant to be seen; otherwise a missing key or a bad one." if jumps else f"Nothing jumps between frames in {played}.")
+    add("skin_collapse", "Skin keeps its shape when posed",
+        "warn" if collapses else "pass",
+        "Skin squashed flat in a pose (candy-wrapper twist or bad weights): " + names(collapses) + ". Spread the weights, add a twist bone, or use preserve volume." if collapses else f"No skin collapses in {played}.")
 
 
 def write(out, path, started, checks, shaped, armatures, actions, triangles, vertices, size):
