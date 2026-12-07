@@ -11,9 +11,11 @@ row of walls is a lock), Convert turns the locks into quad meshes, and strands()
   convert(groups=None)                the ticked groups (or these) converted to quad meshes and confirmed
   strands(groups=None, **hair_args)   hair() on each converted group: live, it follows every conversion
   mirror(group, on=True, axis='x')    the group's symmetry: its curves and walls mirrored across the head
+  with batch(): ...                   many curves and walls, saved once at the end (one by one gets slower each call)
 
 Everything goes through the registered shape tools (their own operators and core), so the project stays the one the
 Hair Shapes tool and its menus show; a person can carry on by hand where the agent left off."""
+import contextlib
 import sys
 
 import bpy
@@ -55,9 +57,32 @@ def _current():
     return root, P
 
 
+_batch = [0]
+
+
 def _commit(root, P):
+    if _batch[0]:
+        return                                                      # inside batch(): saved once at its end
     _pkg, get = _mods()
     get("blender.select").commit(bpy.context, root, P, full=True)
+
+
+@contextlib.contextmanager
+def batch():
+    """Many groups, curves and walls in one go: the project is saved and redrawn once at the end, not after every call.
+    Every save writes and redraws the whole project, so each call was slower than the last: 330 curves and their walls
+    took over nine minutes one by one. Convert after the batch.
+        with st.batch():
+            for pts in curves: ids.append(st.curve(g, pts))
+            st.walls(ids)"""
+    _batch[0] += 1
+    try:
+        yield
+    finally:
+        _batch[0] -= 1
+        if not _batch[0]:
+            root, P = _current()
+            _commit(root, P)
 
 
 def project(head, name="hair-project"):

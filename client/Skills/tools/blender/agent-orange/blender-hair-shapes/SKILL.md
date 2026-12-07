@@ -66,14 +66,31 @@ print(hs.measure(cam))
 
 ## 2. Make the hair cap first
 Three rules hold for every hairstyle:
-1. **There's always a hair cap.** It's the scalp inside the hairline, as its own mesh in the hair's
-   root colour.
+1. **There's always a hair cap.** It's the scalp inside the hairline, as its own mesh. **It's never
+   rendered**, in Blender or in any engine: only the curves go to an engine, and the head's skin
+   shows wherever they don't cover. So the cap hides nothing. The strands must cover the scalp
+   themselves, and you judge coverage with the cap hidden, from every side and from above. A cap
+   coloured like the hair hid a balding groom once; the person saw straight through it.
 2. **Hair grows only from the cap.** Every strand's root is on it.
 3. **No hair goes through the model.**
 
+**Best: a cap made for a real hairline.** A MetaHuman groom comes with its scalp (`SKM_MH_Groom_Scalp`) and
+the head it was made for. The person supplies them (don't ship Epic's meshes). Append both, then:
+```python
+cap, info = hs.fit_cap(scalp, head, from_head=mh_head)   # lines mh_head up with head (ICP), moves the scalp
+                                                          # the same way, subdivides it, shrinkwraps it 0.3 mm out
+```
+- `info` gives the fit: a mean of 2–3 mm and a scale near 1 is good. Over 5 mm, the heads differ too much:
+  place the scalp by hand and call `fit_cap(scalp, head)` without `from_head`.
+- Keep `subdivide` (2): a MetaHuman scalp has 1,760 faces, and unsubdivided its faces cut through the
+  head between their corners, so skin pokes through in dots.
+- By hand: select the head the scalp came from, then the scalp (active), and click **Fit Hair Cap** (the
+  shrinkwrap icon next to Hair cap).
+
+**Without one,** find a hairline from the head:
 ```python
 hairline = hs.hairline(head)        # found from the head: the ears, then a human hairline round them
-cap = hs.hair_cap(head, hairline, color=root_rgb)
+cap = hs.hair_cap(head, hairline)
 ```
 - **The hairline, found:** `hs.hairline(head)` finds the ears, as thin flaps sticking out of the sides,
   and builds the line the way hair grows:
@@ -85,19 +102,17 @@ cap = hs.hair_cap(head, hairline, color=root_rgb)
   - the nape below.
 - **Adjusting it:** use `front`, `sideburn` and `nape` against the references, or edit the points.
   Too high around the ears leaves roots with nowhere to grow.
-- **Where the cap comes from:** it's the head's surface on the crown side of the hairline, reached
-  from the top of the head, so ear tips stay bare. It sits 0.3 mm over the head, keeps the head's UVs,
-  and its edge fades out over 6 mm for a soft hairline.
-- **Why it matters:** between strands it shows hair-coloured scalp, not skin, as a game groom's cap
-  does.
+- **Where the found cap comes from:** it's the head's surface on the crown side of the hairline,
+  reached from the top of the head, so ear tips stay bare. It sits 0.3 mm over the head and keeps the
+  head's UVs.
 - **Getting the hairline right:** take it from the references: where `measure` puts the hairline,
-  and the temples and nape in the side and back views. Render the head with the cap and compare it
-  with the reference before any lock.
+  and the temples and nape in the side and back views. To compare, show the cap in a debug colour
+  for a moment (it's a wire and never rendered), then hide it again.
 - **It stays in Blender:** only the curves go to the engine. The cap is where they grow from, what
-  the brushes and `follow` attach to, and where the roots' UVs come from: it keeps the head's UVs.
+  the brushes and `follow` attach to, and where the roots' UVs come from: it keeps its UVs. It's a wire
+  in the viewport, so the viewport shows the skin an engine would.
 - **Hair made before the cap:** `hs.use_cap(cap, head)` roots it on the cap. By hand, **+** (Make Hair Cap)
-  next to Hair cap in the panel does all of it: the hairline, the cap in the colour of the panel's Material,
-  and the hair already there rooted on it.
+  or **Fit Hair Cap** next to Hair cap in the panel does all of it, the hair already there included.
 
 Then the rules carry through every step:
 - `hs.braid(..., root=cap)`: each braid strand starts on the cap, under the gathered hair, and the tail
@@ -194,8 +209,8 @@ From the references, list the sections and the big shapes each one needs:
     show between the plaits as a bald dome.
   - A crown that wraps round is one piece: each ring goes all the way round its centre, not a left
     half and a right half meeting in the middle. Build the paths with `hs.scalp_ring` (one per ring,
-    the same centre, radii one braid width apart) or `hs.scalp_spiral` (one braid wound outwards),
-    and they lie edge to edge on the scalp with nothing between them.
+    the same centre, radii about 1.4 × the braid's `width` apart) or `hs.scalp_spiral` (one braid wound
+    outwards), and they lie edge to edge on the scalp with nothing between them.
   - A braid that comes out of the crown's centre lies over the rings. It doesn't split them. That
     only works where the crown is woven like the reference's, with the braid part of the weave.
     Over plain rings it looks pasted on: root it under the crown's lower edge instead, hidden by
@@ -204,7 +219,8 @@ From the references, list the sections and the big shapes each one needs:
     for a centimetre or two and stops there. Hair running on under the rings lifts them (and `stack`
     lifts them further) into a bun that bulges off the head, where the reference's crown hugs the
     skull: its silhouette is the head's own shape plus one braid's thickness.
-- **A bun:** a few thick tubes wound round it.
+- **A bun:** a few thick tubes wound round it. A braided bun is one fat braid wound about twice round
+  a ball, its end tucked in (`hs.bun`, or **Braided Bun** in the panel).
 
 A whole head is typically 15–40 tubes, not hundreds. Fix the part line, the bang cut line and the
 gather points first; they read most.
@@ -275,12 +291,55 @@ Build all of this in one collection, `HairShapes`.
     and `tail_locks` adds thin locks of their own length and lean, so the tip is uneven, not cut.
   - It returns the three strands, then the tail locks. Move the tail locks to their own
     collection when the tail gets its own material or settings.
+  - `up` can be a function of the point. A braid that winds round something (a bun, a crown) needs
+    one, so its flat face turns with the surface and stays outwards.
+  - What makes it read as a braid (tested against a sculpted braided bun, in Workbench and Cycles):
+    - Fat strands pressed into each other, as in a real or sculpted braid: `strand_radius` 0.40 and
+      `depth` 0.45 (the defaults). The creases are where the strands meet, and each crossing is plainly
+      over and under.
+    - Thin strands that never touch (0.235) read as cords tied in a knot, with gaps between them.
+      A shallow weave (`depth` 0.22) merges the crossings, and the braid reads as a twisted rope.
+    - One weave cycle per 5 widths of length (`turns` = length / (5 × width)). At 8 widths the plaits
+      stretch into a rope; at 2.4 they're small and busy.
+    - The braid is then 1.8 × width across, and its plaits stand 0.85 × width off the path each side.
+  - In the panel: **Braid along Curve** (Braids box) braids the active curve, from its first point to its
+    last, with a tail, as a new section with live strands.
+  - Its strands: about 28 guides round each fat strand with 45 children each, clump 0.5, spread 1.2 mm.
+    16 guides with clump 0.6 came out stringy, like yarn. Clump 0.3 with a 2 mm spread blurred the
+    creases between the plaits.
+- `hs.bun(name, base, axis, radius, turns, width=(top, end), lift, start, squash, clockwise, root=cap)`:
+  a braided bun, a braid wound into a ball with its plaits facing out all the way round.
+  - `base` is the middle of the bun's footprint on the scalp. `axis` is the way the bun stands out.
+    `lift` is the gathered hair between the scalp and the ball. `squash` is the ball's depth along the
+    axis as a share of its radius: buns are wider than deep.
+  - The braid starts in the middle of the footprint, runs out under the ball and spirals up to the top.
+    Its roots are hidden under the coils, never beside the ball.
+  - Measure a reference bun's outside: how far it reaches sideways and how far out its top is. Rays
+    down the bun's axis at a few distances off it give its profile. A measured sculpted bun was a
+    squat dome, not a ball.
+  - The braid makes the bun bigger than its path: its plaits stand about 0.85 × width off it (see
+    `hs.braid`). Take that off the measured outside to get `radius`, `squash` and `lift`.
+  - A fat braid wound about twice round reads like a real bun. A thin one wound many times reads as
+    knitting. The sculpted reference bun's plaits were 2.5 to 3 cm long: width 2.2 cm at the start and
+    1.65 cm at the end, round a ball of radius 3 cm, gave a bun about 8 cm across that matched it.
+  - A bun's plaits are long, stretched along the coil: one weave cycle per 6.5 widths (`plait`) and
+    `depth` 0.40 by default. At 5 widths they were short round lumps, and from a few steps away the bun
+    read as a bunch of grapes. At 8 the coil starts to read as rope.
+  - `turns` defaults to as many as fit, with the coils `press` (0.75) × the braid's width apart. They
+    press into each other, as the strands do.
+  - The end tucks into the ball past the top (`tuck`), as a real bun's end is pinned under. With no
+    tuck, a cut end shows on top.
+  - Left and right buns are mirror images: the same `start`, opposite `clockwise`.
+  - Comb the hair that goes into the bun to its footprint, under the ball, not to the ball's surface.
+  - In the panel: **Braided Bun** at the 3D cursor (Shift+right-click on the scalp). The bun stands
+    straight out from the scalp there, or along the cursor's Z. Turns 0 means as many as fit.
 - `hs.scalp_ring(cap, centre, radius, lift, start, sweep)` and `hs.scalp_spiral(cap, centre, r0, r1,
   turns, lift)`: paths over the scalp round a centre, with distances measured along the scalp. Use
   them for a braid that wraps a crown, a bun's base or a halo.
   - Pass the hair cap, not the head, so a path can't climb a horn or an ear.
-  - Give `lift` as about 0.55 × the braid's width, so the plaits lie on the scalp.
-  - Space rings one braid width apart, or set a spiral's (r1 − r0) / turns to the width.
+  - Give `lift` as about 0.85 × the braid's `width`, so the plaits lie on the scalp.
+  - Space rings about 1.4 × `width` apart, or set a spiral's (r1 − r0) / turns to that. The braid is
+    1.8 × `width` across, and neighbouring rings press together.
 - `hs.tie(name, center, axis, radius)`: an elastic, a small torus.
 - `hs.strip(name, root_points, tip_points, rows)`: a mesh sheet with its root edge creased.
   - It suits flat sections that lie on the head, where a round tube would stand too far off it; you
@@ -365,8 +424,9 @@ r = hs.look(["CamFront", "CamLeft", "CamBack", "CamTopBack"], "look", cap=cap, h
 - Look at every picture closely, against the reference: gaps, grooves, the parting, how sections
   meet, the silhouette. Fix the tubes, then look again.
 - `hs.coverage(cap)` alone measures the tubes: how much of the scalp no hair covers, each bare patch
-  over 1 cm² and where it is on the head. It colours the cap red where bare (render it with
-  Workbench's Attribute colour). Inside the hairline, no scalp may show: get it to no patches.
+  over 1 cm² and where it is on the head. It colours the cap red where bare (to see it, render the
+  cap for that picture only, with Workbench's Attribute colour). Inside the hairline, no scalp may
+  show: get it to no patches. Then check the strands the same way, and in renders with the cap hidden.
 
 Then check it in detail:
 1. Turn the tubes on with `hs.preview("HairShapes", on=True, material=grey)`.
@@ -585,7 +645,7 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
     (the add-on's Hide). Put helper meshes (a keep-out shell, say), reference cameras and empties
     in a Helpers collection hidden at the collection level: hiding objects one by one comes undone
     with Alt+H. The hair still reads hidden objects; check the strand count is the same after. The
-    hair cap is part of the hair: leave it showing.
+    hair cap stays as it is: a wire, never rendered.
   - Fill in the add-on's fields on the scene: `hs_shapes`, `hs_surface` (the head), `hs_cap` and
     `hs_material`.
 - **Heavy hair:** a whole baked head is hundreds of thousands of curves. Bake and brush a section at a

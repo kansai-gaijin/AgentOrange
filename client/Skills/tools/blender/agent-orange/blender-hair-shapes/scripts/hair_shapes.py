@@ -4,6 +4,7 @@ with a creased root edge), check the blockout, then turn it into strand hair wit
 Blockout (all in one collection, HairShapes by default):
   lock(name, points, radii)          a lock: a curve from root to tip, thick where the radius is
   braid(name, points, width, ...)    three locks woven along a path, plus an optional loose tail
+  bun(name, base, axis, radius, ...) a braided bun: a braid wound round a ball, plaits facing out (bun_path: its path)
   scalp_ring / scalp_spiral(cap, centre, ...)   paths round a centre over the scalp, for crown braids
   on_surface(points, surface, lift)  pulls points onto a surface (a scalp) and lifts them off it
   tie(name, center, axis, radius)    an elastic: a small torus
@@ -44,7 +45,8 @@ Hand it over:
   attach(curves, head) / follow(curves)   root UVs on the head; follow it as it deforms (cut-scenes)
   game_budget(objects, strands)      fewer, wider strands for a game (50,000: MetaHuman LOD0), still live
   hairline(head)                     a human hairline found from the head (its ears), for the cap
-  hair_cap(head, hairline)           the scalp all hair grows from; make it first
+  hair_cap(head, hairline)           the scalp all hair grows from; make it first. Never rendered: strands must cover
+  fit_cap(cap, head, from_head)      a cap made for another head (a MetaHuman groom scalp) lined up and shrinkwrapped on
   use_cap(cap, head)                 hair grown before the cap (or a cap made again) roots on it
   to_cap(cap, locks)                 every lock rooted on the cap (strays routed back along their lock)
   export_groom(objects, path)        an Alembic groom to Epic's schema: group ids, root UVs, guides, in cm
@@ -155,9 +157,11 @@ def lock(name, points, radii=(0.006, 0.004, 0.0008), resolution=24, collection=S
 
 
 def _frame(path, i, up):
+    """(tangent, side, depth) at path[i]. up: a vector, or a function of the point giving one there (a braid round a
+    bun or a crown, whose face turns with the surface)"""
     n = len(path)
     tan = (path[min(i + 1, n - 1)] - path[max(i - 1, 0)]).normalized()
-    side = tan.cross(Vector(up))
+    side = tan.cross(Vector(up(path[i]) if callable(up) else up))
     if side.length < 1e-6:
         side = tan.cross(Vector((1, 0, 0)))
     side.normalize()
@@ -171,13 +175,22 @@ def _nearest_on(ob, p):
     return mw @ loc if ok else Vector(p)
 
 
-def braid(name, points, width=0.012, turns=4.0, strand_radius=0.32, tail=None, tail_flare=1.6, tail_stagger=0.12,
-          tail_locks=0, resolution=96, collection=SHAPES, up=(0, 0, 1), seed=0, root=None):
+def braid(name, points, width=0.012, turns=4.0, strand_radius=0.40, tail=None, tail_flare=1.6, tail_stagger=0.12,
+          tail_locks=0, resolution=96, collection=SHAPES, up=(0, 0, 1), seed=0, root=None, depth=0.45):
     """A three-strand braid along `points` (start at the tie or root, end at the bottom elastic).
     - width: across the weave. One number, or (top, bottom) for a braid that narrows towards the
       end as real ones do. The plaits shrink with it: the weave runs faster where it's narrower.
-    - turns: full weave cycles. strand_radius: each strand's radius as a share of the width there.
-    - up: the braid's flat face looks along up x path, so point up across the plait's face.
+    - turns: full weave cycles. One cycle per 5 widths of length reads as a plait; per 8 the plaits
+      stretch into a twisted rope.
+    - strand_radius: each strand's radius as a share of the width there. depth: how far the strands
+      pass over and under each other, the same way. The defaults (0.40, 0.45) are fat strands pressed
+      into each other, as in a real braid or a sculpted one: the creases are where they meet, and every
+      crossing is plainly over and under. Thin strands that never touch (0.235) read as cords tied in a
+      knot, with gaps; a shallow weave (depth 0.22) merges the crossings into a rope.
+      The braid is then 1.8 widths across and its plaits stand 0.85 widths off its path each side.
+    - up: the braid's flat face looks along up x path, so point up across the plait's face. A function of the
+      point gives an up for each point: a braid wound round a bun or a crown keeps its face to the outside
+      (bun() passes the ball's outward direction).
     - tail: points for the loose tail below the bottom elastic, starting at the braid's end. Each
       strand carries on into it, as in a real braid: gathered at the elastic, fanning to
       tail_flare x the bottom width, then closing to a tapered brush. tail_stagger: each strand's
@@ -205,10 +218,10 @@ def braid(name, points, width=0.012, turns=4.0, strand_radius=0.32, tail=None, t
         for i, c in enumerate(path):
             t = i / (resolution - 1)
             w = wid(t)
-            _tan, side, depth = _frame(path, i, up)
+            _tan, side, dvec = _frame(path, i, up)
             th = 2 * math.pi * turns * cum[i] / cum[-1] + 2 * math.pi * k / 3
             # the classic plait: side to side once per cycle, front to back twice, so strands pass over and under
-            off = side * (0.5 * w * math.sin(th)) + depth * (0.22 * w * math.sin(2 * th))
+            off = side * (0.5 * w * math.sin(th)) + dvec * (depth * w * math.sin(2 * th))
             ease = min(1.0, t / 0.04, ((1 - t) / 0.05 if tail else 1.0))  # gathered at the tie and at the elastic
             pts.append(c + off * ease)
             rad.append(strand_radius * w * (0.75 + 0.25 * ease))
@@ -221,9 +234,9 @@ def braid(name, points, width=0.012, turns=4.0, strand_radius=0.32, tail=None, t
                 if u > stop:
                     break
                 v = u / stop
-                _tan, side, depth = _frame(tpath, j, up)
+                _tan, side, dvec = _frame(tpath, j, up)
                 spread = w1 * 0.5 * tail_flare * math.sin(math.pi * min(1.0, v * 2.2) * 0.5) * (1 - 0.7 * v * v)
-                pts.append(tpath[j] + (side * math.cos(a) + depth * math.sin(a)) * spread * 0.6)
+                pts.append(tpath[j] + (side * math.cos(a) + dvec * math.sin(a)) * spread * 0.6)
                 rad.append((sr * 0.75 + sr * 0.9 * math.sin(math.pi * min(v * 2.4, 1.0) * 0.5)) * (1 - v) ** 0.8 + 0.0006)
         if start is not None:  # from the scalp, under the gathered hair, to the tie
             _tan, side, _d = _frame(path, 0, up)
@@ -241,8 +254,8 @@ def braid(name, points, width=0.012, turns=4.0, strand_radius=0.32, tail=None, t
             u = j / (len(tpath) - 1)
             if u > ln:
                 break
-            _tan, side, depth = _frame(tpath, j, up)
-            pts.append(tpath[j] + (side * math.cos(a) + depth * math.sin(a)) * lean * math.sin(math.pi * min(1.0, u * 1.5) * 0.5))
+            _tan, side, dvec = _frame(tpath, j, up)
+            pts.append(tpath[j] + (side * math.cos(a) + dvec * math.sin(a)) * lean * math.sin(math.pi * min(1.0, u * 1.5) * 0.5))
         if len(pts) < 2:
             continue
         tip = (w1 * 0.17, w1 * 0.3 * rnd.uniform(0.7, 1.1), 0.0005)
@@ -256,6 +269,80 @@ def braid(name, points, width=0.012, turns=4.0, strand_radius=0.32, tail=None, t
         obs.append(lock(f"{name}_tail{m}", inside + pts[1:], r_in + r_out[1:], resolution=len(inside) + len(pts) + 8,
                         collection=collection))
     return obs
+
+
+def bun_path(base, axis, radius=0.0285, turns=2.4, lift=0.0085, start=0.0, low=125.0, high=10.0, squash=0.79,
+             points_per_turn=40, clockwise=False, tuck=0.0):
+    """The path of a braid wound into a round bun: a spiral over a ball standing on the head, from round its base
+    up to its top. base: the middle of the bun's footprint on the scalp; axis: the way the bun stands out from the
+    head; radius: the ball's, across; squash: its depth along the axis as a share of that (real buns are wider
+    than deep: a measured braided bun was 0.6); lift: the gap between the scalp and the ball (the hair gathered
+    under it). The spiral runs from `low` degrees off the axis (past the ball's equator, against the head) to
+    `high` (near the top) in `turns` turns, starting `start` degrees round the axis from its lowest side (0:
+    under the ball, towards the neck), so two buns with the same start and opposite `clockwise` are mirror
+    images. Give it turns enough that each is about the braid's width, and they lie edge to edge with no gaps.
+    The braid's plaits stand about half its width off the path, so the bun's outside is that much bigger.
+    tuck: past the top, the end turns in and dives this far under the top along the axis, so the braid's end
+    is hidden inside the bun (as it's pinned in a real one) instead of showing a cut end on top.
+    Returns (points, the ball's centre)."""
+    a = Vector(axis).normalized()
+    c = Vector(base) + a * (lift + radius * squash)
+    u = Vector((0.0, 0.0, -1.0))
+    u = u - a * u.dot(a)
+    u = u.normalized() if u.length > 1e-4 else a.orthogonal().normalized()
+    v = a.cross(u).normalized()
+    if clockwise:
+        v = -v
+    count = max(2, int(points_per_turn * turns) + 1)
+    out = []
+    for k in range(count):
+        t = k / (count - 1)
+        th = math.radians(start) + 2 * math.pi * turns * t
+        ph = math.radians(low + (high - low) * t)
+        out.append(c + (u * math.cos(th) + v * math.sin(th)) * (radius * math.sin(ph)) + a * (radius * squash * math.cos(ph)))
+    # it starts where the hair is gathered, in the middle of the footprint, and runs out under the ball to the
+    # first turn: hidden by the coils, so the braid's roots don't stick out of the scalp beside the bun
+    tie = Vector(base) + a * (lift * 0.5)
+    lead = [tie.lerp(out[0], f) - a * (math.sin(math.pi * f) * lift * 0.3) for f in (0.0, 0.35, 0.7)]
+    if tuck > 0:
+        end, top = out[-1], c + a * (radius * squash)
+        dest = c + a * max(0.0, radius * squash - tuck)
+        # on round over the top towards the axis, then down into the ball
+        out += [end.lerp(top, 0.5) + a * (radius * 0.04), top.lerp(dest, 0.35), top.lerp(dest, 0.7), dest]
+    return lead + out, c
+
+
+def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave=None, lift=0.0085, start=0.0,
+        low=125.0, high=15.0, squash=0.75, strand_radius=0.40, depth=0.40, plait=6.5, clockwise=False,
+        collection=SHAPES, root=None, seed=0, tuck=None, press=0.75):
+    """A braided bun: a three-strand braid wound into a ball (bun_path()), its plaits lying flat on the ball and
+    facing out all the way round. A fat braid wound about twice round reads like a real bun (a sculpted
+    reference's plaits were 2.5-3 cm long); a thin one wound many times reads as knitting.
+    weave: the braid's weave cycles (default: one per `plait` widths of its length; see braid() for
+    strand_radius and depth). A bun's plaits are long, stretched round the coil: per 6.5 widths they matched a
+    sculpted bun's; per 5 they came out as short round lumps (grapes, from a few steps away), per 8 the coil
+    starts to read as rope. turns: round the ball; by default as many as fit with the coils `press` x the
+    braid's width apart (they press into each other, as the strands do).
+    The bun's outside is (depth + strand_radius) x width outside the ball: radius 3 cm and width 2.2 cm make
+    a bun about 8 cm across.
+    root: the hair cap, so the braid's strands start on the scalp under the bun. The hair that goes into the bun
+    should end under it (its footprint, `lift` off the scalp). tuck: see bun_path(); by default the end dives
+    just deeper than the braid stands off its path, so it's hidden. Returns braid()'s strand objects."""
+    w0, w1 = (width, width) if isinstance(width, (int, float)) else (float(width[0]), float(width[-1]))
+    if tuck is None:
+        tuck = (depth + strand_radius) * w1 * 1.2
+    if turns is None:  # the climb over the ball, along a meridian, over the braid's width
+        mer = [(radius * math.sin(math.radians(low + (high - low) * i / 200)),
+                radius * squash * math.cos(math.radians(low + (high - low) * i / 200))) for i in range(201)]
+        climb = sum(math.dist(p, q) for p, q in zip(mer, mer[1:]))
+        turns = max(1.0, climb / (press * (1 + 2 * strand_radius) * (w0 + w1) / 2))
+    path, c = bun_path(base, axis, radius, turns, lift, start, low, high, squash=squash, clockwise=clockwise, tuck=tuck)
+    length = sum((q - p).length for p, q in zip(path, path[1:]))
+    if weave is None:
+        weave = max(2.0, length / (plait * (w0 + w1) / 2))
+    return braid(name, path, width=(w0, w1), turns=weave, strand_radius=strand_radius, depth=depth,
+                 resolution=max(96, int(length / 0.002)), collection=collection, up=lambda p: (p - c).normalized(),
+                 seed=seed, root=root)
 
 
 def to_cap(cap, locks, tol=0.002, along=SHAPES, far=0.02):
@@ -540,20 +627,19 @@ def hairline(head, front=0.45, nape=0.012, sideburn=0.5, show=True):
     return loop
 
 
-def hair_cap(head, hairline_points, color=(0.012, 0.010, 0.010), apex=None, offset=0.0003, fade=0.006, name="HairCap",
-             material=None):
+def hair_cap(head, hairline_points, apex=None, offset=0.0003, fade=0.006, name="HairCap"):
     """The hair cap: the scalp, inside the hairline, as its own mesh just over the head. Make it
-    first: all hair grows from it, and between strands it shows hair-coloured scalp, not skin, as a
-    game groom's cap does.
+    first: all hair grows from it. It's never rendered, in Blender or in any engine (only the curves
+    go there, and the head's skin shows wherever they don't cover), so it hides nothing: the strands
+    must cover the scalp themselves. See _cap_helper().
     - hairline_points: the hairline all round (forehead, temples, round the ears, the nape), as for
       baby_hair(). The cap is everything on the head's crown side of it, reached from the top of the
       head (`apex`, the highest point by default) without crossing it, so an ear tip above the
       hairline stays bare.
-    - The cap's edge fades out over `fade` m across the hairline (a soft hairline, its `hair_cover`
-      attribute, 0..1, drives the material's alpha); it sits `offset` m over the head and keeps its UVs.
-    - color: the hair's root colour (linear RGB), with a faint variation. Or give your own material.
-    It stays in Blender: only the curves go to the engine, and their root UVs come from it (it keeps
-    the head's UVs). Returns the cap object."""
+    - Its edge reaches `fade`/2 m past the hairline (`hair_cover`, 0..1 across it); it sits `offset` m
+      over the head and keeps its UVs.
+    A cap made for a real hairline (a MetaHuman groom's scalp) beats this found one: fit_cap() puts it
+    on the head. The curves' root UVs come from the cap (it keeps the head's UVs). Returns the cap."""
     import bmesh
     from mathutils.kdtree import KDTree
     h = _ob(head)
@@ -650,22 +736,143 @@ def hair_cap(head, hairline_points, color=(0.012, 0.010, 0.010), apex=None, offs
     cap = bpy.data.objects.new(name, cap_me)
     for col in h.users_collection:
         col.objects.link(cap)
-    cap.parent = h
-    cap.matrix_parent_inverse = h.matrix_world.inverted()
-    if material is None:
-        material = _cap_material(name + " Scalp", color)
-    cap_me.materials.append(material)
-    # it moves with the head however the head is deformed (armature, shape keys), and baked hair
-    # attached to it with follow() comes along
+    _cap_helper(cap, h)
+    print(f"HAIR CAP {name}: {len(cap_me.polygons)} faces of {len(me.polygons)} on {h.name}")
+    return cap
+
+
+def _cap_helper(cap, head):
+    """What every cap is: a helper on the head that's never rendered (engines get only the curves, so a
+    cap that showed in Blender would hide bald patches an engine shows), drawn as a wire so the skin
+    under it shows in the viewport too. Parented to the head; it follows the head however the head is
+    deformed (armature, shape keys), and baked hair attached to it with follow() comes along."""
+    cap.hide_render = True
+    cap.display_type = "WIRE"
+    cap.data.materials.clear()
+    cap["hs_cap_of"] = head.name
+    if cap.parent != head:
+        mw = cap.matrix_world.copy()
+        cap.parent = head
+        cap.matrix_world = mw
+    for md in [m for m in cap.modifiers if m.type == "SURFACE_DEFORM"]:
+        cap.modifiers.remove(md)
     md = cap.modifiers.new("Follow Head", "SURFACE_DEFORM")
-    md.target = h
+    md.target = head
     try:
         with bpy.context.temp_override(object=cap, active_object=cap, selected_objects=[cap]):
             bpy.ops.object.surfacedeform_bind(modifier=md.name)
     except RuntimeError as e:
-        print(f"HAIR CAP: couldn't bind it to {h.name} ({e}); it moves with the head only by its parent")
-    print(f"HAIR CAP {name}: {len(cap_me.polygons)} faces of {len(me.polygons)} on {h.name}")
-    return cap
+        print(f"HAIR CAP: couldn't bind it to {head.name} ({e}); it moves with the head only by its parent")
+
+
+def _world_verts(ob, dg):
+    """The evaluated mesh's vertices in world space, as an (n, 3) array."""
+    ev = ob.evaluated_get(dg)
+    me = ev.to_mesh()
+    try:
+        co = np.empty(len(me.vertices) * 3)
+        me.vertices.foreach_get("co", co)
+        mw = np.array(ob.matrix_world)
+        return co.reshape(-1, 3) @ mw[:3, :3].T + mw[:3, 3]
+    finally:
+        ev.to_mesh_clear()
+
+
+def fit_head(from_head, head, iterations=40, sample=6000):
+    """The move (rotation, one scale, translation) that lines `from_head` up with `head`: ICP on the head above
+    the jaw, each point pulled to the nearest point of `head`'s surface, the worst 15% left out once it settles.
+    Returns (4x4 Matrix in world space, {"mean_mm", "median_mm", "scale", "tilt_deg"})."""
+    from mathutils import Matrix
+    from_head, head = _ob(from_head), _ob(head)
+    dg = bpy.context.evaluated_depsgraph_get()
+    H = _world_verts(from_head, dg)
+    top = H[:, 2].max()
+    upper = H[H[:, 2] > top - 0.10]
+    cx, cy = upper[:, 0].mean(), upper[:, 1].mean()
+    sel = H[(H[:, 2] > top - 0.17) & (np.hypot(H[:, 0] - cx, H[:, 1] - cy) < 0.13)]  # above the jaw, no shoulders
+    rng = np.random.default_rng(0)
+    P = sel[rng.choice(len(sel), size=min(sample, len(sel)), replace=False)]
+    hev = head.evaluated_get(dg)
+    bvh = BVHTree.FromObject(hev, dg)
+    hm = head.matrix_world.copy()
+    hi = hm.inverted()
+
+    def nearest(points):
+        q = np.empty_like(points)
+        for i, p in enumerate(points):
+            loc = bvh.find_nearest(hi @ Vector(p))[0]
+            w = hm @ loc
+            q[i] = (w.x, w.y, w.z)
+        return q, np.linalg.norm(q - points, axis=1)
+
+    T = np.eye(4)
+    d = np.zeros(1)
+    for it in range(iterations):
+        Q, d = nearest(P)
+        keep = d < (np.percentile(d, 85) if it > 3 else np.inf)
+        p, q = P[keep], Q[keep]
+        mp, mq = p.mean(0), q.mean(0)
+        pc, qc = p - mp, q - mq
+        U, D, Vt = np.linalg.svd(qc.T @ pc / len(p))
+        sgn = np.diag([1.0, 1.0, np.sign(np.linalg.det(U @ Vt))])
+        R = U @ sgn @ Vt
+        s = np.trace(np.diag(D) @ sgn) / (pc ** 2).sum(1).mean()
+        step = np.eye(4)
+        step[:3, :3] = s * R
+        step[:3, 3] = mq - s * R @ mp
+        T = step @ T
+        P = P @ (s * R).T + step[:3, 3]
+    M = Matrix(T.tolist())
+    _loc, rot, scl = M.decompose()
+    tilt = math.degrees(rot.angle)
+    info = {"mean_mm": round(float(d.mean()) * 1000, 2), "median_mm": round(float(np.median(d)) * 1000, 2),
+            "scale": round(scl.x, 4), "tilt_deg": round(tilt, 2)}
+    return M, info
+
+
+def fit_cap(cap, head, from_head=None, offset=0.0003, subdivide=2, name="HairCap"):
+    """A cap made for another head, on this head: a MetaHuman groom's scalp (SKM_MH_Groom_Scalp) has a real
+    hairline, which beats the one hairline() finds. Append the scalp and the head it was made for, then:
+    - from_head: that head. The cap moves the way that head lines up with this one (fit_head()). Without it,
+      place the cap by hand first (it only drops onto the head from where it is).
+    - subdivide: simple subdivision levels first, so its faces follow the head's curve. A coarse cap's big faces
+      cut through the head between its vertices, and skin shows through in dots.
+    - Then it's shrinkwrapped onto the head, `offset` m out, and becomes a cap like hair_cap()'s: never
+      rendered, a wire in the viewport, parented to the head and following it. Its UVs are kept.
+    Returns (cap, fit info or None)."""
+    from mathutils import Matrix
+    cap, head = _ob(cap), _ob(head)
+    info = None
+    if from_head is not None:
+        M, info = fit_head(from_head, head)
+        cap.matrix_world = M @ cap.matrix_world
+        print(f"FIT CAP: {_ob(from_head).name} onto {head.name}: mean {info['mean_mm']} mm, median "
+              f"{info['median_mm']} mm, scale {info['scale']}, turned {info['tilt_deg']} deg")
+    for md in list(cap.modifiers):
+        cap.modifiers.remove(md)
+    cap.parent = None
+    if subdivide:
+        sub = cap.modifiers.new("Subdivide", "SUBSURF")
+        sub.subdivision_type = "SIMPLE"
+        sub.levels = sub.render_levels = subdivide
+    sw = cap.modifiers.new("Onto Head", "SHRINKWRAP")
+    sw.target = head
+    sw.wrap_method = "NEAREST_SURFACEPOINT"
+    sw.wrap_mode = "OUTSIDE_SURFACE"
+    sw.offset = offset
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(cap.evaluated_get(dg))
+    me.transform(cap.matrix_world)
+    old = cap.data
+    cap.modifiers.clear()
+    cap.data = me
+    cap.matrix_world = Matrix.Identity(4)
+    if old.users == 0:
+        bpy.data.meshes.remove(old)
+    cap.name = me.name = name
+    _cap_helper(cap, head)
+    print(f"FIT CAP {cap.name}: {len(me.polygons)} faces on {head.name}, {offset * 1000:.1f} mm out")
+    return cap, info
 
 
 def use_cap(cap, head):
@@ -684,33 +891,6 @@ def use_cap(cap, head):
             ob.update_tag()
             changed.append(ob)
     return changed
-
-
-def _cap_material(name, color):
-    """The cap's colour: the hair's root colour, a faint variation, its edge fading out by `hair_cover`."""
-    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
-    mat.diffuse_color = (*(c * 4 + 0.03 for c in color), 1.0)  # how it shows in the solid viewport
-    nt = mat.node_tree
-    nt.nodes.clear()
-    out = nt.nodes.new("ShaderNodeOutputMaterial")
-    bs = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    at = nt.nodes.new("ShaderNodeAttribute")
-    at.attribute_name = "hair_cover"
-    nz = nt.nodes.new("ShaderNodeTexNoise")
-    nz.inputs["Scale"].default_value = 180.0
-    nz.inputs["Detail"].default_value = 4.0
-    mix = nt.nodes.new("ShaderNodeMix")
-    mix.data_type = "RGBA"
-    mix.inputs["A"].default_value = (*color, 1.0)
-    mix.inputs["B"].default_value = (*(c * 1.8 + 0.004 for c in color), 1.0)
-    nt.links.new(nz.outputs["Fac"], mix.inputs["Factor"])
-    nt.links.new(mix.outputs["Result"], bs.inputs["Base Color"])
-    bs.inputs["Roughness"].default_value = 0.85
-    nt.links.new(at.outputs["Fac"], bs.inputs["Alpha"])
-    nt.links.new(bs.outputs[0], out.inputs["Surface"])
-    if hasattr(mat, "surface_render_method"):
-        mat.surface_render_method = "DITHERED"
-    return mat
 
 
 def _section(item):
@@ -3082,7 +3262,7 @@ def _selftest(out_dir):
     sph = lambda th, ph, r=R: Vector((r * math.sin(th) * math.cos(ph), r * math.sin(th) * math.sin(ph), r * math.cos(th)))
     # the hair cap first: a hairline all round, high over the face (-Y), low at the back (+Y)
     ring = [sph(0.45 + 1.45 * (0.5 + 0.5 * math.sin(a)), a, R) for a in [k * 2 * math.pi / 48 for k in range(48)]]
-    cap = hair_cap(head, ring, color=(0.01, 0.008, 0.008))
+    cap = hair_cap(head, ring)
     # bangs: roots on the front of the crown, falling over the forehead (face looks down -Y)
     for i in range(7):
         ph = -math.pi / 2 + (i - 3) * 0.16

@@ -1,9 +1,12 @@
 """Hair from Shapes (GPL-3.0-or-later), as a Blender add-on: the same library agents call (hair_shapes.py), as buttons in
 the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
 
-  Hair cap   + (Make Hair Cap): the scalp inside a hairline found from the ears, in the hair's colour; the hair roots on it
+  Hair cap   the scalp the hair roots on, never rendered: + (Make Hair Cap) finds a hairline from the ears;
+             Fit Hair Cap (shrinkwrap icon) puts a cap made for another head (a MetaHuman groom scalp) on this one
   Hair Shapes  draw locks on the head (curves, walls, crowns: HairMesh by Riel, a port of Stylized HairMesh
              Creator by catarackta), then strands on every converted group
+  Braids     a three-strand braid along a drawn curve, or a braided bun where the 3D cursor is, each a section
+             with live strands
   Shapes     tubes on or off, stack the sections (the collection's children, the first nearest the scalp)
   Convert    the active section collection to live hair, with its settings in the redo panel;
              Cards to Hair: imported hair cards, a section and hair each (a re-import keeps the hair)
@@ -58,25 +61,6 @@ def _viewport_share(scene, _context=None):
 
 def _hair_selected(context):
     return [o for o in context.selected_objects if o.type == "CURVES"]
-
-
-def _root_colour(mat):
-    """The hair's colour at the root, linear RGB, from its material: Principled Hair coloured directly (its Color, or
-    the first stop of a gradient), Principled BSDF (Base Color) or Hair BSDF. None when it has none of them."""
-    if mat is None or mat.node_tree is None:
-        return None
-    for kind, name in (("ShaderNodeBsdfHairPrincipled", "Color"), ("ShaderNodeBsdfPrincipled", "Base Color"),
-                       ("ShaderNodeBsdfHair", "Color")):
-        for n in mat.node_tree.nodes:
-            if n.bl_idname != kind or name not in n.inputs or getattr(n, "parametrization", "COLOR") != "COLOR":
-                continue
-            sock = n.inputs[name]
-            if not sock.is_linked:
-                return tuple(sock.default_value[:3])
-            src = sock.links[0].from_node
-            if src.bl_idname == "ShaderNodeValToRGB":
-                return tuple(src.color_ramp.elements[0].color[:3])
-    return None
 
 
 class HS_OT_tubes(bpy.types.Operator):
@@ -393,9 +377,10 @@ class HS_OT_shape_strands(bpy.types.Operator):
 
 
 class HS_OT_make_cap(bpy.types.Operator):
-    """The hair cap: the Head's scalp inside a hairline found from its ears, as its own mesh just over the head in the
-    hair's colour, so no skin shows between strands. It becomes the Hair cap and the Head's hair roots on it. Made
-    again, it replaces the cap this button made"""
+    """The hair cap: the Head's scalp inside a hairline found from its ears, as its own mesh just over the head. It's
+    never rendered (no engine shows a cap), so the strands must cover the scalp themselves. It becomes the Hair cap and
+    the Head's hair roots on it. Made again, it replaces the cap this button made. A cap with a real hairline (a
+    MetaHuman groom scalp) is better: Fit Hair Cap"""
     bl_idname = "hair_shapes.make_cap"
     bl_label = "Make Hair Cap"
     bl_options = {"REGISTER", "UNDO"}
@@ -421,9 +406,7 @@ class HS_OT_make_cap(bpy.types.Operator):
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
         old = sc.hs_cap if sc.hs_cap is not None and sc.hs_cap.get("hs_cap_of") == head.name else None
-        colour = _root_colour(sc.hs_material)
-        cap = hs.hair_cap(head, line, fade=self.fade, **({"color": colour} if colour else {}))
-        cap["hs_cap_of"] = head.name
+        cap = hs.hair_cap(head, line, fade=self.fade)
         sc.hs_cap = cap
         hair = hs.use_cap(cap, head)
         if old is not None:
@@ -434,6 +417,206 @@ class HS_OT_make_cap(bpy.types.Operator):
             cap.name = cap.data.name = "HairCap"
         self.report({"INFO"}, f"{cap.name}: {len(cap.data.polygons)} faces on {head.name}; "
                               f"{len(hair)} hair object(s) root on it")
+        return {"FINISHED"}
+
+
+class HS_OT_fit_cap(bpy.types.Operator):
+    """Fit the active mesh onto the Head as the hair cap: a scalp made for another head (a MetaHuman groom's
+    SKM_MH_Groom_Scalp), with its real hairline. Append the scalp and the head it was made for, select that head, then the
+    scalp (active), and click: the scalp moves the way its head lines up with this Head, is subdivided so it follows the
+    head's curve, and shrinkwrapped on. With only the scalp selected, place it by hand first. Never rendered"""
+    bl_idname = "hair_shapes.fit_cap"
+    bl_label = "Fit Hair Cap"
+    bl_options = {"REGISTER", "UNDO"}
+    offset: FloatProperty(name="Offset", default=0.0003, min=0.0, max=0.005, unit="LENGTH", precision=4,
+                          description="How far over the head the cap sits")
+    subdivide: IntProperty(name="Subdivide", default=2, min=0, max=4,
+                           description="Simple subdivision levels before the shrinkwrap, so big faces don't cut into the head")
+
+    @classmethod
+    def poll(cls, context):
+        ob = context.active_object
+        return (context.scene.hs_surface is not None and ob is not None and ob.type == "MESH"
+                and ob != context.scene.hs_surface)
+
+    def execute(self, context):
+        sc = context.scene
+        head, cap = sc.hs_surface, context.active_object
+        src = next((o for o in context.selected_objects if o.type == "MESH" and o not in (cap, head)), None)
+        old = sc.hs_cap if sc.hs_cap is not None and sc.hs_cap != cap and sc.hs_cap.get("hs_cap_of") == head.name else None
+        cap, info = hs.fit_cap(cap, head, from_head=src, offset=self.offset, subdivide=self.subdivide,
+                               name="HairCap" if old is None else cap.name)
+        if src is not None:
+            src.hide_set(True)
+        if old is not None:
+            old.hide_set(True)
+            old.name = old.name + " (old)"
+            cap.name = cap.data.name = "HairCap"
+        sc.hs_cap = cap
+        hair = hs.use_cap(cap, head)
+        fit = f"lined up from {src.name} (mean {info['mean_mm']} mm, scale {info['scale']}); " if info else ""
+        self.report({"INFO"}, f"{cap.name}: {fit}{len(cap.data.polygons)} faces on {head.name}; {len(hair)} hair object(s) root on it")
+        return {"FINISHED"}
+
+
+def _section_collection(context, name):
+    """A new section collection under the shapes collection (named name, name.001 ...)."""
+    shapes = _shapes(context) or hs._collection(hs.SHAPES)
+    coll = bpy.data.collections.new(name)
+    shapes.children.link(coll)
+    return coll
+
+
+def _braid_hair(context, coll, obs, guides, children, spread, clump):
+    """Live strands on a braid's strand locks: points enough for their length, roots on the cap."""
+    length = max(sum((q.co - p.co).length for p, q in zip(sp.points, sp.points[1:]))
+                 for o in obs for sp in o.data.splines)
+    ob = hs.hair(f"Hair {coll.name}", coll.name, guides=guides, points=max(24, min(400, int(length / 0.0025))),
+                 children=children, spread=spread, clump=clump, trim=0.004, frizz=0.0003, noise=0.0006,
+                 strand_radius=0.00005, material=context.scene.hs_material, parent=_surface(context),
+                 viewport=context.scene.hs_viewport, cap=context.scene.hs_cap)
+    coll.hide_render = True
+    return ob
+
+
+class _BraidProps:
+    width_top: FloatProperty(name="Width at the top", default=0.014, min=0.002, unit="LENGTH", precision=4,
+                             description="The strands' swing where the braid starts: the braid is about 1.8 x this across")
+    width_end: FloatProperty(name="Width at the end", default=0.010, min=0.002, unit="LENGTH", precision=4,
+                             description="The same at its end (real braids narrow)")
+    # the strands are fat (0.4 of the width): many guides round each, so the hair lies in fine grooves along the
+    # plaits. 16 guides with clump 0.6 came out stringy (yarn); clump 0.3 with a 2 mm spread blurred the creases
+    guides: IntProperty(name="Guides per strand", default=28, min=3, max=64)
+    children: IntProperty(name="Children per guide", default=45, min=0, max=400)
+    spread: FloatProperty(name="Spread", default=0.0012, min=0.0, unit="LENGTH", precision=4,
+                          description="How far each guide's children lie round it. More blurs the creases "
+                                      "between the plaits")
+    clump: FloatProperty(name="Clump", default=0.5, min=0.0, max=1.0)
+
+
+class HS_OT_bun(_BraidProps, bpy.types.Operator):
+    """A braided bun where the 3D cursor is (put it on the scalp where the bun sits: Shift+right-click): a three-strand
+    braid wound into a ball, its plaits facing out, rooted on the hair cap under the ball, as a new section with
+    live strands. Comb the hair it gathers to the bun's footprint, under the ball"""
+    bl_idname = "hair_shapes.bun"
+    bl_label = "Braided Bun"
+    bl_options = {"REGISTER", "UNDO"}
+    width_top: FloatProperty(name="Width at the top", default=0.022, min=0.002, unit="LENGTH", precision=4,
+                             description="The strands' swing where the braid starts: the braid is about 1.8 x this "
+                                         "across. A fat braid wound about twice round reads like a real bun")
+    width_end: FloatProperty(name="Width at the end", default=0.0165, min=0.002, unit="LENGTH", precision=4,
+                             description="The same at its end (real braids narrow)")
+    radius: FloatProperty(name="Radius", default=0.030, min=0.005, unit="LENGTH", precision=4,
+                          description="Of the ball the braid winds round (the bun is about 0.85 x the braid's "
+                                      "width bigger all round)")
+    squash: FloatProperty(name="Depth", default=0.75, min=0.2, max=1.5, subtype="FACTOR",
+                          description="The ball's depth along the way it stands out, as a share of its radius "
+                                      "(buns are wider than deep)")
+    turns: FloatProperty(name="Turns", default=0.0, min=0.0, max=8.0,
+                         description="Turns of braid round the ball; 0: as many as fit, the coils pressed together")
+    lift: FloatProperty(name="Lift", default=0.0085, min=0.0, unit="LENGTH", precision=4,
+                        description="From the scalp to the ball (the gathered hair under it)")
+    axis_from: EnumProperty(name="Stands out", default="SCALP", items=(
+        ("SCALP", "From the scalp", "Straight out from the scalp under the cursor"),
+        ("CURSOR", "Along the cursor", "Along the 3D cursor's Z (rotate the cursor to tilt the bun)")))
+    start: FloatProperty(name="Start", default=0.0, min=-180.0, max=180.0,
+                         description="Where the braid starts round the ball, in degrees from its lowest side")
+    flip: BoolProperty(name="Wind the other way", default=False,
+                       description="Buns on the head's left and right wind opposite ways (mirror images); this swaps it")
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.hs_surface is not None
+
+    def execute(self, context):
+        from mathutils import Vector
+        sc = context.scene
+        on = sc.hs_cap or sc.hs_surface
+        mw = on.matrix_world
+        ok, loc, nor, _i = on.closest_point_on_mesh(mw.inverted() @ sc.cursor.location)
+        if not ok:
+            self.report({"ERROR"}, f"No point on {on.name} near the 3D cursor")
+            return {"CANCELLED"}
+        base = mw @ loc
+        if self.axis_from == "CURSOR":
+            axis = sc.cursor.matrix.to_3x3() @ Vector((0.0, 0.0, 1.0))
+        else:
+            axis = mw.to_3x3().inverted().transposed() @ nor
+        centre = sc.hs_surface.matrix_world @ (sum((Vector(b) for b in sc.hs_surface.bound_box), Vector()) / 8)
+        clockwise = (base.x < centre.x) != self.flip
+        coll = _section_collection(context, "Bun")
+        obs = hs.bun(coll.name, base, axis.normalized(), radius=self.radius, turns=self.turns or None,
+                     width=(self.width_top, self.width_end), lift=self.lift, start=self.start, squash=self.squash,
+                     clockwise=clockwise, collection=coll.name, root=sc.hs_cap)
+        ob = _braid_hair(context, coll, obs, self.guides, self.children, self.spread, self.clump)
+        _shapes_visible(context, coll, False)
+        context.view_layer.objects.active = ob
+        self.report({"INFO"}, f"{ob.name}: a bun of {len(obs)} braided strands on {on.name}")
+        return {"FINISHED"}
+
+
+def _curve_points(ob):
+    """The active curve's first spline as points in world space (Bezier splines sampled along their handles)."""
+    from mathutils import Vector, geometry
+    sp = ob.data.splines[0]
+    mw = ob.matrix_world
+    if sp.type == "BEZIER":
+        bp = sp.bezier_points
+        segs = list(zip(bp, bp[1:])) + ([(bp[-1], bp[0])] if sp.use_cyclic_u else [])
+        pts = []
+        for a, b in segs:
+            pts += geometry.interpolate_bezier(a.co, a.handle_right, b.handle_left, b.co, 12)[:-1]
+        pts.append(segs[-1][1].co if segs else bp[0].co)
+    else:
+        pts = [Vector(p.co[:3]) for p in sp.points]
+    return [mw @ Vector(p) for p in pts]
+
+
+class HS_OT_braid(_BraidProps, bpy.types.Operator):
+    """A three-strand braid along the active curve, from its first point (at the tie or the scalp) to its last (the
+    elastic), with a loose tail past the elastic: a new section with live strands, its roots on the hair cap. Draw
+    the curve first (Shift+A, Curve, or the Draw tool onto the head)"""
+    bl_idname = "hair_shapes.braid"
+    bl_label = "Braid along Curve"
+    bl_options = {"REGISTER", "UNDO"}
+    weave: FloatProperty(name="Weave cycles", default=0.0, min=0.0, max=60.0,
+                         description="Weave cycles along the braid (each shows three plaits a side); 0: one per 5 widths")
+    tail: FloatProperty(name="Tail", default=0.05, min=0.0, unit="LENGTH", precision=3,
+                        description="Loose hair past the elastic, carrying on the way the braid ends")
+    tail_locks: IntProperty(name="Tail locks", default=4, min=0, max=12)
+
+    @classmethod
+    def poll(cls, context):
+        ob = context.active_object
+        return ob is not None and ob.type == "CURVE" and len(ob.data.splines) > 0
+
+    def execute(self, context):
+        from mathutils import Vector
+        src = context.active_object
+        pts = _curve_points(src)
+        if len(pts) < 2:
+            self.report({"ERROR"}, "The curve needs two points or more")
+            return {"CANCELLED"}
+        length = sum((q - p).length for p, q in zip(pts, pts[1:]))
+        weave = self.weave or max(2.0, length / (5.0 * (self.width_top + self.width_end) / 2))
+        tail = None
+        if self.tail > 0:
+            d = (pts[-1] - pts[-2]).normalized()
+            tail = [pts[-1] + d * (self.tail * k / 8) + Vector((0.0, 0.0, -self.tail * 0.15 * (k / 8) ** 2)) for k in range(9)]
+        # the braid's flat face looks out from the head
+        surf = context.scene.hs_surface
+        centre = (surf.matrix_world @ (sum((Vector(b) for b in surf.bound_box), Vector()) / 8)) if surf else None
+        up = (lambda p: (p - centre).normalized()) if centre is not None else (0.0, 0.0, 1.0)
+        coll = _section_collection(context, "Braid")
+        obs = hs.braid(coll.name, pts, width=(self.width_top, self.width_end), turns=weave, tail=tail,
+                       tail_locks=self.tail_locks, resolution=max(96, int(length / 0.002)), collection=coll.name,
+                       up=up, root=context.scene.hs_cap)
+        ob = _braid_hair(context, coll, obs, self.guides, self.children, self.spread, self.clump)
+        src.hide_set(True)
+        src.hide_render = True
+        _shapes_visible(context, coll, False)
+        context.view_layer.objects.active = ob
+        self.report({"INFO"}, f"{ob.name}: {len(obs)} braided strands along {src.name}")
         return {"FINISHED"}
 
 
@@ -451,6 +634,7 @@ class HS_PT_panel(bpy.types.Panel):
         row = col.row(align=True)
         row.prop(sc, "hs_cap", text="Hair cap")
         row.operator("hair_shapes.make_cap", text="", icon="ADD")
+        row.operator("hair_shapes.fit_cap", text="", icon="MOD_SHRINKWRAP")
         col.prop(sc, "hs_material", text="Material")
         col.prop(sc, "hs_viewport", text="Viewport", slider=True)
         box = lay.box()
@@ -463,6 +647,12 @@ class HS_PT_panel(bpy.types.Panel):
             box.label(text="Curves root to tip, walls between them, Convert (D), then Strands", icon="INFO")
         else:
             box.label(text="Off: the separate HairMesh add-on is enabled", icon="ERROR")
+        box = lay.box()
+        box.label(text="Braids")
+        row = box.row(align=True)
+        row.operator("hair_shapes.braid", icon="CURVE_DATA")
+        row.operator("hair_shapes.bun", icon="MESH_UVSPHERE")
+        box.label(text="Bun: 3D cursor on the scalp first (Shift+right-click)", icon="INFO")
         box = lay.box()
         box.label(text="Shapes")
         row = box.row(align=True)
@@ -490,7 +680,8 @@ class HS_PT_panel(bpy.types.Panel):
 
 
 CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
-           HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_PT_panel)
+           HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_bun, HS_OT_braid,
+           HS_PT_panel)
 
 
 def register():
