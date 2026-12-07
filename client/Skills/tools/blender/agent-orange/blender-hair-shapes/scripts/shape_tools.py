@@ -188,6 +188,19 @@ def section(root_name, gid, gname):
     return coll
 
 
+def _loops(root, P):
+    """a mesh converted before 1.2.2 has no loops along its lock (hs_row, roots.py), so its strands would fall back to
+    hops from the root: it gets them now, as a conversion gives them"""
+    _pkg, get = _mods()
+    roots = get("blender.roots")
+    for ob in bpy.data.objects:
+        if ob.get("hairmesh_type") != "mesh" or ob.get("hairmesh_root") != root.name or ob.data is None:
+            continue
+        m = P.items.get(ob.get("hairmesh_id"))
+        if m is not None and roots.ROW not in ob.data.attributes:
+            ob["hs_roots"] = roots.mark(ob.data, root, P, m)
+
+
 def strands(groups=None, material=None, parent=None, cap=None, layers=True, density=1, **hair_args):
     """hair() on each converted group (or the groups named), from its section: live, so it follows every
     conversion of the group. The meshes are rooted at their walls' first row. Defaults: the wandering layers, one
@@ -196,8 +209,10 @@ def strands(groups=None, material=None, parent=None, cap=None, layers=True, dens
         from . import hair_shapes as hs
     except ImportError:
         import hair_shapes as hs
+    root, P = _current()
+    _loops(root, P)
     out = {}
-    for gname, coll in sections().items():
+    for gname, coll in sections(root).items():
         if groups is not None and gname not in groups:
             continue
         name = f"Hair {gname}"
