@@ -4,7 +4,10 @@
 Shapes grows strands from a mesh's creased edges (crease_edge = 1). The root of a lock is its walls' first row (the
 curves' first anchors, bulged like the wall, on a crown's connector when the lock is rooted there): surfaceData
 (core/surfaces.py) gives that row, and the mesh's vertices on it become the root. Called by meshes.sync each time a
-mesh is refilled, so the root follows every conversion."""
+mesh is refilled, so the root follows every conversion.
+Each vertex also gets its loop along the lock (hs_row: 1 on the root row, counting up to the tip). The strands follow
+the edges that change loop. Hop counts from the root can't tell them apart when a lock's curves meet at their tips (a
+fan into a bun or a ponytail): the shared tips are a shortcut, and the strands came out in short pieces."""
 import numpy as np
 
 from ..core import convert as CV
@@ -12,6 +15,7 @@ from ..core import surfaces as SF
 from .coords import to_blender
 
 ATTR = 'crease_edge'
+ROW = 'hs_row'
 
 
 def root_rows(root, P, m):
@@ -34,6 +38,53 @@ def root_rows(root, P, m):
         if sym:
             rows.append([to_blender(CV.mirrorPt(P, p, sym['axis'])) for p in row])
     return rows
+
+
+def _densify(G, up):
+    """a wall's grid (rows, cols, 3) with up - 1 rows between each two, and each point's row (fractional)"""
+    f = np.arange(up) / up
+    D = (G[:-1, None] * (1 - f)[None, :, None, None] + G[1:, None] * f[None, :, None, None]).reshape(-1, G.shape[1], 3)
+    D = np.concatenate([D, G[-1:]], axis=0)
+    return D.reshape(-1, 3), np.repeat(np.arange(len(D)) / up, G.shape[1])
+
+
+def row_index(root, P, m, V, up=4):
+    """each vertex's loop along its lock (0 on the root row), read off the nearest point of its walls' grids; None
+    when the mesh has no walls (a profile lock: the strands then count hops from the root)"""
+    from mathutils.kdtree import KDTree
+    from .meshes import tables
+    T = tables(root, P)
+    g = P.items.get(m.parent)
+    sym = CV.symOf(P, g) if g is not None else None
+    pts, rows = [], []
+    for sid in m.srcSurfs or []:
+        sf = P.items.get(sid)
+        if sf is None or sf.type != 'surface':
+            continue
+        d = SF.surfaceData(P, sf, T)
+        if d is None or not d.pos:
+            continue
+        w = max(1, int(sf.p.get('segs') or 0)) + 1
+        nr = len(d.pos) // w
+        if nr < 2:
+            continue
+        halves = [d.pos[:nr * w]]
+        if sym:
+            halves.append([CV.mirrorPt(P, p, sym['axis']) for p in d.pos[:nr * w]])
+        for half in halves:
+            G = np.array([to_blender(p) for p in half], dtype=float).reshape(nr, w, 3)
+            p, r = _densify(G, up)
+            pts.append(p)
+            rows.append(r)
+    if not pts:
+        return None
+    A = np.vstack(pts)
+    R = np.concatenate(rows)
+    kd = KDTree(len(A))
+    for i, p in enumerate(A):
+        kd.insert(p, i)
+    kd.balance()
+    return np.array([R[kd.find(v)[1]] for v in V])
 
 
 def _dist_to_rows(V, rows):
@@ -75,6 +126,19 @@ def mark(me, root, P, m):
             me.attributes.remove(a)
         a = me.attributes.new(ATTR, 'FLOAT', 'EDGE')
     a.data.foreach_set('value', on)
+    try:
+        r = row_index(root, P, m, V) if rows else None
+    except Exception as e:                                          # (the strands fall back to hops from the root)
+        print(f'Hair from Shapes: no loops for {m.name!r}: {e!r}')
+        r = None
+    b = me.attributes.get(ROW)
+    if b is not None and (r is None or b.domain != 'POINT' or b.data_type != 'FLOAT'):
+        me.attributes.remove(b)
+        b = None
+    if r is not None:
+        if b is None:
+            b = me.attributes.new(ROW, 'FLOAT', 'POINT')
+        b.data.foreach_set('value', (r + 1.0).astype(np.float32))
     return int(on.sum())
 
 

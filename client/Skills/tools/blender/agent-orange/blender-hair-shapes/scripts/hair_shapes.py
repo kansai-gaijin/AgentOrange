@@ -78,7 +78,7 @@ except ImportError:  # imported or run as a plain script
 
 SHAPES = "HairShapes"
 CORE = "AO Shapes to Hair"
-CORE_VERSION = 2  # 2: mesh shapes rooted by crease or UV seam, smoothed and made denser before the guides
+CORE_VERSION = 3  # 2: mesh shapes rooted by crease or UV seam, smoothed and made denser; 3: one whole strand per root
 ASSETS = ("Duplicate Hair Curves", "Clump Hair Curves", "Trim Hair Curves", "Frizz Hair Curves", "Hair Curves Noise",
           "Curl Hair Curves", "Set Hair Curve Profile")
 
@@ -940,12 +940,14 @@ def core_group():
     """The node group that turns a collection of locks into guide hairs, built from scratch:
     curves -> resample -> mark the start ring -> tube mesh (Curve Circle profile, Scale = radius) ->
     crease_edge on the start ring; meshes come in with their own crease_edge. Then on the joined mesh:
-    hops from the creased root (Shortest Edge Paths), drop edges whose ends are equally far (the ones
-    running across the hair), Mesh to Curve, and reverse any strand that doesn't start at its root.
+    hops from the creased root (Shortest Edge Paths); edges whose ends are equally far run across the hair, and each
+    root vertex's strand follows the edges that run along it down to a tip (Edge Paths to Curves).
     The lock centre lines join the result, so a lock is filled, not hollow.
     Mesh shapes (version 2): the root is the creased edge or the UV seam, and the shape is smoothed (Smoothness:
     Catmull-Clark levels) and made denser (Density: plain subdivision levels) before the guides are taken, so a
-    few big low-poly shapes give guides that follow their surface, not one guide per original vertex."""
+    few big low-poly shapes give guides that follow their surface, not one guide per original vertex.
+    Version 3: a HairMesh lock's own loops (hs_row) stand in for the hops, which shortcut through tips that meet, and
+    every root gets one whole strand where Mesh to Curve cut the strands into pieces where columns meet."""
     ng = bpy.data.node_groups.get(CORE)
     if ng is not None and ng.get("hs_version", 1) >= CORE_VERSION:
         return _drop_previews(ng)
@@ -1069,11 +1071,38 @@ def core_group():
     _in(is_root, "B").default_value = 0.01  # read on points: >0 on any vertex of a creased edge
     paths = N("GeometryNodeInputShortestEdgePaths")
     L(is_root.outputs[0], _in(paths, "End Vertex"))
+    # a HairMesh lock knows each vertex's loop from the root (hs_row: 1 on the root, hairmesh/blender/roots.py), and
+    # the loop stands in for the hops: they shortcut through the tips where a lock's curves meet (a fan into a bun).
+    # Each subdivision level splits a loop step in two (the values interpolate linearly), so x 2^levels.
+    row = N("GeometryNodeInputNamedAttribute")
+    row.data_type = "FLOAT"
+    _in(row, "Name").default_value = "hs_row"
+    has_row = N("FunctionNodeCompare")
+    has_row.data_type, has_row.operation = "FLOAT", "GREATER_THAN"
+    L(_out(row, "Attribute"), _in(has_row, "A"))
+    _in(has_row, "B").default_value = 0.5
+    levels = N("ShaderNodeMath")
+    levels.operation = "ADD"
+    L(_out(gin, "Smoothness"), levels.inputs[0])
+    L(_out(gin, "Density"), levels.inputs[1])
+    steps = N("ShaderNodeMath")
+    steps.operation = "POWER"
+    steps.inputs[0].default_value = 2.0
+    L(levels.outputs[0], steps.inputs[1])
+    loops = N("ShaderNodeMath")
+    loops.operation = "MULTIPLY"
+    L(_out(row, "Attribute"), loops.inputs[0])
+    L(steps.outputs[0], loops.inputs[1])
+    cost = N("GeometryNodeSwitch")
+    cost.input_type = "FLOAT"
+    L(has_row.outputs[0], _in(cost, "Switch"))
+    L(_out(paths, "Total Cost"), _in(cost, "False"))
+    L(loops.outputs[0], _in(cost, "True"))
     hops = N("GeometryNodeCaptureAttribute")
     hops.domain = "POINT"
     hops.capture_items.new("FLOAT", "Cost")
     L(join_mesh.outputs[0], hops.inputs[0])
-    L(_out(paths, "Total Cost"), _in(hops, "Cost"))
+    L(_out(cost, "Output"), _in(hops, "Cost"))
     ev = N("GeometryNodeInputMeshEdgeVertices")
     at1, at2 = N("GeometryNodeFieldAtIndex"), N("GeometryNodeFieldAtIndex")
     for at, idx in ((at1, "Vertex Index 1"), (at2, "Vertex Index 2")):
@@ -1084,40 +1113,48 @@ def core_group():
     across.data_type, across.operation = "FLOAT", "EQUAL"
     L(at1.outputs[0], _in(across, "A"))
     L(at2.outputs[0], _in(across, "B"))
-    _in(across, "Epsilon").default_value = 0.001
-    dele = N("GeometryNodeDeleteGeometry")
-    dele.domain, dele.mode = "EDGE", "ALL"
-    L(hops.outputs[0], _in(dele, "Geometry"))
-    L(across.outputs[0], _in(dele, "Selection"))
-    m2c = N("GeometryNodeMeshToCurve")
-    L(dele.outputs[0], _in(m2c, "Mesh"))
+    _in(across, "Epsilon").default_value = 0.5  # whole steps: hops, or loops x 2^levels
 
-    # roots first: reverse a strand when its first point is farther from the root than its last
-    first = N("GeometryNodePointsOfCurve")
-    _in(first, "Sort Index").default_value = 0
-    last_idx = N("ShaderNodeMath")
-    last_idx.operation = "ADD"
-    L(_out(first, "Point Index"), last_idx.inputs[0])
-    tot = N("ShaderNodeMath")
-    tot.operation = "SUBTRACT"
-    L(_out(first, "Total"), tot.inputs[0])
-    tot.inputs[1].default_value = 1.0
-    L(tot.outputs[0], last_idx.inputs[1])
-    c_first, c_last = N("GeometryNodeFieldAtIndex"), N("GeometryNodeFieldAtIndex")
-    for at, idx in ((c_first, _out(first, "Point Index")), (c_last, last_idx.outputs[0])):
-        at.data_type, at.domain = "FLOAT", "POINT"
-        L(_out(hops, "Cost"), _in(at, "Value"))
-        L(idx, _in(at, "Index"))
-    backwards = N("FunctionNodeCompare")
-    backwards.data_type, backwards.operation = "FLOAT", "GREATER_THAN"
-    L(c_first.outputs[0], _in(backwards, "A"))
-    L(c_last.outputs[0], _in(backwards, "B"))
-    rev = N("GeometryNodeReverseCurve")
-    L(m2c.outputs[0], _in(rev, "Curve"))
-    L(backwards.outputs[0], _in(rev, "Selection"))
+    # each root vertex's own strand, followed down to a tip (Edge Paths to Curves), root first. Mesh to Curve on the
+    # edges that run along cut the strands wherever two columns meet (where a lock's curves converge) into pieces
+    # rooted halfway down the lock. A tip: no neighbour a step further from the root.
+    farther = N("ShaderNodeMath")  # per edge: the cost of its far end
+    farther.operation = "MAXIMUM"
+    L(at1.outputs[0], farther.inputs[0])
+    L(at2.outputs[0], farther.inputs[1])
+    first_far = N("ShaderNodeMath")
+    first_far.operation = "MULTIPLY"
+    L(farther.outputs[0], first_far.inputs[0])
+    first_far.inputs[1].default_value = -1.0
+    eov = N("GeometryNodeEdgesOfVertex")  # sorted by weight: the edge to the farthest neighbour first
+    L(first_far.outputs[0], _in(eov, "Weights"))
+    top = N("GeometryNodeFieldAtIndex")
+    top.data_type, top.domain = "FLOAT", "EDGE"
+    L(farther.outputs[0], _in(top, "Value"))
+    L(_out(eov, "Edge Index"), _in(top, "Index"))
+    rise = N("ShaderNodeMath")
+    rise.operation = "SUBTRACT"
+    L(top.outputs[0], rise.inputs[0])
+    L(_out(hops, "Cost"), rise.inputs[1])
+    is_tip = N("FunctionNodeCompare")
+    is_tip.data_type, is_tip.operation = "FLOAT", "LESS_THAN"
+    L(rise.outputs[0], _in(is_tip, "A"))
+    _in(is_tip, "B").default_value = 0.5
+    step = N("ShaderNodeMath")  # along an edge that runs along the hair 1, across it 1000
+    step.operation = "MULTIPLY_ADD"
+    L(across.outputs[0], step.inputs[0])
+    step.inputs[1].default_value = 999.0
+    step.inputs[2].default_value = 1.0
+    down = N("GeometryNodeInputShortestEdgePaths")
+    L(is_tip.outputs[0], _in(down, "End Vertex"))
+    L(step.outputs[0], _in(down, "Edge Cost"))
+    trace = N("GeometryNodeEdgePathsToCurves")
+    L(hops.outputs[0], _in(trace, "Mesh"))
+    L(is_root.outputs[0], _in(trace, "Start Vertices"))
+    L(_out(down, "Next Vertex Index"), _in(trace, "Next Vertex Index"))
     even = N("GeometryNodeResampleCurve")
     _in(even, "Mode").default_value = "Count"
-    L(rev.outputs[0], _in(even, "Curve"))
+    L(trace.outputs[0], _in(even, "Curve"))
     L(_out(gin, "Points per Guide"), _in(even, "Count"))
 
     # plus each lock's centre line as a guide
