@@ -193,8 +193,9 @@ class HS_OT_convert(bpy.types.Operator):
                      clump=self.clump, trim=self.trim, frizz=self.frizz, noise=self.noise, curl=self.curl,
                      strand_radius=self.strand_radius, material=mat, parent=surf, viewport=context.scene.hs_viewport,
                      cap=context.scene.hs_cap, taper=self.taper, clumps=clumps)
-        if self.strays:
-            hs.strays(f"Strays {coll.name}", coll.name, material=mat, parent=surf, cap=context.scene.hs_cap)
+        if self.strays:  # they curl like the section, or a little (straight hair's flyaways)
+            hs.strays(f"Strays {coll.name}", coll.name, material=mat, parent=surf, cap=context.scene.hs_cap,
+                      curl=max(self.curl, 0.0015))
         coll.hide_render = True
         context.view_layer.objects.active = ob
         return {"FINISHED"}

@@ -499,9 +499,11 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
     `shape` says where they gather. At 0.8 (the default) they gather near the tips: a blunt fringe's
     hem breaks into points and stays whole above. At 0.3 they gather from high up: grooves all the way
     down, and on a fringe, see-through slits from the hem to the crown. Straight bangs and side locks
-    6 mm × 0.7, shape 0.8. Hair combed back into buns 9 mm × 0.45, shape 0.3. A fringe at 0.65 with
-    shape 0.3 reads as comb teeth. Frizz and noise come after the clumps and fill their gaps: keep
-    frizz under about 1 mm and noise under about 1.5 mm.
+    6 mm × 0.7, shape 0.8. Hair combed back into buns 9 mm × 0.45, shape 0.5: at 0.3 the nape hair
+    that rises to a bun, with nothing behind it, opened pinholes that read as sparkles under the ear.
+    A fringe at 0.65 with shape 0.3 reads as comb teeth. Frizz and noise come after the clumps and fill
+    their gaps: keep frizz under about 1 mm and noise under about 1.5 mm on hanging hair, and about
+    half that on hair combed tight to a bun, or its sheen breaks up into a dark fuzz.
 - **Per-strand colour:** `hair_material(..., vary=0.25, alt=rgb, alt_share=0.5)`: each strand up to 25%
   lighter or darker, and about half of them a second colour (still dark at the root). One colour
   for every strand reads as a smooth surface. Direct colours on the hair BSDF come out much lighter
@@ -523,11 +525,12 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
 | Shape too tight or too loose | `spread` (m around each guide), `clump` | spread ≈ the gap between guides; clump 0.4–0.7 |
 | One smooth sheet (low detail in `compare`) | `clump` ↑, fewer and more varied locks; on dense guides (a converted mesh) `clumps={"size", "factor", "shape"}` | bangs and lengths 0.6–0.8; clumps 6 mm × 0.7, shape 0.8 |
 | Slits up a fringe, skin showing through it | the clumps' `shape` ↑ (they gather nearer the tips), `factor` ↓ | shape 0.8, factor 0.6–0.7 |
+| Bright dots through hair that has nothing behind it (the nape rising to a bun) | the clumps' `shape` ↑ | 0.5 instead of 0.3 |
 | Blunt, cut-off tips | `trim` (m, random per strand) | 10–20% of the shortest lock |
 | Too clean, plastic | `frizz`, `noise` (real offsets, whatever the strand's length), then clumps and strays: frizz and noise alone only fuzz an even sheet | 0.3–1 mm, 0.5–2 mm |
 | A big shape reads as a helmet | `layers=True`; `smoothness`, `density` ↑ on low-poly meshes | wander 12/4 mm straight, 24/7 mm crimped; smoothness 2, density 1–2 |
 | Waves or curls | `curl` (m radius) | 2–6 mm |
-| Stragglers | `strays(amount, frizz, noise, curl, trim)` | 2 per guide, a few mm of frizz |
+| Stragglers | `strays(amount, frizz, noise, curl, trim)` | 2 per guide, a few mm of frizz; curl 1.5 mm (the default) on straight hair, the hair's own curl on curly hair: 4 mm coils each stray into a spring |
 | Baby hair | `baby_hair(hairline_points, band, length, density, flow, fan)` | band 8–14 mm, length 8–15 mm, density 250,000–650,000 |
 
 The hairline points follow the edge of the scalp: forehead, temples, round the ears, and the nape.

@@ -1755,13 +1755,16 @@ def _mesh_guides(collection):
     return n
 
 
-def strays(name, collection=SHAPES, amount=2, spread=0.006, frizz=0.004, noise=0.006, curl=0.004, trim=0.06, guides=6,
+def strays(name, collection=SHAPES, amount=2, spread=0.006, frizz=0.004, noise=0.006, curl=0.0015, trim=0.06, guides=6,
            points=24, strand_radius=0.000035, material=None, parent=None, seed=7, cap=None, avoid=None, share=None):
     """Loose hairs over the whole style: a sparse copy of the guides, pushed off the flow by strong
     frizz, noise and curl and cut to random lengths, so some strands leave their lock and end early.
     share: the share of them kept. By default all for curve locks (about 10 guides each); for mesh
     locks and hair cards, which give a guide per lengthwise edge (thousands), about one stray per 15
-    guides, or they become a frizzy layer over the whole section."""
+    guides, or they become a frizzy layer over the whole section.
+    curl: 1.5 mm gives the gently waving flyaways of straight hair. 4 mm (the old default) coils each stray
+    into a spring, and on straight hair combed back to a bun those read as a dark frizz over the ears (a hime
+    wig, 2026-12-09). For curly hair pass the hair's own curl."""
     ob = hair(name, collection, guides=guides, points=points, fill=0.9, children=amount, spread=spread, clump=0.0, trim=trim,
               frizz=frizz, noise=noise, noise_scale=12.0, curl=curl, strand_radius=strand_radius, material=material,
               parent=parent, seed=seed, cap=cap, avoid=avoid)
@@ -2298,7 +2301,7 @@ def thin_tips(ob, amount=0.4, bias=1.5, clump_amount=0.0, seed=0):
 
 
 CLUMP_MAP = "HS Clump Map"
-CLUMP_MAP_VERSION = 4
+CLUMP_MAP_VERSION = 5
 
 
 def clump_map_group():
@@ -2308,7 +2311,8 @@ def clump_map_group():
     at Along falls in the same cell share a clump: Voronoi cells about Size apart, uneven like real clumps.
     With a Surface (the head), a point's height off it counts only Depth of its distance, so a clump takes in
     every layer of hair over a spot, as real clumps do, instead of a thick sheet clumping in separate layers.
-    Its centre is the strand nearest the middle of the clump's strands there.
+    Its centre is the strand nearest the middle of the clump's strands there; a strand whose root or tip is more
+    than twice Size from the centre's stays out of it (strands of different lengths crossing part way down).
     Writes hs_clump (the centre's index) on each strand, for Clump's Guide Index and thin_tips.
     Version 1 (cubes, centred on the lowest-numbered strand) left long straight slits: a cube's first strand
     can sit at its edge, so its clump pulled a whole cube's width sideways, away from the next one. Versions 2
@@ -2434,11 +2438,50 @@ def clump_map_group():
     first.data_type, first.domain = "INT", "CURVE"
     L(cand.outputs[0], _in(first, "Value"))
     L(group, _in(first, "Group ID"))
+    centre = _out(first, "Min")
+    # a strand whose root or tip is more than twice Size from its centre's stays out of the clump (its own centre).
+    # The Clump pulls each point towards the centre's point at the same share of the length, so a long strand
+    # from the crown grouped with a short one from the side, where they cross part way down, had its tip dragged
+    # 2-3 cm across (a hime's back, v21: 5% of a section's strands moved over 1 cm; with this, none, at most 9 mm)
+    def end(factor, index):
+        s = N("GeometryNodeSampleCurve")
+        L(_out(gin, "Geometry"), _in(s, "Curves"))
+        _in(s, "Factor").default_value = factor
+        L(index, _in(s, "Curve Index"))
+        return _out(s, "Position")
+
+    reach = N("ShaderNodeMath")
+    reach.operation = "MULTIPLY"
+    L(_out(gin, "Size"), reach.inputs[0])
+    reach.inputs[1].default_value = 2.0
+    far = None
+    for factor in (0.0, 1.0):
+        gap = N("ShaderNodeVectorMath")
+        gap.operation = "DISTANCE"
+        L(end(factor, idx.outputs[0]), gap.inputs[0])
+        L(end(factor, centre), gap.inputs[1])
+        over = N("FunctionNodeCompare")
+        over.data_type, over.operation = "FLOAT", "GREATER_THAN"
+        L(_out(gap, "Value"), over.inputs[0])
+        L(reach.outputs[0], over.inputs[1])
+        if far is None:
+            far = over.outputs[0]
+        else:
+            either = N("FunctionNodeBooleanMath")
+            either.operation = "OR"
+            L(far, either.inputs[0])
+            L(over.outputs[0], either.inputs[1])
+            far = either.outputs[0]
+    pick = N("GeometryNodeSwitch")
+    pick.input_type = "INT"
+    L(far, _in(pick, "Switch"))
+    L(centre, _in(pick, "False"))
+    L(idx.outputs[0], _in(pick, "True"))
     store = N("GeometryNodeStoreNamedAttribute")
     store.data_type, store.domain = "INT", "CURVE"
     _in(store, "Name").default_value = CLUMP_ATTR
     L(_out(gin, "Geometry"), _in(store, "Geometry"))
-    L(_out(first, "Min"), _in(store, "Value"))
+    L(pick.outputs[0], _in(store, "Value"))
     L(store.outputs[0], gout.inputs[0])
     return ng
 
@@ -2453,7 +2496,9 @@ def big_clumps(ob, size=0.006, factor=0.7, shape=0.8, along=0.6, seed=0, tip_spr
     Measured on a hime fringe (6 mm clumps, frizz 0.8 mm, noise 1.5 mm): shape 0.3 opened see-through gaps all
     the way up (long slits, 3-8% of the width from the hem to 4 cm above it, at factor 0.45); shape 0.8 at factor
     0.7 breaks the hem into points (9% open just above it) and leaves the fringe whole higher up (1-3%), like
-    real bangs. Hair combed back into buns: 9 mm, factor 0.45, shape 0.3 (grooves, no scalp).
+    real bangs. Hair combed back into buns: 9 mm, factor 0.45, shape 0.5 (grooves, no scalp). Shape 0.3 there
+    opened pinholes where that hair bridges air, such as the nape hair rising to a bun seen from the front:
+    the backdrop showed through as bright dots under the ear (shape 0.5 cut them by 80%).
     surface (the hair's parent head by default) and depth: a strand's height off the head counts only `depth`
     of its distance, so each clump takes in every layer of hair over a spot (see clump_map_group).
     Strand Layers hair (layers mode) has no Clump modifier: it gets one, right after the layers. Its own Clumping
