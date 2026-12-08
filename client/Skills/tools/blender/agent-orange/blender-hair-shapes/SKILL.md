@@ -188,6 +188,12 @@ From the references, list the sections and the big shapes each one needs:
   - Take where it ends at the sides from the side and 45° references. A fringe that reaches the
     outer corners of the eyes wraps round the head there, so its outer bangs curve back with the
     skull.
+  - A line that's straight from the front isn't one height on the head. The outer bangs sit
+    further back round the forehead, so if they end as low as the middle ones, the corners look
+    higher from the front, and skin shows between the fringe and the side hair. Make the bangs
+    longer towards the corners. On a hime fringe that's about 1 cm longer at the corners, easing in
+    from the outer corners of the eyes. The bangs' corners then meet the side locks. Check it in
+    the front view.
 - **Side locks:** one or two tubes each side, rooted with the bangs (see above). Where the references
   show one narrow lock framing the face, make one: measure its width, where it hangs in front of the
   ear, and its curve from the side, 45° and front references. A second lock rooted further back
@@ -535,6 +541,9 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
     - **Wispy:** 0.45, 1.2, 0.2, fade 0.35. Thin, stringy ends. A fringe at 0.15, 1.6, 0.05 reads as a
       choppy cut, its clumps ending in steps.
   - Leave hair whose ends go into a bun or a braid without them: its ends don't show.
+  - Softer ends make the hair look shorter. With the blunt settings, the solid hem of a 13 cm fringe
+    rose about 8 mm. Make those shapes that much longer, so the solid part still ends on the measured
+    line and the soft ends hang below it.
 
 | Look | Knob (hair()) | Typical |
 |---|---|---|
