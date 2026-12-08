@@ -21,6 +21,9 @@ Hair:
   baby_hair(name, surface, hairline_points, ...)   short fine hairs along a hairline
   scalp_hairline(scalp)              a fitted scalp's hairline (its longest open edge), for baby_hair
   thin_tips(hair, amount, bias)      point-cut tips: random lengths, most near full, to soften a blunt edge
+                                     (hair(thin=...) adds it too)
+  tip_fade(hair, fade)               each strand eases to a point over the last `fade` share of its length
+                                     (hair(fade=...))
   big_clumps(hair, size, factor, shape)  clumps of many strands about `size` across, gathering near the tips by
                                      default (thin_tips clump_amount: per-clump lengths)
   hair_material(name, stops)         Principled Hair, one colour or a root-to-tip gradient, plus an EEVEE output
@@ -1637,7 +1640,7 @@ def _keep_out(ob, head, cap=None, avoid=None):
 def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0, density=0, children=60, spread=0.0025, clump=0.55, clump_shape=0.3,
          tip_spread=0.0, trim=0.02, frizz=0.0006, noise=0.0012, noise_scale=40.0, curl=0.0, strand_radius=0.00006,
          material=None, parent=None, viewport=0.1, seed=0, cumulative=False, cap=None, avoid=None, layers=None,
-         taper=0.1, clumps=None):
+         taper=0.1, clumps=None, thin=None, fade=0.0):
     """Strand hair from every lock in `collection`. Guides: `guides` per lock round its edge, two inner
     rings (at `fill` and fill x 0.4 of its radius) and the centre line, each `points` long. Mesh shapes (rooted
     by a creased edge or a UV seam) are first smoothed (`smoothness` Catmull-Clark levels) and made denser
@@ -1648,7 +1651,8 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
       tip spread) -> Trim (each strand shortened by a random 0..`trim` metres: tapered clump tips, no
       blunt ends; keep it under the shortest lock's length) ->
       Frizz (m) -> Noise (m, scale) -> Curl (m radius, 0 = none) -> Profile (strand radius; `taper`: how
-      early the strand thins, 0.1 full down to the last few percent, 0.5 thinning evenly from the root).
+      early the strand thins, 0.1 full down to the last few percent, 0.5 thinning evenly from the root) ->
+      Tip Fade (`fade` > 0: each strand eases to a point over that last share of its length, see tip_fade()).
     Frizz and noise are plain offsets in metres (`cumulative` False), the same on a short bang and a
     long braid; True gives the bundled groups' default, where offsets add up along the strand.
     Last before the profile, Keep Out Of Head (with `parent`, the head): each strand's root onto the
@@ -1660,7 +1664,9 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     where a centimetre of wander would leave the lock.
     `clumps` (True, or a dict of big_clumps() settings: size, factor, shape, along, tip_spread) gathers the strands
     into clumps of many strands, right after the children: on dense guides (a converted mesh) the only clumps
-    that show. Returns the hair object."""
+    that show. `thin` (True, or a dict of thin_tips() settings: amount, bias, clump_amount) cuts each strand to its
+    own length after the Trim: point-cut ends that fade out instead of one cut line, and with `clumps`, whole clumps
+    ending at different lengths. Returns the hair object."""
     g = _assets()
     ob = _curves_object(name, parent)
     vals = {"Guides per Lock": guides, "Points per Guide": points, "Fill": fill, "Smoothness": smoothness, "Density": density}
@@ -1683,6 +1689,8 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     if trim > 0:  # Replace Length defaults on, which sets every strand to `Length` (1 m); Random Offset is in metres
         _modifier(ob, g["Trim Hair Curves"], {"Replace Length": False, "Scale Uniform": False, "Length Factor": 1.0,
                                               "Random Offset": trim, "Pin at Parameter": 0.0, "Seed": seed})
+    if thin:
+        thin_tips(ob, **{"seed": seed, **(thin if isinstance(thin, dict) else {})})
     # Cumulative Offset (on by default in the bundled groups) adds each point's offset onto the last
     # one's, so a long strand (a 170-point braid) drifts centimetres off its lock; off, the distances
     # are real offsets in metres whatever the strand's length or point count
@@ -1702,6 +1710,8 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     # rendered see-through (Cycles, measured on a hime cut against its sculpted reference). 0.1 keeps a strand
     # 60-100% thick down to the last few percent, then thins it to the tip. 0 = never thins.
     _modifier(ob, g["Set Hair Curve Profile"], {"Radius": strand_radius, "Shape": taper})
+    if fade > 0:
+        tip_fade(ob, fade=fade)
     if material:
         ob.data.materials.append(material)
     return ob
@@ -2148,6 +2158,65 @@ def thin_tips_group():
     return ng
 
 
+FADE = "HS Tip Fade"
+
+
+def tip_fade_group():
+    """Fades each strand out over the last Fade share of its length only: its radius stays as it is above that, then
+    eases down to Tip (a share of it) at the end. The Profile's Shape (taper) thins the whole strand instead, so a
+    whole lock gets thinner."""
+    ng = bpy.data.node_groups.get(FADE)
+    if ng:
+        return ng
+    ng = bpy.data.node_groups.new(FADE, "GeometryNodeTree")
+    ng.is_modifier = True
+    io = ng.interface
+    io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    s = io.new_socket("Fade", in_out="INPUT", socket_type="NodeSocketFloat")
+    s.default_value, s.min_value, s.max_value, s.subtype = 0.2, 0.0, 1.0, "FACTOR"
+    s.description = "The share of each strand's length, at its end, that fades out"
+    s = io.new_socket("Tip", in_out="INPUT", socket_type="NodeSocketFloat")
+    s.default_value, s.min_value, s.max_value, s.subtype = 0.0, 0.0, 1.0, "FACTOR"
+    s.description = "The radius at the very end, as a share of the radius above the fade"
+    io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes.new, ng.links.new
+    gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+    par = N("GeometryNodeSplineParameter")
+    left = N("ShaderNodeMath")                                       # what's left of the strand: 1 at the root, 0 at the tip
+    left.operation = "SUBTRACT"
+    left.inputs[0].default_value = 1.0
+    L(_out(par, "Factor"), left.inputs[1])
+    ease = N("ShaderNodeMapRange")
+    ease.data_type, ease.interpolation_type, ease.clamp = "FLOAT", "SMOOTHSTEP", True
+    L(left.outputs[0], _in(ease, "Value"))
+    _in(ease, "From Min").default_value = 0.0
+    L(_out(gin, "Fade"), _in(ease, "From Max"))
+    L(_out(gin, "Tip"), _in(ease, "To Min"))
+    _in(ease, "To Max").default_value = 1.0
+    mul = N("ShaderNodeMath")
+    mul.operation = "MULTIPLY"
+    L(N("GeometryNodeInputRadius").outputs[0], mul.inputs[0])
+    L(_out(ease, "Result"), mul.inputs[1])
+    setr = N("GeometryNodeSetCurveRadius")
+    L(_out(gin, "Geometry"), _in(setr, "Curve"))
+    L(mul.outputs[0], _in(setr, "Radius"))
+    L(setr.outputs[0], gout.inputs[0])
+    return ng
+
+
+def tip_fade(ob, fade=0.2, tip=0.0):
+    """Adds (or updates) a Tip Fade modifier on live hair, right after its Profile: each strand keeps its radius down
+    to the last `fade` share of its length, then eases to `tip` of it at the end (see tip_fade_group()). With
+    thin_tips' uneven lengths, the ends of a lock fade out into points while the lock stays full above them."""
+    md = ob.modifiers.get("Tip Fade") or _modifier(ob, tip_fade_group(), {}, name="Tip Fade")
+    _set_inputs(md, {"Fade": fade, "Tip": tip})
+    names = [m.name for m in ob.modifiers]
+    if "Set Hair Curve Profile" in names:
+        i, j = names.index("Tip Fade"), names.index("Set Hair Curve Profile")
+        ob.modifiers.move(i, j + 1 if i > j else j)
+    return md
+
+
 LAYERS = "HS Strand Layers"
 LAYERS_VERSION = 1
 
@@ -2289,14 +2358,23 @@ def thin_tips(ob, amount=0.4, bias=1.5, clump_amount=0.0, seed=0):
     """Adds (or updates) a Thin Tips modifier on live hair, right after its Trim, so each strand ends at its own
     length: point-cut tips instead of a blunt or stepped edge. See thin_tips_group(). On a 12 cm fringe,
     amount 0.3 / bias 3 changed nothing you could see; 0.4 / 1.5 softens the edge; 0.6 / 1.2 is wispy.
-    clump_amount (after big_clumps) gives each clump its own length too."""
+    clump_amount (after big_clumps) gives each clump its own length too. With tip_fade() on a hime wig: 0.1 / 1.8,
+    clump 0.02 (fade 0.15) kept a 13 cm fringe's hem straight with soft ends; 0.3 / 1.3, clump 0.12 (fade 0.2) ended
+    32 cm side locks in fading points; a fringe at 0.15 / 1.6, clump 0.05 read as a choppy cut."""
     group = thin_tips_group()
     md = ob.modifiers.get("Thin Tips") or _modifier(ob, group, {}, name="Thin Tips")
     md.node_group = group
     _set_inputs(md, {"Amount": amount, "Bias": bias, "Clump Amount": clump_amount, "Seed": seed})
+    # right after the last thing that sets the strands' lengths (the Trim, else the clumps or the children): before
+    # frizz, noise and the Profile, which tapers each strand to its own new end. Cut after the Profile, a strand ends
+    # blunt, part way down its taper
     names = [m.name for m in ob.modifiers]
-    if "Trim Hair Curves" in names:
-        ob.modifiers.move(names.index("Thin Tips"), names.index("Trim Hair Curves") + 1)
+    i = names.index("Thin Tips")
+    after = next((n for n in ("Trim Hair Curves", "Clump Hair Curves", "Strand Layers", "Duplicate Hair Curves",
+                              "Shapes to Hair") if n in names), None)
+    if after is not None:
+        j = names.index(after)
+        ob.modifiers.move(i, j + 1 if i > j else j)
     return md
 
 

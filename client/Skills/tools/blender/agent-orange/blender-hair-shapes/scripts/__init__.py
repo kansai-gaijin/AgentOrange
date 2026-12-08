@@ -29,6 +29,28 @@ from bpy_extras.io_utils import ExportHelper
 
 from . import hair_shapes as hs
 
+# The ends (Convert Section, Strands from Hair Shapes): Trim cuts each strand by a random 0..Trim; Thin Tips
+# (hs.thin_tips) by a random share of its length, most of them a little, and each clump by its own share; Tip Fade
+# (hs.tip_fade) eases each strand to a point over its last share. Without them every lock ends on one line, full to the
+# tip, and reads as a block of clay. The defaults keep a blunt cut blunt but not machine-cut (a hime fringe, 2026-12-09:
+# its hem stays straight, its ends go soft); hanging locks with natural ends: 0.3 / 1.3 / 0.12, fade 0.2 (SKILL.md)
+TRIM = 0.02
+THIN = {"amount": 0.1, "bias": 1.8, "clump_amount": 0.02}
+TRIM_TIP = "Each strand is shortened by a random 0 to this much (keep it under the shortest lock's length)"
+THIN_TIP = ("Point-cut ends: each strand is cut by a random share of its length up to this, most of them only a little, "
+            "so a lock's end fades out instead of stopping on one line. 0: off")
+BIAS_TIP = "How many strands Thin tips leaves near full length: 1 cuts them by any amount evenly, higher keeps more long"
+CLUMP_LENGTHS_TIP = ("Each clump is cut by its own random share of its length up to this, so the clumps end at "
+                     "different lengths instead of on one hem. 0: off")
+FADE = 0.15
+FADE_TIP = ("Each strand eases to a point over this last share of its length and stays full above it, so the ends fade "
+            "out without thinning the whole lock (Tip taper thins all of it). 0: off")
+
+
+def _thin(amount, bias, clump_amount):
+    """hair()'s thin= from the panel: None when both cuts are off."""
+    return {"amount": amount, "bias": bias, "clump_amount": clump_amount} if amount > 0 or clump_amount > 0 else None
+
 
 def _shapes(context):
     return context.scene.hs_shapes or bpy.data.collections.get(hs.SHAPES)
@@ -164,7 +186,11 @@ class HS_OT_convert(bpy.types.Operator):
                               description="Layers: how wide the clumps are, strands about this far apart part way "
                                           "down gather into one. 0: none (a mesh shape's dense guides then read "
                                           "as one smooth, plastic sheet)")
-    trim: FloatProperty(name="Trim", default=0.02, min=0.0, unit="LENGTH", precision=4)
+    trim: FloatProperty(name="Trim", default=TRIM, min=0.0, unit="LENGTH", precision=4, description=TRIM_TIP)
+    thin: FloatProperty(name="Thin tips", default=THIN["amount"], min=0.0, max=1.0, subtype="FACTOR", description=THIN_TIP)
+    thin_bias: FloatProperty(name="Thin bias", default=THIN["bias"], min=1.0, max=10.0, description=BIAS_TIP)
+    clump_lengths: FloatProperty(name="Clump lengths", default=THIN["clump_amount"], min=0.0, max=1.0, subtype="FACTOR",
+                                 description=CLUMP_LENGTHS_TIP + " (Layers with a Clump size)")
     frizz: FloatProperty(name="Frizz", default=0.0006, min=0.0, unit="LENGTH", precision=4)
     noise: FloatProperty(name="Noise", default=0.0012, min=0.0, unit="LENGTH", precision=4)
     curl: FloatProperty(name="Curl", default=0.0, min=0.0, unit="LENGTH", precision=4)
@@ -173,6 +199,7 @@ class HS_OT_convert(bpy.types.Operator):
                          description="How early each strand thins towards its tip: 0.1 stays full almost to the end "
                                      "(blunt, solid ends); 0.5 thins evenly from the root (the lower half reads "
                                      "see-through); 0 never thins")
+    fade: FloatProperty(name="Tip fade", default=FADE, min=0.0, max=1.0, subtype="FACTOR", description=FADE_TIP)
     strays: BoolProperty(name="Add strays", default=True)
 
     def execute(self, context):
@@ -192,7 +219,8 @@ class HS_OT_convert(bpy.types.Operator):
                      layers=layers, children=self.children, spread=self.spread,
                      clump=self.clump, trim=self.trim, frizz=self.frizz, noise=self.noise, curl=self.curl,
                      strand_radius=self.strand_radius, material=mat, parent=surf, viewport=context.scene.hs_viewport,
-                     cap=context.scene.hs_cap, taper=self.taper, clumps=clumps)
+                     cap=context.scene.hs_cap, taper=self.taper, clumps=clumps, fade=self.fade,
+                     thin=_thin(self.thin, self.thin_bias, self.clump_lengths if clumps else 0.0))
         if self.strays:  # they curl like the section, or a little (straight hair's flyaways)
             hs.strays(f"Strays {coll.name}", coll.name, material=mat, parent=surf, cap=context.scene.hs_cap,
                       curl=max(self.curl, 0.0015))
@@ -210,6 +238,10 @@ class HS_OT_cards(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
     children: IntProperty(name="Children per guide", default=20, min=0, max=400,
                           description="For new sections (a card already gives a guide per lengthwise edge)")
+    trim: FloatProperty(name="Trim", default=TRIM, min=0.0, unit="LENGTH", precision=4, description=TRIM_TIP)
+    thin: FloatProperty(name="Thin tips", default=THIN["amount"], min=0.0, max=1.0, subtype="FACTOR", description=THIN_TIP)
+    thin_bias: FloatProperty(name="Thin bias", default=THIN["bias"], min=1.0, max=10.0, description=BIAS_TIP)
+    fade: FloatProperty(name="Tip fade", default=FADE, min=0.0, max=1.0, subtype="FACTOR", description=FADE_TIP)
     strays: BoolProperty(name="Add strays", default=True)
 
     @classmethod
@@ -225,7 +257,8 @@ class HS_OT_cards(bpy.types.Operator):
             if how != "new":
                 continue
             ob = hs.hair(f"Hair {section}", section, points=points, children=self.children, material=mat,
-                         parent=surf, viewport=context.scene.hs_viewport, cap=context.scene.hs_cap)
+                         parent=surf, viewport=context.scene.hs_viewport, cap=context.scene.hs_cap, trim=self.trim,
+                         thin=_thin(self.thin, self.thin_bias, 0.0), fade=self.fade)
             if self.strays:
                 hs.strays(f"Strays {section}", section, material=mat, parent=surf, cap=context.scene.hs_cap)
             bpy.data.collections[section].hide_render = True
@@ -373,6 +406,7 @@ class HS_OT_shape_strands(bpy.types.Operator):
                          description="How early each strand thins towards its tip: 0.1 stays full almost to the end "
                                      "(blunt, solid ends); 0.5 thins evenly from the root (the lower half reads "
                                      "see-through); 0 never thins")
+    fade: FloatProperty(name="Tip fade", default=FADE, min=0.0, max=1.0, subtype="FACTOR", description=FADE_TIP)
     clump_size: FloatProperty(name="Clump size", default=0.006, min=0.0, unit="LENGTH", precision=4,
                               description="How wide the clumps are: strands about this far apart part way down "
                                           "gather into one clump. 0: no clumps")
@@ -388,6 +422,11 @@ class HS_OT_shape_strands(bpy.types.Operator):
                          description="A small random kink along every strand")
     noise: FloatProperty(name="Noise", default=0.0012, min=0.0, unit="LENGTH", precision=4,
                          description="A slow random drift along every strand")
+    trim: FloatProperty(name="Trim", default=TRIM, min=0.0, unit="LENGTH", precision=4, description=TRIM_TIP)
+    thin: FloatProperty(name="Thin tips", default=THIN["amount"], min=0.0, max=1.0, subtype="FACTOR", description=THIN_TIP)
+    thin_bias: FloatProperty(name="Thin bias", default=THIN["bias"], min=1.0, max=10.0, description=BIAS_TIP)
+    clump_lengths: FloatProperty(name="Clump lengths", default=THIN["clump_amount"], min=0.0, max=1.0, subtype="FACTOR",
+                                 description=CLUMP_LENGTHS_TIP)
     strays: BoolProperty(name="Add strays", default=True,
                          description="A sparse layer of loose hairs per group that leave the flow and end early "
                                      "(without them the hair reads clean and CG)")
@@ -405,7 +444,9 @@ class HS_OT_shape_strands(bpy.types.Operator):
                                        if self.clump_size > 0 and self.clumping > 0 else None,
                                        smoothness=self.smoothness, density=self.density, strand_radius=self.strand_radius,
                                        viewport=context.scene.hs_viewport, taper=self.taper, frizz=self.frizz,
-                                       noise=self.noise, strays=self.strays)
+                                       noise=self.noise, strays=self.strays, trim=self.trim, fade=self.fade,
+                                       thin=_thin(self.thin, self.thin_bias,
+                                                  self.clump_lengths if self.clump_size > 0 and self.clumping > 0 else 0.0))
         except RuntimeError as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}

@@ -236,7 +236,8 @@ def strands(groups=None, material=None, parent=None, cap=None, layers=True, dens
     """hair() on each converted group (or the groups named), from its section: live, so it follows every
     conversion of the group. The meshes are rooted at their walls' first row. Defaults: the wandering layers, one
     density level. strays: also a "Strays <group>" object of loose hairs per group (hair_shapes.strays(); True,
-    or a dict of its settings over STRAYS). clumps= (in hair_args) gathers the strands into real clumps.
+    or a dict of its settings over STRAYS). clumps= (in hair_args) gathers the strands into real clumps; thin= cuts
+    each strand (and with clumps each clump) to its own length, so the ends fade out (hair_shapes.thin_tips()).
     Returns {group name: hair object}; a group that already has strands keeps them."""
     try:
         from . import hair_shapes as hs

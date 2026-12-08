@@ -364,7 +364,8 @@ only adds the root of each converted lock and the strands.
   walls between the selected curves (Alt+F closes them into a volume lock), **D** > Conversion >
   Convert, Confirm. Then **Strands from Hair Shapes**: one live hair object per group. Its settings
   (the Adjust Last Operation panel) include Clump size, Clumping and Clump shape, Frizz, Noise and
-  Add strays; without them the hair reads as clean CG plastic.
+  Add strays; without them the hair reads as clean CG plastic. Trim, Thin tips, Thin bias, Clump
+  lengths and Tip fade set how the ends look (see Ends below); without them every lock ends on one line.
 - **From code** (`hs.shapes`, the same project the tool shows, so a person can carry on by hand):
 ```python
 S = hs.shapes
@@ -481,7 +482,7 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
   root, converts too. It is smoothed (`smoothness`) and made denser (`density`) first; 0 and 0 (the
   default) keep it as modelled, one guide per root vertex. The sidebar's Convert uses 2 and 1.
 - **Every detail stays a live modifier** on the hair object, so you can tune it there:
-  Duplicate → Clump → Trim → Frizz → Noise → (Curl) → Profile.
+  Duplicate → Clump → Trim → (Thin Tips) → Frizz → Noise → (Curl) → Profile → (Tip Fade).
 - **Children for big shapes:** `hair(..., layers=True)` (or a dict of `strand_layers()` settings) makes
   the children as copies of copies instead of Duplicate → Clump: 7 copies of every guide, each wandering
   off it on its own noise (`wander1`, 12 mm), then 10 of each of those wandering on their own
@@ -515,18 +516,37 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
   collection and call `hair()` once per collection.
 - **Convert the bangs on their own** (their own collection, their own `hair()` call), so they get
   their own clump and trim. Bangs are what people look at first.
+- **Ends:** when the strands of a lock all end at about the same length, full thickness, the lock
+  reads as a solid block (clay), not hair, even with clumps and frizz. Three settings fix the ends.
+  Convert Section, Cards to Hair and Strands from Hair Shapes show them as Trim, Thin tips, Thin bias,
+  Clump lengths (not on cards: they have no big clumps) and Tip fade:
+  - `trim` (m): each strand is shortened by a random 0 to `trim`.
+  - `thin={"amount", "bias", "clump_amount"}` (or `thin_tips(hair, ...)` afterwards): each strand is cut
+    by a random share of its length, up to `amount`. Most are cut only a little, and a higher `bias`
+    keeps more of them near full length. With `clumps`, each clump is also cut by its own share, up to
+    `clump_amount`, so the clumps end at different lengths.
+  - `fade` (or `tip_fade(hair, fade)`): each strand eases to a point over that last share of its length,
+    and stays full above it. `taper` thins the whole strand instead, so the whole lock gets thinner.
+  - Measured on a hime wig (13 cm fringe, 32 cm side locks):
+    - **Blunt, not machine-cut** (a hime fringe; the panel's defaults): thin 0.1, bias 1.8, clump 0.02,
+      fade 0.15. The hem stays one straight line and its ends go soft.
+    - **Natural ends** (hanging locks, a layered cut): 0.3, 1.3, 0.12, fade 0.2. Each lock ends in fading
+      points, and low down a gap opens between its clumps, which reads as real hair.
+    - **Wispy:** 0.45, 1.2, 0.2, fade 0.35. Thin, stringy ends. A fringe at 0.15, 1.6, 0.05 reads as a
+      choppy cut, its clumps ending in steps.
+  - Leave hair whose ends go into a bun or a braid without them: its ends don't show.
 
 | Look | Knob (hair()) | Typical |
 |---|---|---|
 | Gaps between guides on a fat tube | `guides` (round its surface) ↑ | 16–32 for a 2–5 cm tube, so guides sit 5–10 mm apart |
 | Too thin or see-through | `children` ↑, `strand_radius` ↑ | 40–100 per guide; 0.05–0.08 mm |
-| Ends see-through, wispy bangs or lock ends | `taper` ↓ (the Profile's Shape; UI: Tip taper) | 0.1 (default): full nearly to the tip; 0.5 thins evenly from the root, so a strand is a quarter as thick three quarters down |
+| Ends see-through, wispy bangs or lock ends | `taper` ↓ (the Profile's Shape; UI: Tip taper), `thin` and `fade` ↓ | taper 0.1 (default): full nearly to the tip; 0.5 thins evenly from the root, so a strand is a quarter as thick three quarters down |
 | An ear's rim (or another thin part) shows through as a lit dot | keep the shapes over it at least the wander + 1 mm off it | About 4 mm with 3 mm wander. Keep Out moves only strand points: strands it lays on a thin rim still cut through it between their points |
 | Shape too tight or too loose | `spread` (m around each guide), `clump` | spread ≈ the gap between guides; clump 0.4–0.7 |
 | One smooth sheet (low detail in `compare`) | `clump` ↑, fewer and more varied locks; on dense guides (a converted mesh) `clumps={"size", "factor", "shape"}` | bangs and lengths 0.6–0.8; clumps 6 mm × 0.7, shape 0.8 |
 | Slits up a fringe, skin showing through it | the clumps' `shape` ↑ (they gather nearer the tips), `factor` ↓ | shape 0.8, factor 0.6–0.7 |
 | Bright dots through hair that has nothing behind it (the nape rising to a bun) | the clumps' `shape` ↑ | 0.5 instead of 0.3 |
-| Blunt, cut-off tips | `trim` (m, random per strand) | 10–20% of the shortest lock |
+| Every lock ends on one line, full to the tip: a block of clay | `thin` (amount, bias, clump_amount), `fade`; `trim` (m, random per strand) | blunt 0.1 / 1.8 / 0.02, fade 0.15; natural 0.3 / 1.3 / 0.12, fade 0.2 |
 | Too clean, plastic | `frizz`, `noise` (real offsets, whatever the strand's length), then clumps and strays: frizz and noise alone only fuzz an even sheet | 0.3–1 mm, 0.5–2 mm |
 | A big shape reads as a helmet | `layers=True`; `smoothness`, `density` ↑ on low-poly meshes | wander 12/4 mm straight, 24/7 mm crimped; smoothness 2, density 1–2 |
 | Waves or curls | `curl` (m radius) | 2–6 mm |
@@ -563,7 +583,7 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
     (`stack` them, and check with `sections`);
   - scalp showing through (more or wider locks, more overlap);
   - one even sheet (vary the locks, more clump);
-  - stiff tips (more trim);
+  - stiff tips, or every lock ending on one line (`thin` and `fade`, see Ends);
   - fuzz everywhere (less frizz, fewer strays).
 - **If it's wrong, fix the shapes and convert again.** The modifiers only refine what the shapes say.
 
