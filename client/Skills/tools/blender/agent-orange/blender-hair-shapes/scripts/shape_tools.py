@@ -226,10 +226,18 @@ def _loops(root, P):
             ob["hs_roots"] = roots.mark(ob.data, root, P, m)
 
 
-def strands(groups=None, material=None, parent=None, cap=None, layers=True, density=1, **hair_args):
+# strays() keeps 7% of the guides of a mesh with 150+ guides (hair cards: one per lengthwise edge); a converted
+# Hair Shapes mesh gives one per wall column, so that left 10-30 loose hairs per section, which never showed
+# (a hime wig, 2026-12-08). Half of them, four each, reads as the flyaways of a real head of hair.
+STRAYS = {"share": 0.5, "amount": 4}
+
+
+def strands(groups=None, material=None, parent=None, cap=None, layers=True, density=1, strays=False, **hair_args):
     """hair() on each converted group (or the groups named), from its section: live, so it follows every
     conversion of the group. The meshes are rooted at their walls' first row. Defaults: the wandering layers, one
-    density level. Returns {group name: hair object}; a group that already has strands keeps them."""
+    density level. strays: also a "Strays <group>" object of loose hairs per group (hair_shapes.strays(); True,
+    or a dict of its settings over STRAYS). clumps= (in hair_args) gathers the strands into real clumps.
+    Returns {group name: hair object}; a group that already has strands keeps them."""
     try:
         from . import hair_shapes as hs
     except ImportError:
@@ -247,4 +255,8 @@ def strands(groups=None, material=None, parent=None, cap=None, layers=True, dens
                          density=density, **hair_args)
             ob["hs_section"] = coll.name
         out[gname] = ob
+        if strays and bpy.data.objects.get(f"Strays {gname}") is None:
+            kw = {**STRAYS, "strand_radius": hair_args.get("strand_radius", 0.00005),
+                  **(strays if isinstance(strays, dict) else {})}
+            hs.strays(f"Strays {gname}", collection=coll.name, material=material, parent=parent, cap=cap, **kw)
     return out

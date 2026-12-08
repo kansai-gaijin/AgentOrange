@@ -21,7 +21,8 @@ Hair:
   baby_hair(name, surface, hairline_points, ...)   short fine hairs along a hairline
   scalp_hairline(scalp)              a fitted scalp's hairline (its longest open edge), for baby_hair
   thin_tips(hair, amount, bias)      point-cut tips: random lengths, most near full, to soften a blunt edge
-  big_clumps(hair, size)             clumps of many strands about `size` across (thin_tips clump_amount: per-clump lengths)
+  big_clumps(hair, size, factor, shape)  clumps of many strands about `size` across, gathering near the tips by
+                                     default (thin_tips clump_amount: per-clump lengths)
   hair_material(name, stops)         Principled Hair, one colour or a root-to-tip gradient, plus an EEVEE output
   eevee_branch(mat)                  gives an existing hair material its EEVEE output (EEVEE can't draw hair BSDFs)
 Make the shapes (shape_tools.py, as hs.shapes; the Hair Shapes tool, HairMesh by Riel, does the same by hand):
@@ -1636,7 +1637,7 @@ def _keep_out(ob, head, cap=None, avoid=None):
 def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0, density=0, children=60, spread=0.0025, clump=0.55, clump_shape=0.3,
          tip_spread=0.0, trim=0.02, frizz=0.0006, noise=0.0012, noise_scale=40.0, curl=0.0, strand_radius=0.00006,
          material=None, parent=None, viewport=0.1, seed=0, cumulative=False, cap=None, avoid=None, layers=None,
-         taper=0.1):
+         taper=0.1, clumps=None):
     """Strand hair from every lock in `collection`. Guides: `guides` per lock round its edge, two inner
     rings (at `fill` and fill x 0.4 of its radius) and the centre line, each `points` long. Mesh shapes (rooted
     by a creased edge or a UV seam) are first smoothed (`smoothness` Catmull-Clark levels) and made denser
@@ -1656,7 +1657,10 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     `layers` (True, or a dict of strand_layers() settings) makes the children the other way instead of
     Duplicate and Clump: copies of copies, each wandering on its own (see layers_group()). It breaks a
     big geometric shape up into clumps and strands like a groom; Duplicate and Clump suit thin locks,
-    where a centimetre of wander would leave the lock. Returns the hair object."""
+    where a centimetre of wander would leave the lock.
+    `clumps` (True, or a dict of big_clumps() settings: size, factor, shape, along, tip_spread) gathers the strands
+    into clumps of many strands, right after the children: on dense guides (a converted mesh) the only clumps
+    that show. Returns the hair object."""
     g = _assets()
     ob = _curves_object(name, parent)
     vals = {"Guides per Lock": guides, "Points per Guide": points, "Fill": fill, "Smoothness": smoothness, "Density": density}
@@ -1674,6 +1678,8 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     if clump > 0:
         _modifier(ob, g["Clump Hair Curves"], {"Factor": clump, "Shape": clump_shape, "Tip Spread": tip_spread,
                                                "Guide Distance": spread * 2.5, "Seed": seed})
+    if clumps:
+        big_clumps(ob, **{"seed": seed, **(clumps if isinstance(clumps, dict) else {})})
     if trim > 0:  # Replace Length defaults on, which sets every strand to `Length` (1 m); Random Offset is in metres
         _modifier(ob, g["Trim Hair Curves"], {"Replace Length": False, "Scale Uniform": False, "Length Factor": 1.0,
                                               "Random Offset": trim, "Pin at Parameter": 0.0, "Seed": seed})
@@ -2260,7 +2266,10 @@ def strand_layers(ob, layer1=7, wander1=0.012, layer2=10, wander2=0.004, wave=0.
                      "Seed": seed})
     names = [m.name for m in ob.modifiers]
     ob.modifiers.move(names.index("Strand Layers"), names.index("Shapes to Hair") + 1)
-    for n in ("Duplicate Hair Curves", "Clump Hair Curves", "Clump Map"):
+    # Duplicate's children are what the layers replace; its Clump (one clump per guide) goes too, but big_clumps'
+    # (a Clump Map feeding it) works on the layers' strands, so it stays
+    off = ("Duplicate Hair Curves",) if "Clump Map" in ob.modifiers else ("Duplicate Hair Curves", "Clump Hair Curves")
+    for n in off:
         if n in ob.modifiers:
             ob.modifiers[n].show_viewport = ob.modifiers[n].show_render = False
     return md
@@ -2289,29 +2298,50 @@ def thin_tips(ob, amount=0.4, bias=1.5, clump_amount=0.0, seed=0):
 
 
 CLUMP_MAP = "HS Clump Map"
+CLUMP_MAP_VERSION = 4
 
 
 def clump_map_group():
     """Which clump each strand is in, by where the strand is part way down (Along, 0 root .. 1 tip), not
     by its root: the bundled Clump picks clump centres by root distance, and a lock that grows from a
     narrow parting and fans out (a side lock from a card, say) then becomes one clump. Strands whose point
-    at Along falls in the same Size cube share a clump; its centre is the lowest-numbered strand there.
-    Writes hs_clump (the centre's index) on each strand, for Clump's Guide Index and thin_tips."""
+    at Along falls in the same cell share a clump: Voronoi cells about Size apart, uneven like real clumps.
+    With a Surface (the head), a point's height off it counts only Depth of its distance, so a clump takes in
+    every layer of hair over a spot, as real clumps do, instead of a thick sheet clumping in separate layers.
+    Its centre is the strand nearest the middle of the clump's strands there.
+    Writes hs_clump (the centre's index) on each strand, for Clump's Guide Index and thin_tips.
+    Version 1 (cubes, centred on the lowest-numbered strand) left long straight slits: a cube's first strand
+    can sit at its edge, so its clump pulled a whole cube's width sideways, away from the next one. Versions 2
+    and 3 put every strand in a clump of its own (see the seed shift below). An older copy in the file is
+    rebuilt in place (its old inputs stay, so its modifiers keep their values)."""
     ng = bpy.data.node_groups.get(CLUMP_MAP)
-    if ng:
+    if ng is not None and ng.get("hs_version", 1) >= CLUMP_MAP_VERSION:
         return ng
-    ng = bpy.data.node_groups.new(CLUMP_MAP, "GeometryNodeTree")
+    if ng is None:
+        ng = bpy.data.node_groups.new(CLUMP_MAP, "GeometryNodeTree")
+        io = ng.interface
+        io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+        s = io.new_socket("Size", in_out="INPUT", socket_type="NodeSocketFloat")
+        s.default_value, s.min_value, s.subtype = 0.012, 0.0005, "DISTANCE"
+        s.description = "How big a clump is: strands within about this distance of each other clump together"
+        s = io.new_socket("Along", in_out="INPUT", socket_type="NodeSocketFloat")
+        s.default_value, s.min_value, s.max_value = 0.6, 0.0, 1.0
+        s.description = "Where along the strands (0 root, 1 tip) they are grouped"
+        s = io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
+        s.description = "Moves the cells, for different clumps"
+        io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     io = ng.interface
-    io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
-    s = io.new_socket("Size", in_out="INPUT", socket_type="NodeSocketFloat")
-    s.default_value, s.min_value, s.subtype = 0.012, 0.0005, "DISTANCE"
-    s.description = "How big a clump is: strands within about this distance of each other clump together"
-    s = io.new_socket("Along", in_out="INPUT", socket_type="NodeSocketFloat")
-    s.default_value, s.min_value, s.max_value = 0.6, 0.0, 1.0
-    s.description = "Where along the strands (0 root, 1 tip) they are grouped"
-    s = io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
-    s.description = "Shifts the grid, for different clumps"
-    io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    have = {getattr(i, "name", "") for i in io.items_tree if getattr(i, "in_out", "") == "INPUT"}
+    if "Surface" not in have:
+        s = io.new_socket("Surface", in_out="INPUT", socket_type="NodeSocketObject")
+        s.description = "The head: a strand's height off it counts only Depth of its distance (none: plain 3D cells)"
+    if "Depth" not in have:
+        s = io.new_socket("Depth", in_out="INPUT", socket_type="NodeSocketFloat")
+        s.default_value, s.min_value, s.max_value, s.subtype = 0.25, 0.0, 1.0, "FACTOR"
+        s.description = ("How much a strand's height off the Surface counts: 0 clumps every layer over a spot "
+                         "together, 1 groups in plain 3D (a thick sheet then clumps in separate layers)")
+    ng.nodes.clear()
+    ng["hs_version"] = CLUMP_MAP_VERSION
     N, L = ng.nodes.new, ng.links.new
     gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
     idx = N("GeometryNodeInputIndex")
@@ -2319,33 +2349,91 @@ def clump_map_group():
     L(_out(gin, "Geometry"), _in(samp, "Curves"))
     L(_out(gin, "Along"), _in(samp, "Factor"))
     L(idx.outputs[0], _in(samp, "Curve Index"))
-    # grid cell of that point, shifted by the seed
+    raw = _out(samp, "Position")
+    # its height off the surface squashed to Depth of it: q + (p - q) x Depth, q the nearest point on the surface
+    info = N("GeometryNodeObjectInfo")
+    info.transform_space = "RELATIVE"
+    L(_out(gin, "Surface"), _in(info, "Object"))
+    prox = N("GeometryNodeProximity")
+    prox.target_element = "FACES"
+    L(_out(info, "Geometry"), _in(prox, "Geometry"))
+    L(raw, _in(prox, "Sample Position"))
+    off = N("ShaderNodeVectorMath")
+    off.operation = "SUBTRACT"
+    L(raw, off.inputs[0])
+    L(_out(prox, "Position"), off.inputs[1])
+    short = N("ShaderNodeVectorMath")
+    short.operation = "SCALE"
+    L(off.outputs[0], short.inputs[0])
+    L(_out(gin, "Depth"), _in(short, "Scale"))
+    flat = N("ShaderNodeVectorMath")
+    flat.operation = "ADD"
+    L(_out(prox, "Position"), flat.inputs[0])
+    L(short.outputs[0], flat.inputs[1])
+    use = N("GeometryNodeSwitch")
+    use.input_type = "VECTOR"
+    L(_out(prox, "Is Valid"), _in(use, "Switch"))
+    L(raw, _in(use, "False"))
+    L(flat.outputs[0], _in(use, "True"))
+    pos = use.outputs[0]
+    # the Voronoi cell of that point (cells about Size apart), all moved by one seeded shift of up to 10 cells.
+    # The shift's ID is linked to a constant: left unlinked, Random Value uses each strand's own index whatever its
+    # default says, so v2 and v3 shifted every strand to a far-off random cell of its own and made no clumps at all
+    one = N("FunctionNodeInputInt")
+    one.integer = 0
     shift = N("FunctionNodeRandomValue")
     shift.data_type = "FLOAT_VECTOR"
-    _in(shift, "Max").default_value = (1.0, 1.0, 1.0)
-    _in(shift, "ID").default_value = 0
+    _in(shift, "Min").default_value = (0.0, 0.0, 0.0)
+    _in(shift, "Max").default_value = (10.0, 10.0, 10.0)
+    L(one.outputs[0], _in(shift, "ID"))
     L(_out(gin, "Seed"), _in(shift, "Seed"))
-    scale = N("ShaderNodeVectorMath")
-    scale.operation = "DIVIDE"
-    L(_out(samp, "Position"), scale.inputs[0])
-    size3 = N("ShaderNodeCombineXYZ")
-    for k in ("X", "Y", "Z"):
-        L(_out(gin, "Size"), size3.inputs[k])
-    L(size3.outputs[0], scale.inputs[1])
-    add = N("ShaderNodeVectorMath")
-    add.operation = "ADD"
-    L(scale.outputs[0], add.inputs[0])
-    L(_out(shift, "Value"), add.inputs[1])
-    floor = N("ShaderNodeVectorMath")
-    floor.operation = "FLOOR"
-    L(add.outputs[0], floor.inputs[0])
+    cells = N("ShaderNodeVectorMath")
+    cells.operation = "SCALE"
+    L(_out(shift, "Value"), cells.inputs[0])
+    L(_out(gin, "Size"), _in(cells, "Scale"))
+    moved = N("ShaderNodeVectorMath")
+    moved.operation = "ADD"
+    L(pos, moved.inputs[0])
+    L(cells.outputs[0], moved.inputs[1])
+    freq = N("ShaderNodeMath")
+    freq.operation = "DIVIDE"
+    freq.inputs[0].default_value = 1.0
+    L(_out(gin, "Size"), freq.inputs[1])
+    vor = N("ShaderNodeTexVoronoi")
+    vor.voronoi_dimensions, vor.feature = "3D", "F1"
+    L(moved.outputs[0], _in(vor, "Vector"))
+    L(freq.outputs[0], _in(vor, "Scale"))
+    _in(vor, "Randomness").default_value = 1.0
     cell = N("FunctionNodeHashValue")
     cell.data_type = "VECTOR"
-    L(floor.outputs[0], _in(cell, "Value"))
+    L(_out(vor, "Position"), _in(cell, "Value"))
+    group = _out(cell, "Hash")
+    # its centre: the strand nearest the middle of the cell's strands (the lowest-numbered of any tie)
+    mean = N("GeometryNodeFieldAverage")
+    mean.data_type, mean.domain = "FLOAT_VECTOR", "CURVE"
+    L(pos, _in(mean, "Value"))
+    L(group, _in(mean, "Group ID"))
+    dist = N("ShaderNodeVectorMath")
+    dist.operation = "DISTANCE"
+    L(pos, dist.inputs[0])
+    L(_out(mean, "Mean"), dist.inputs[1])
+    nearest = N("GeometryNodeFieldMinAndMax")
+    nearest.data_type, nearest.domain = "FLOAT", "CURVE"
+    L(_out(dist, "Value"), _in(nearest, "Value"))
+    L(group, _in(nearest, "Group ID"))
+    is_it = N("FunctionNodeCompare")
+    is_it.data_type, is_it.operation = "FLOAT", "LESS_EQUAL"
+    L(_out(dist, "Value"), is_it.inputs[0])
+    L(_out(nearest, "Min"), is_it.inputs[1])
+    cand = N("GeometryNodeSwitch")
+    cand.input_type = "INT"
+    L(is_it.outputs[0], _in(cand, "Switch"))
+    _in(cand, "False").default_value = 2 ** 31 - 1
+    L(idx.outputs[0], _in(cand, "True"))
     first = N("GeometryNodeFieldMinAndMax")
     first.data_type, first.domain = "INT", "CURVE"
-    L(idx.outputs[0], _in(first, "Value"))
-    L(_out(cell, "Hash"), _in(first, "Group ID"))
+    L(cand.outputs[0], _in(first, "Value"))
+    L(group, _in(first, "Group ID"))
     store = N("GeometryNodeStoreNamedAttribute")
     store.data_type, store.domain = "INT", "CURVE"
     _in(store, "Name").default_value = CLUMP_ATTR
@@ -2355,46 +2443,79 @@ def clump_map_group():
     return ng
 
 
-def big_clumps(ob, size=0.012, factor=0.7, shape=0.3, along=0.6, seed=0):
+def big_clumps(ob, size=0.006, factor=0.7, shape=0.8, along=0.6, seed=0, tip_spread=None, surface=None, depth=0.25):
     """Clumps of many strands instead of one per guide (for a mesh lock the guides sit a millimetre or two
     apart, so the usual clumps are tiny): a Clump Map modifier groups strands about `size` apart by
     where they are part way down (see clump_map_group), and the Clump modifier pulls each group to its
-    centre strand. The groups (hs_clump) also give thin_tips' Clump Amount a length per clump."""
+    centre strand (factor: how far, at the tip; shape: 0 the same all along, 0.5 growing evenly from the root,
+    lower grows sooner, higher gathers only near the tips). The groups (hs_clump) also give thin_tips' Clump
+    Amount a length per clump.
+    Measured on a hime fringe (6 mm clumps, frizz 0.8 mm, noise 1.5 mm): shape 0.3 opened see-through gaps all
+    the way up (long slits, 3-8% of the width from the hem to 4 cm above it, at factor 0.45); shape 0.8 at factor
+    0.7 breaks the hem into points (9% open just above it) and leaves the fringe whole higher up (1-3%), like
+    real bangs. Hair combed back into buns: 9 mm, factor 0.45, shape 0.3 (grooves, no scalp).
+    surface (the hair's parent head by default) and depth: a strand's height off the head counts only `depth`
+    of its distance, so each clump takes in every layer of hair over a spot (see clump_map_group).
+    Strand Layers hair (layers mode) has no Clump modifier: it gets one, right after the layers. Its own Clumping
+    only pulls each copy back to its own guide, which on a converted Hair Shapes mesh (guides 1-2 mm apart) never
+    showed: the hair read as one clean plastic sheet."""
+    md = ob.modifiers.get("Clump Hair Curves")
+    if md is None:
+        md = _modifier(ob, _assets()["Clump Hair Curves"], {}, name="Clump Hair Curves")
+        names = [m.name for m in ob.modifiers]
+        after = next((n for n in ("Strand Layers", "Duplicate Hair Curves", "Shapes to Hair") if n in names), None)
+        if after is not None:
+            ob.modifiers.move(names.index("Clump Hair Curves"), names.index(after) + 1)
     cm = ob.modifiers.get("Clump Map") or _modifier(ob, clump_map_group(), {}, name="Clump Map")
-    _set_inputs(cm, {"Size": size, "Along": along, "Seed": seed})
+    cm.node_group = clump_map_group()                               # an older Clump Map is rebuilt
+    if surface is None and ob.parent is not None and ob.parent.type == "MESH":
+        surface = ob.parent
+    _set_inputs(cm, {"Size": size, "Along": along, "Seed": seed, "Depth": depth, "Surface": surface})
     names = [m.name for m in ob.modifiers]
-    ob.modifiers.move(names.index("Clump Map"), names.index("Clump Hair Curves"))
-    md = ob.modifiers["Clump Hair Curves"]
-    _set_inputs(md, {"Factor": factor, "Shape": shape, "Existing Guide Map": False})
+    i, j = names.index("Clump Map"), names.index("Clump Hair Curves")
+    if i > j:                                                       # the map goes right before the Clump
+        ob.modifiers.move(i, j)
+    elif i < j - 1:
+        ob.modifiers.move(i, j - 1)
+    vals = {"Factor": factor, "Shape": shape, "Existing Guide Map": False}
+    if tip_spread is not None:
+        vals["Tip Spread"] = tip_spread
+    _set_inputs(md, vals)
     for it in md.node_group.interface.items_tree:
         if getattr(it, "in_out", "") == "INPUT" and it.name == "Guide Index":
             sock = getattr(md.properties.inputs, it.identifier)
             sock.type, sock.attribute_name = "ATTRIBUTE", CLUMP_ATTR
         if getattr(it, "in_out", "") == "OUTPUT" and it.name == "Guide Index":
             getattr(md.properties.outputs, it.identifier).attribute_name = ""
-    md.show_viewport = True
+    md.show_viewport = md.show_render = cm.show_viewport = cm.show_render = True
     return md
 
 
 def hair_material(name, stops=((0.0, (0.012, 0.010, 0.010)),), roughness=0.3, radial_roughness=0.3, coat=0.0,
-                  vary=0.0, alt=None, alt_share=0.5):
+                  vary=0.0, alt=None, alt_share=0.5, model="CHIANG", reflection=1.0):
     """Principled Hair BSDF coloured directly. stops: (position 0 root .. 1 tip, linear RGB) pairs; one
     stop is a flat colour, more make a root-to-tip gradient along each strand (Hair Info Intercept).
     For a gradient that starts part way down a braid, put the change where it should be on that strand.
     Per strand, so the hair doesn't read as one smooth surface: `vary` makes each strand up to that
     share lighter or darker; `alt` (linear RGB) is a second colour that about `alt_share` of the strands
     take instead of the last stop, still darkened at the root by the earlier stops (mixed brown, a few
-    lighter or redder strands through darker ones)."""
+    lighter or redder strands through darker ones). With model="HUANG", reflection sets the
+    primary reflection lobe, which controls how strongly the highlights wash out dark dye."""
+    if model not in {"CHIANG", "HUANG"}:
+        raise ValueError(f"Unknown Principled Hair model: {model}")
     mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     nt = mat.node_tree
     nt.nodes.clear()
     N, L = nt.nodes.new, nt.links.new
     out = N("ShaderNodeOutputMaterial")
     h = N("ShaderNodeBsdfHairPrincipled")
-    h.model, h.parametrization = "CHIANG", "COLOR"
+    h.model, h.parametrization = model, "COLOR"
     h.inputs["Roughness"].default_value = roughness
-    h.inputs["Radial Roughness"].default_value = radial_roughness
-    h.inputs["Coat"].default_value = coat
+    if model == "HUANG":
+        h.inputs["Reflection"].default_value = reflection
+    else:
+        h.inputs["Radial Roughness"].default_value = radial_roughness
+        h.inputs["Coat"].default_value = coat
     info = N("ShaderNodeHairInfo")
     if len(stops) == 1:
         col = None
@@ -2507,7 +2628,8 @@ def eevee_branch(mat, translucency=0.2, variation=0.15):
     # the hair BSDF's roughness is along the strand; on a round strand a little more reads the same
     pb.inputs["Roughness"].default_value = min(1.0, hair.inputs["Roughness"].default_value + 0.12)
     pb.inputs["IOR"].default_value = hair.inputs["IOR"].default_value
-    pb.inputs["Coat Weight"].default_value = hair.inputs["Coat"].default_value
+    if hair.model == "CHIANG":
+        pb.inputs["Coat Weight"].default_value = hair.inputs["Coat"].default_value
     tr = node("ShaderNodeBsdfTranslucent", "Through")
     L(_out(col, "Result"), tr.inputs["Color"])
     mix = node("ShaderNodeMixShader", "Mix")

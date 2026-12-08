@@ -157,7 +157,13 @@ class HS_OT_convert(bpy.types.Operator):
                         description="Layers: about how long one wave of the wander is")
     children: IntProperty(name="Children per guide", default=60, min=0, max=400)
     spread: FloatProperty(name="Spread", default=0.0025, min=0.0, unit="LENGTH", precision=4)
-    clump: FloatProperty(name="Clump", default=0.55, min=0.0, max=1.0)
+    clump: FloatProperty(name="Clump", default=0.55, min=0.0, max=1.0,
+                         description="How far strands pull together towards the tip (Clumps: round each guide; "
+                                     "Layers: into clumps Clump size across)")
+    clump_size: FloatProperty(name="Clump size", default=0.006, min=0.0, unit="LENGTH", precision=4,
+                              description="Layers: how wide the clumps are, strands about this far apart part way "
+                                          "down gather into one. 0: none (a mesh shape's dense guides then read "
+                                          "as one smooth, plastic sheet)")
     trim: FloatProperty(name="Trim", default=0.02, min=0.0, unit="LENGTH", precision=4)
     frizz: FloatProperty(name="Frizz", default=0.0006, min=0.0, unit="LENGTH", precision=4)
     noise: FloatProperty(name="Noise", default=0.0012, min=0.0, unit="LENGTH", precision=4)
@@ -181,11 +187,12 @@ class HS_OT_convert(bpy.types.Operator):
         if style == "AUTO":
             style = "LAYERS" if any(o.type == "MESH" for o in coll.all_objects) else "CLUMPS"
         layers = {"wander1": self.wander1, "wander2": self.wander2, "wave": self.wave} if style == "LAYERS" else None
+        clumps = {"size": self.clump_size, "factor": self.clump} if layers and self.clump_size > 0 and self.clump > 0 else None
         ob = hs.hair(f"Hair {coll.name}", coll.name, guides=self.guides, smoothness=self.smoothness, density=self.density,
                      layers=layers, children=self.children, spread=self.spread,
                      clump=self.clump, trim=self.trim, frizz=self.frizz, noise=self.noise, curl=self.curl,
                      strand_radius=self.strand_radius, material=mat, parent=surf, viewport=context.scene.hs_viewport,
-                     cap=context.scene.hs_cap, taper=self.taper)
+                     cap=context.scene.hs_cap, taper=self.taper, clumps=clumps)
         if self.strays:
             hs.strays(f"Strays {coll.name}", coll.name, material=mat, parent=surf, cap=context.scene.hs_cap)
         coll.hide_render = True
@@ -365,6 +372,24 @@ class HS_OT_shape_strands(bpy.types.Operator):
                          description="How early each strand thins towards its tip: 0.1 stays full almost to the end "
                                      "(blunt, solid ends); 0.5 thins evenly from the root (the lower half reads "
                                      "see-through); 0 never thins")
+    clump_size: FloatProperty(name="Clump size", default=0.006, min=0.0, unit="LENGTH", precision=4,
+                              description="How wide the clumps are: strands about this far apart part way down "
+                                          "gather into one clump. 0: no clumps")
+    clumping: FloatProperty(name="Clumping", default=0.7, min=0.0, max=1.0,
+                            description="How far each clump's strands pull together at the tip: 0 keeps them apart "
+                                        "(a smooth, combed sheet that reads as plastic); 0.7 pointed tips with small "
+                                        "gaps between them")
+    clump_shape: FloatProperty(name="Clump shape", default=0.8, min=0.0, max=1.0,
+                               description="Where along the strands the clumps gather: 0.8 only near the tips (a "
+                                           "fringe's hem breaks into points, the rest stays whole); 0.3 from high up "
+                                           "(grooves down the hair, and gaps that run its whole length)")
+    frizz: FloatProperty(name="Frizz", default=0.0006, min=0.0, unit="LENGTH", precision=4,
+                         description="A small random kink along every strand")
+    noise: FloatProperty(name="Noise", default=0.0012, min=0.0, unit="LENGTH", precision=4,
+                         description="A slow random drift along every strand")
+    strays: BoolProperty(name="Add strays", default=True,
+                         description="A sparse layer of loose hairs per group that leave the flow and end early "
+                                     "(without them the hair reads clean and CG)")
 
     @classmethod
     def poll(cls, context):
@@ -375,8 +400,11 @@ class HS_OT_shape_strands(bpy.types.Operator):
         try:
             made = shape_tools.strands(material=context.scene.hs_material, parent=_surface(context), cap=context.scene.hs_cap,
                                        layers={"wander1": self.wander1, "wander2": self.wander2, "wave": self.wave},
+                                       clumps={"size": self.clump_size, "factor": self.clumping, "shape": self.clump_shape}
+                                       if self.clump_size > 0 and self.clumping > 0 else None,
                                        smoothness=self.smoothness, density=self.density, strand_radius=self.strand_radius,
-                                       viewport=context.scene.hs_viewport, taper=self.taper)
+                                       viewport=context.scene.hs_viewport, taper=self.taper, frizz=self.frizz,
+                                       noise=self.noise, strays=self.strays)
         except RuntimeError as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
