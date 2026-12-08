@@ -304,9 +304,10 @@ Build all of this in one collection, `HairShapes`.
     - The braid is then 1.8 × width across, and its plaits stand 0.85 × width off the path each side.
   - In the panel: **Braid along Curve** (Braids box) braids the active curve, from its first point to its
     last, with a tail, as a new section with live strands.
-  - Its strands: about 28 guides round each fat strand with 45 children each, clump 0.5, spread 1.2 mm.
+  - Its strands: about 28 guides round each fat strand with 90 children each, clump 0.5, spread 1.2 mm.
     16 guides with clump 0.6 came out stringy, like yarn. Clump 0.3 with a 2 mm spread blurred the
-    creases between the plaits.
+    creases between the plaits. 45 children left each plait's rim see-through in Cycles (the backdrop
+    showed between the strands, so a bun lit from behind read as glass).
 - `hs.bun(name, base, axis, radius, turns, width=(top, end), lift, start, squash, clockwise, root=cap)`:
   a braided bun, a braid wound into a ball with its plaits facing out all the way round.
   - `base` is the middle of the bun's footprint on the scalp. `axis` is the way the bun stands out.
@@ -500,6 +501,8 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
 |---|---|---|
 | Gaps between guides on a fat tube | `guides` (round its surface) ↑ | 16–32 for a 2–5 cm tube, so guides sit 5–10 mm apart |
 | Too thin or see-through | `children` ↑, `strand_radius` ↑ | 40–100 per guide; 0.05–0.08 mm |
+| Ends see-through, wispy bangs or lock ends | `taper` ↓ (the Profile's Shape; UI: Tip taper) | 0.1 (default): full nearly to the tip; 0.5 thins evenly from the root, so a strand is a quarter as thick three quarters down |
+| An ear's rim (or another thin part) shows through as a lit dot | keep the shapes over it at least the wander + 1 mm off it | About 4 mm with 3 mm wander. Keep Out moves only strand points: strands it lays on a thin rim still cut through it between their points |
 | Shape too tight or too loose | `spread` (m around each guide), `clump` | spread ≈ the gap between guides; clump 0.4–0.7 |
 | One smooth sheet (low detail in `compare`) | `clump` ↑, fewer and more varied locks | bangs and lengths 0.6–0.8 |
 | Blunt, cut-off tips | `trim` (m, random per strand) | 10–20% of the shortest lock |

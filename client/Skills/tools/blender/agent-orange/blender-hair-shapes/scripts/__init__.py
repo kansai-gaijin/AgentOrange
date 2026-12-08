@@ -163,6 +163,10 @@ class HS_OT_convert(bpy.types.Operator):
     noise: FloatProperty(name="Noise", default=0.0012, min=0.0, unit="LENGTH", precision=4)
     curl: FloatProperty(name="Curl", default=0.0, min=0.0, unit="LENGTH", precision=4)
     strand_radius: FloatProperty(name="Strand radius", default=0.00006, min=0.0, unit="LENGTH", precision=5)
+    taper: FloatProperty(name="Tip taper", default=0.1, min=0.0, max=1.0,
+                         description="How early each strand thins towards its tip: 0.1 stays full almost to the end "
+                                     "(blunt, solid ends); 0.5 thins evenly from the root (the lower half reads "
+                                     "see-through); 0 never thins")
     strays: BoolProperty(name="Add strays", default=True)
 
     def execute(self, context):
@@ -181,7 +185,7 @@ class HS_OT_convert(bpy.types.Operator):
                      layers=layers, children=self.children, spread=self.spread,
                      clump=self.clump, trim=self.trim, frizz=self.frizz, noise=self.noise, curl=self.curl,
                      strand_radius=self.strand_radius, material=mat, parent=surf, viewport=context.scene.hs_viewport,
-                     cap=context.scene.hs_cap)
+                     cap=context.scene.hs_cap, taper=self.taper)
         if self.strays:
             hs.strays(f"Strays {coll.name}", coll.name, material=mat, parent=surf, cap=context.scene.hs_cap)
         coll.hide_render = True
@@ -357,6 +361,10 @@ class HS_OT_shape_strands(bpy.types.Operator):
     wander2: FloatProperty(name="Wander (strands)", default=0.004, min=0.0, unit="LENGTH", precision=4)
     wave: FloatProperty(name="Wave length", default=0.07, min=0.001, unit="LENGTH", precision=3)
     strand_radius: FloatProperty(name="Strand radius", default=0.00006, min=0.0, unit="LENGTH", precision=5)
+    taper: FloatProperty(name="Tip taper", default=0.1, min=0.0, max=1.0,
+                         description="How early each strand thins towards its tip: 0.1 stays full almost to the end "
+                                     "(blunt, solid ends); 0.5 thins evenly from the root (the lower half reads "
+                                     "see-through); 0 never thins")
 
     @classmethod
     def poll(cls, context):
@@ -368,7 +376,7 @@ class HS_OT_shape_strands(bpy.types.Operator):
             made = shape_tools.strands(material=context.scene.hs_material, parent=_surface(context), cap=context.scene.hs_cap,
                                        layers={"wander1": self.wander1, "wander2": self.wander2, "wave": self.wave},
                                        smoothness=self.smoothness, density=self.density, strand_radius=self.strand_radius,
-                                       viewport=context.scene.hs_viewport)
+                                       viewport=context.scene.hs_viewport, taper=self.taper)
         except RuntimeError as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
@@ -487,7 +495,9 @@ class _BraidProps:
     # the strands are fat (0.4 of the width): many guides round each, so the hair lies in fine grooves along the
     # plaits. 16 guides with clump 0.6 came out stringy (yarn); clump 0.3 with a 2 mm spread blurred the creases
     guides: IntProperty(name="Guides per strand", default=28, min=3, max=64)
-    children: IntProperty(name="Children per guide", default=45, min=0, max=400)
+    # 45 children left the plaits' edges see-through in Cycles: the backdrop showed between the strands on each
+    # plait's rim, so the buns read as glass from behind. 90 closes them (tested on a braided bun, Cycles)
+    children: IntProperty(name="Children per guide", default=90, min=0, max=400)
     spread: FloatProperty(name="Spread", default=0.0012, min=0.0, unit="LENGTH", precision=4,
                           description="How far each guide's children lie round it. More blurs the creases "
                                       "between the plaits")

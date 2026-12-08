@@ -1635,7 +1635,8 @@ def _keep_out(ob, head, cap=None, avoid=None):
 
 def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0, density=0, children=60, spread=0.0025, clump=0.55, clump_shape=0.3,
          tip_spread=0.0, trim=0.02, frizz=0.0006, noise=0.0012, noise_scale=40.0, curl=0.0, strand_radius=0.00006,
-         material=None, parent=None, viewport=0.1, seed=0, cumulative=False, cap=None, avoid=None, layers=None):
+         material=None, parent=None, viewport=0.1, seed=0, cumulative=False, cap=None, avoid=None, layers=None,
+         taper=0.1):
     """Strand hair from every lock in `collection`. Guides: `guides` per lock round its edge, two inner
     rings (at `fill` and fill x 0.4 of its radius) and the centre line, each `points` long. Mesh shapes (rooted
     by a creased edge or a UV seam) are first smoothed (`smoothness` Catmull-Clark levels) and made denser
@@ -1645,7 +1646,8 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
       viewport, 0.1 by default, as a full head in Material Preview can crash Blender; renders get all) -> Clump (factor, shape,
       tip spread) -> Trim (each strand shortened by a random 0..`trim` metres: tapered clump tips, no
       blunt ends; keep it under the shortest lock's length) ->
-      Frizz (m) -> Noise (m, scale) -> Curl (m radius, 0 = none) -> Profile (strand radius, thin tip).
+      Frizz (m) -> Noise (m, scale) -> Curl (m radius, 0 = none) -> Profile (strand radius; `taper`: how
+      early the strand thins, 0.1 full down to the last few percent, 0.5 thinning evenly from the root).
     Frizz and noise are plain offsets in metres (`cumulative` False), the same on a short bang and a
     long braid; True gives the bundled groups' default, where offsets add up along the strand.
     Last before the profile, Keep Out Of Head (with `parent`, the head): each strand's root onto the
@@ -1689,7 +1691,11 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
                                               "Seed": seed})
     head = ob.parent if ob.parent is not None and ob.parent.type == "MESH" else None
     _keep_out(ob, head, cap, avoid)
-    _modifier(ob, g["Set Hair Curve Profile"], {"Radius": strand_radius, "Shape": 0.5})
+    # `taper` is the profile's Shape. 0.5 (the node group's own default) thins each strand evenly from root to
+    # tip: three quarters down it's a quarter as thick, so bangs over the forehead and the ends of long locks
+    # rendered see-through (Cycles, measured on a hime cut against its sculpted reference). 0.1 keeps a strand
+    # 60-100% thick down to the last few percent, then thins it to the tip. 0 = never thins.
+    _modifier(ob, g["Set Hair Curve Profile"], {"Radius": strand_radius, "Shape": taper})
     if material:
         ob.data.materials.append(material)
     return ob
