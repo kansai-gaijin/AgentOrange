@@ -642,6 +642,8 @@ class HairMeshSceneProps(PropertyGroup):
     draw_project: EnumProperty(name='Project On', description='Set what a stroke lands on', items=(
         ('SURFACE', 'Surface', 'Land on what is nearest to the camera, the head or a mesh: add a layer over the hair', 0), ('HEAD', 'Head', 'Land on the head alone, through the meshes over it: draw close to the skull', 1)), default='SURFACE')
     draw_distance: FloatProperty(name='Distance from Head', description='Lift the finished curve off the surface it was drawn on, as a share of the model size (0: on the surface). The default is what a click of Anchors lifts', min=0.0, soft_max=10.0, max=100.0, default=1.2, precision=2, subtype='PERCENTAGE')
+    # ours (1.2.14): the lift eased in from the stroke's first point (core/freehand.liftedAnchors)
+    draw_rise: FloatProperty(name='Root Rise', description='Start the curve on the surface and rise to the full Distance from Head over this length from its first point, as a share of the model size (0: the whole curve at the distance). Draw from the root: the root sits on the head and the hair lifts off it, with no gap under it', min=0.0, soft_max=30.0, max=100.0, default=0.0, precision=1, subtype='PERCENTAGE')
     draw_simplify: FloatProperty(name='Simplify', description='Follow the stroke with fewer anchors, for a smoother curve (0: the closest fit)', min=0.0, max=1.0, default=0.0, subtype='FACTOR')
     # lot 1.4b, item 6 (the owner's request of 23/11): how many anchors a stroke makes, as Blender's Resample Curve asks
     draw_simplify_mode: EnumProperty(name='Simplify', description='Set how a stroke picks its anchors', items=(

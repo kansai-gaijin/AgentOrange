@@ -54,6 +54,53 @@ def _thin(amount, bias, clump_amount):
     return {"amount": amount, "bias": bias, "clump_amount": clump_amount} if amount > 0 or clump_amount > 0 else None
 
 
+# The Strands button's Looks: whole sets of its settings, as a hime wig took them (2026-12-09) on a life-size head.
+# Combed: hair combed smooth to where it's gathered (its ends are hidden there); Fringe: a blunt cut; Hanging Lock:
+# a lock that hangs free. Picking one fills the settings, which can then be changed one by one.
+_LOOK_BASE = dict(root_fade=0.012, root_share=0.6, tip_spread=0.0004, strand_radius=0.00005, smoothness=0, taper=0.1)
+LOOKS = {
+    "COMBED": dict(_LOOK_BASE, layer1=6, wander1=0.003, layer2=14, wander2=0.0012, wave=0.06, density=3, points=28,
+                   trim=0.0, clump_size=0.009, clumping=0.45, clump_shape=0.5, frizz=0.0004, noise=0.0008, thin=0.0,
+                   thin_bias=1.8, clump_lengths=0.0, fade=0.0),
+    "FRINGE": dict(_LOOK_BASE, layer1=12, wander1=0.0025, layer2=24, wander2=0.0012, wave=0.06, density=4, points=28,
+                   trim=0.002, clump_size=0.006, clumping=0.7, clump_shape=0.8, frizz=0.0008, noise=0.0015, thin=0.1,
+                   thin_bias=1.8, clump_lengths=0.02, fade=0.15),
+    "LOCK": dict(_LOOK_BASE, layer1=12, wander1=0.004, layer2=24, wander2=0.0015, wave=0.07, density=3, points=40,
+                 trim=0.004, clump_size=0.006, clumping=0.7, clump_shape=0.8, frizz=0.0008, noise=0.0015, thin=0.3,
+                 thin_bias=1.3, clump_lengths=0.12, fade=0.2),
+}
+
+
+def _apply_look(self, _context):
+    for k, v in LOOKS.get(self.look, {}).items():
+        setattr(self, k, v)
+
+
+ALL_GROUPS = "__ALL__"
+_GROUP_ITEMS = []  # Blender keeps only pointers into a dynamic enum's strings: the list must outlive the callback
+
+
+def _strand_groups(_self, context):
+    """The Strands button's choices: every group with converted meshes in the scene, in the order they were made."""
+    names = dict.fromkeys(o.get("hairmesh_group") or "Hair" for o in context.scene.objects
+                          if o.get("hairmesh_type") == "mesh")
+    _GROUP_ITEMS[:] = [(ALL_GROUPS, "All groups", "Every converted group that has no strands yet gets them")] + [
+        (n, n, f"Strands on {n} alone, made again with these settings if it has them") for n in names]
+    return _GROUP_ITEMS
+
+
+def _drop_strands(gname):
+    """A group's strands and strays, so the Strands button can make them again with other settings."""
+    for name in (f"Hair {gname}", f"Strays {gname}"):
+        ob = bpy.data.objects.get(name)
+        if ob is None:
+            continue
+        data = ob.data
+        bpy.data.objects.remove(ob)
+        if data is not None and data.users == 0 and isinstance(data, bpy.types.Curves):
+            bpy.data.hair_curves.remove(data)
+
+
 def _shapes(context):
     return context.scene.hs_shapes or bpy.data.collections.get(hs.SHAPES)
 
@@ -392,17 +439,42 @@ class HS_OT_export_groom(_Bake, bpy.types.Operator, ExportHelper):
 
 
 class HS_OT_shape_strands(bpy.types.Operator):
-    """Grow strands on every group of the Hair Shapes project that has converted meshes (one hair object per group,
-    live: it follows every conversion). A group that already has strands keeps them"""
+    """Grow strands on the groups of the Hair Shapes project that have converted meshes (one hair object per group,
+    live: it follows every conversion). All groups: the ones without strands get them. One group: its strands are made
+    again with these settings, so each section can have its own (a fringe's blunt ends, a lock's soft ones). Look fills
+    the settings for a kind of hair (Combed, Fringe, Hanging Lock)"""
     bl_idname = "hair_shapes.shape_strands"
     bl_label = "Strands from Hair Shapes"
     bl_options = {"REGISTER", "UNDO"}
+    group: EnumProperty(name="Group", items=_strand_groups, default=0, options={"SKIP_SAVE"},
+                        description="The group to grow strands on")
+    look: EnumProperty(name="Look", default="KEEP", options={"SKIP_SAVE"}, update=_apply_look, items=(
+        ("KEEP", "As Set", "The settings below as they are"),
+        ("COMBED", "Combed", "Hair combed smooth to where it's gathered (a back, the sides into a bun, the layers under "
+                             "the hair): wide, soft clumps and no cut ends"),
+        ("FRINGE", "Fringe", "A blunt-cut fringe: dense hair, pointed clumps at the hem, ends that stay full and go soft"),
+        ("LOCK", "Hanging Lock", "A lock that hangs free (a side lock): long strands, pointed clumps, ends that thin out "
+                                 "at different lengths and fade")),
+        description="Fill the settings below for a kind of hair, then change them one by one if needed")
     smoothness: IntProperty(name="Smoothness", default=0, min=0, max=4,
                             description="Smoothing levels before the guides (converted meshes are smooth already)")
     density: IntProperty(name="Density", default=1, min=0, max=4, description="Each level doubles the guides across a lock")
+    points: IntProperty(name="Points", default=24, min=4, max=100,
+                        description="Points along each strand: more for long or curving hair (40 on a lock to the chin)")
+    layer1: IntProperty(name="Copies (clumps)", default=7, min=1, max=100,
+                        description="Copies of every guide, each wandering on its own: the clumps")
     wander1: FloatProperty(name="Wander (clumps)", default=0.012, min=0.0, unit="LENGTH", precision=4)
+    layer2: IntProperty(name="Copies (strands)", default=10, min=1, max=200,
+                        description="Copies of every clump copy: the strands. A render gets guides x clumps x strands "
+                                    "(skin shows through thin hair in Cycles: 14-24 on a full head); the viewport "
+                                    "shows the Viewport share of them")
     wander2: FloatProperty(name="Wander (strands)", default=0.004, min=0.0, unit="LENGTH", precision=4)
     wave: FloatProperty(name="Wave length", default=0.07, min=0.001, unit="LENGTH", precision=3)
+    root_fade: FloatProperty(name="Root fade", default=0.03, min=0.0, max=1.0, unit="LENGTH", precision=3,
+                             description="The wander grows to full over this far from the root")
+    root_share: FloatProperty(name="Root share", default=0.3, min=0.0, max=1.0, subtype="FACTOR",
+                              description="The share of the wander at the root itself: higher spreads the roots, so "
+                                          "no lines of scalp show between guides at a part")
     strand_radius: FloatProperty(name="Strand radius", default=0.00006, min=0.0, unit="LENGTH", precision=5)
     taper: FloatProperty(name="Tip taper", default=0.1, min=0.0, max=1.0,
                          description="How early each strand thins towards its tip: 0.1 stays full almost to the end "
@@ -420,6 +492,9 @@ class HS_OT_shape_strands(bpy.types.Operator):
                                description="Where along the strands the clumps gather: 0.8 only near the tips (a "
                                            "fringe's hem breaks into points, the rest stays whole); 0.3 from high up "
                                            "(grooves down the hair, and gaps that run its whole length)")
+    tip_spread: FloatProperty(name="Tip spread", default=0.0, min=0.0, unit="LENGTH", precision=4,
+                              description="How far each clump's tips fan apart (a few tenths of a millimetre keeps the "
+                                          "points from ending as one needle). 0: off")
     frizz: FloatProperty(name="Frizz", default=0.0006, min=0.0, unit="LENGTH", precision=4,
                          description="A small random kink along every strand")
     noise: FloatProperty(name="Noise", default=0.0012, min=0.0, unit="LENGTH", precision=4,
@@ -439,11 +514,23 @@ class HS_OT_shape_strands(bpy.types.Operator):
 
     def execute(self, context):
         from . import shape_tools
+        groups = None
+        if self.group and self.group != ALL_GROUPS:
+            groups = [self.group]
+            _drop_strands(self.group)
+        clumps = None
+        if self.clump_size > 0 and self.clumping > 0:
+            clumps = {"size": self.clump_size, "factor": self.clumping, "shape": self.clump_shape}
+            if self.tip_spread > 0:
+                clumps["tip_spread"] = self.tip_spread
         try:
-            made = shape_tools.strands(material=context.scene.hs_material, parent=_surface(context), cap=context.scene.hs_cap,
-                                       layers={"wander1": self.wander1, "wander2": self.wander2, "wave": self.wave},
-                                       clumps={"size": self.clump_size, "factor": self.clumping, "shape": self.clump_shape}
-                                       if self.clump_size > 0 and self.clumping > 0 else None,
+            made = shape_tools.strands(groups=groups, material=context.scene.hs_material, parent=_surface(context),
+                                       cap=context.scene.hs_cap,
+                                       layers={"layer1": self.layer1, "wander1": self.wander1, "layer2": self.layer2,
+                                               "wander2": self.wander2, "wave": self.wave, "root_fade": self.root_fade,
+                                               "root_share": self.root_share},
+                                       points=self.points,
+                                       clumps=clumps,
                                        smoothness=self.smoothness, density=self.density, strand_radius=self.strand_radius,
                                        viewport=context.scene.hs_viewport, taper=self.taper, frizz=self.frizz,
                                        noise=self.noise, strays=self.strays, trim=self.trim, fade=self.fade,
@@ -935,7 +1022,7 @@ class HS_PT_panel(bpy.types.Panel):
             row = box.row(align=True)
             row.operator("hairmesh.new_project", text="New Project")
             row.operator("hairmesh.toggle_tool", text="Tool (Shift+Alt+H)")
-            box.operator("hair_shapes.shape_strands")
+            box.operator_menu_enum("hair_shapes.shape_strands", "group", text="Strands from Hair Shapes")
             box.label(text="Curves root to tip, walls between them, Convert (D), then Strands", icon="INFO")
         else:
             box.label(text="Off: the separate HairMesh add-on is enabled", icon="ERROR")

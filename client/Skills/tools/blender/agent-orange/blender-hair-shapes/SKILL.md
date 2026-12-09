@@ -368,10 +368,56 @@ only adds the root of each converted lock and the strands.
 - **By hand:** sidebar > Hair > Hair Shapes > New Project (with the head active), then the Hair
   Shapes tool (Shift+Alt+H): **2** draws a curve (click along the head root first, Enter), **F** makes
   walls between the selected curves (Alt+F closes them into a volume lock), **D** > Conversion >
-  Convert, Confirm. Then **Strands from Hair Shapes**: one live hair object per group. Its settings
-  (the Adjust Last Operation panel) include Clump size, Clumping and Clump shape, Frizz, Noise and
-  Add strays; without them the hair reads as clean CG plastic. Trim, Thin tips, Thin bias, Clump
-  lengths and Tip fade set how the ends look (see Ends below); without them every lock ends on one line.
+  Convert, Confirm. Then **Strands from Hair Shapes**: one live hair object per group. Pick **All groups**
+  (the groups without strands get them) or one group (its strands are made again with the settings, so
+  a fringe and a hanging lock each get their own). Its settings (the Adjust Last Operation panel)
+  include Clump size, Clumping, Clump shape and Tip spread, Frizz, Noise and Add strays; without them
+  the hair reads as clean CG plastic. Trim, Thin tips, Thin bias, Clump lengths and Tip fade set how the
+  ends look (see Ends below); without them every lock ends on one line.
+  - **Look** fills all of them at once with what a hime wig took on a life-size head: **Combed** for
+    hair combed smooth to where it's gathered (a back, sides into a bun, the layers under the hair),
+    **Fringe** for a blunt-cut fringe, **Hanging Lock** for a lock that hangs free. Pick the group, then
+    its Look; change single settings after that if needed.
+- **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
+  - **Distance from Head** lifts the curve off the head. **Root Rise** starts it on the head instead
+    and lifts it to the full distance over that length, so the roots sit on the scalp with no gap
+    under them. Without it the roots float at the full distance and a crack shows down a part.
+  - Hold **Ctrl** while drawing side by side: otherwise a stroke's ends weld into the curves they touch.
+  - Hold **Alt** from where a lock leaves the head (a side lock at the cheekbone): the rest of the
+    stroke hangs in the air, on the plane facing the view through the last point on the head, at the
+    stroke's Distance from Head. Without Alt the stroke lands on whatever the cursor passes over (the
+    jaw, the neck, a shoulder).
+  - A side lock is one stroke and a Profile. Draw it from the side, a little behind and below (Numpad 3,
+    then orbit with the middle mouse about 25° towards the back and 9° down): the part drawn with Alt
+    hangs on the plane facing that view, which brings the lock's end in towards the chin; from the plain
+    side it hangs straight down past the chin. Start at the bangs' outer corner, beside the bangs (a
+    root higher up shows as a band over the crown), and draw down the lock's middle, with Alt from the
+    cheekbone (Distance from Head 2.2 %, Root Rise 28 %: 8 mm and 10 cm on a life-size head). Then
+    D > Modifiers > Profile > Quad > Apply. Leave Rotation at 0: the flat side lies against the face (at
+    90 it stands out from the face, and from the side you see its thin edge, see-through). Set the
+    Radius to 8 mm at the Start, 15 in the Middle and 12 at the End (about 3 cm wide and 1 cm thick),
+    untick Collapse the Tip, and Convert to Curves & Walls: a flat lock hanging beside the face.
+  - A stroke lands on the head where it passes over it; a point more than 3 % of the model size behind
+    the last one (past an edge, onto the head behind an ear) doesn't count, nor, once in the air, one
+    that far in front.
+  - Trace a section from a view that sees all of its skin: the front (Numpad 1) for a fringe; for each
+    back half, 30° round from the back towards its side and 30° above. Where the ear hides the skin
+    under a stroke, the stroke lands on the ear.
+  - Hair over an ear: draw it from the side, 15° above (Numpad 3, Numpad 8), with Simplify **By Count**
+    at 5 anchors. A stroke landing on the ear at the closest fit follows its ridges and crumples; five
+    anchors spread along the stroke ride over them. Without this cover, the back sections' lower edge
+    above the ear (their roots on the hairline, the hair climbing out over the ear) shows its dark
+    underside from the side.
+  - Where two sections cross (the two back halves at the nape), give the one on top the larger distance.
+  - Layers (an inner layer under the back hair, a cover over the ear on top): keep each layer's Root
+    Rise short, about 3 % (1.2 cm on a life-size head), and the Distances close: inner about 0.8 %,
+    outer 1.8 %, the cover over the ear 1.9 % (3, 6.5 and 7 mm). A high Distance over a long Root Rise
+    leaves an overhang near the roots, low at the hairline and high just above it; from the side its
+    underside reads as a flat black patch above the ear.
+  - Keep the gaps between a section's strokes close in width (none more than about half again as
+    wide as its neighbours). Every wall gets the same strands however wide it is, so a gap twice as
+    wide gets half as dense hair, with a bare line at its edge. Where the strokes fan out (a fringe's
+    outer corners), draw one more.
 - **From code** (`hs.shapes`, the same project the tool shows, so a person can carry on by hand):
 ```python
 S = hs.shapes

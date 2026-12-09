@@ -81,10 +81,12 @@ def draw_running():
     return _running[0] is not None
 FREEHAND_HELP = '\n'.join(('LMB drag: draw a stroke; each stroke is a curve.',
                            'Project On: Surface lands on what is nearest, Head on the head alone.',
+                           'Hold Alt while drawing: the stroke hangs in the air (a lock past the jaw).',
+                           'Ctrl while drawing: its ends join no other curve.',
                            'Esc during a stroke: cancel it.',
                            'Select two strokes, then Walls in the pie: a wall between them.',
                            'Esc: back to Select.'))
-STROKE_KEYS = ((('LMB',), 'Release: Finish Stroke'), (('Esc',), 'Cancel Stroke'), (('MMB',), 'Navigate'))
+STROKE_KEYS = ((('LMB',), 'Release: Finish Stroke'), (('Alt',), 'Hang in the Air'), (('Esc',), 'Cancel Stroke'), (('MMB',), 'Navigate'))
 TIMES = {'move': [], 'release': []}                                  # seconds, the last ones (tools/sim_c49_freehand_perf.py)
 
 # the cursor's ray, the camera direction and the pivot in the model's space, and the head's visibility, live in
@@ -345,9 +347,11 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         hm = context.scene.hairmesh
         self.root_name = self.root.name
         self.parent = target_group(context, self.P)
-        self.stroke = freehand.Stroke()
         self.world = []                                             # what the overlay shows, in world space
         self.lift = self.P.S.scale * (f32(hm.draw_distance) / 100)
+        self.rise = self.P.S.scale * (f32(hm.draw_rise) / 100)       # (Root Rise, ours 1.2.14: freehand.liftedAnchors)
+        self.stroke = freehand.Stroke(lift=self.lift, rise=self.rise)   # (in the air at the lifted height: freehand.strokePoint)
+        self.jump = self.P.S.scale * (freehand.JUMP / 100)            # (a stroke in the air stays there: freehand.strokePoint)
         self.min_px = freehand.MIN_PX * context.preferences.system.ui_scale
         self.hits = stroke_hits(hm, self.root, self.P)
         self._sample(context, event)
@@ -359,7 +363,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             self.first = end_pick(context, self.P, M.Anchor(id=-1, pos=pts[0].clone()), None, event.ctrl)
         end_clear()
         context.window_manager.modal_handler_add(self)
-        live.header(context.area, f'Hair Shapes Freehand (Project On: {"Head" if hm.draw_project == "HEAD" and head_shown(self.root, self.P) else "Surface"}, Distance from Head: {hm.draw_distance:.2f}%, {simplify_text(hm)})', STROKE_KEYS)
+        rise = f', Root Rise: {hm.draw_rise:.1f}%' if hm.draw_rise > 0 else ''
+        live.header(context.area, f'Hair Shapes Freehand (Project On: {"Head" if hm.draw_project == "HEAD" and head_shown(self.root, self.P) else "Surface"}, Distance from Head: {hm.draw_distance:.2f}%{rise}, {simplify_text(hm)})', STROKE_KEYS)
         return {'RUNNING_MODAL'}
 
     def _sample(self, context, event):
@@ -369,7 +374,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             return
         t0 = time.perf_counter()
         ray, cam, piv = self._ray(context, event)
-        p = freehand.strokePoint(self.stroke, ray, cam, piv, self.hits)
+        p = freehand.strokePoint(self.stroke, ray, cam, piv, self.hits, self.jump, hang=event.alt)
         if p is not None:
             self.world.append(tuple(self.root.matrix_world @ Vector(to_blender(p))))
             if len(self.world) > 1:
@@ -443,7 +448,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         with slow.part('the stroke made a curve'):
             edit.touchGroup(self.P, self.parent)
             c = freehand.strokeCurve(self.P, pts, self.parent, f32(hm.draw_simplify), hm.draw_anchors == 'SHARP', normals, self.lift,
-                                     count=hm.draw_count if hm.draw_simplify_mode == 'COUNT' else 0)
+                                     count=hm.draw_count if hm.draw_simplify_mode == 'COUNT' else 0, rise=getattr(self, 'rise', 0.0))
             said = ()
             if c is not None and len(c.anchors) >= 2 and getattr(self, 'first', 0) != 0:   # (the modal stroke: its ends)
                 last = end_pick(context, self.P, c.anchors[len(c.anchors) - 1], c.id, getattr(self, 'last_ctrl', False), at=pts[len(pts) - 1])   # (the stroke's own last point: on the release's ray, as the highlight)
@@ -470,6 +475,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             d = json.loads(self.stroke_json)
             self.parent = self.group if self.group >= 0 else target_group(context, self.P)
             self.lift = self.P.S.scale * (f32(context.scene.hairmesh.draw_distance) / 100)
+            self.rise = self.P.S.scale * (f32(context.scene.hairmesh.draw_rise) / 100)
             return self._stroke_curve(context, [V3(*p) for p in d['pts']], [V3(*n) if n is not None else None for n in d['normals']])
         self.state = edit.DrawState()
         parent = self.group if self.group >= 0 else target_group(context, self.P)
@@ -693,7 +699,8 @@ def draw_tool_rows(context, P, room):
         project = enum('draw_project', '', on)
         simp = enum('draw_simplify_mode')
         rows += [[GAP], [fitted(context, 'Project On', project, (1.0, [why_or_slot(say)]))],
-                 [field('Distance from Head', ('prop', 'draw_distance', ''))], [GAP],
+                 [field('Distance from Head', ('prop', 'draw_distance', ''))],
+                 [field('Root Rise', ('prop', 'draw_rise', ''))], [GAP],
                  [fitted(context, 'Simplify', simp, width=max(2 * per, item_need(context, simp)))],
                  [field('Anchors', ('prop', 'draw_count', ''))] if context.scene.hairmesh.draw_simplify_mode == 'COUNT'
                  else [field('Tolerance', ('prop', 'draw_simplify', ''))]]

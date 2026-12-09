@@ -6,12 +6,15 @@ surface. Pure Python; the viewport only supplies the rays and the hit functions.
 
 The search for a point follows the steps of surfacePoint (hair-modeler.clean.html:9493) without its pickCurve: the nearest
 of the `hits` (Project On: the head and the meshes, or the head alone), then the plane. A point that hits nothing keeps the
-depth of the last point that hit (the plane facing the view through it); before the first hit, the plane through the pivot,
-as planeHit(m, pivot, camDir()).
+depth of the last point that hit, as lifted (the plane facing the view through it); before the first hit, the plane
+through the pivot, as planeHit(m, pivot, camDir()). A surface far behind that plane is no hit (an edge the stroke went
+past), and once in the air one far in front of it neither (JUMP: a side lock drawn from the side hangs past the jaw and
+the shoulder instead of falling onto them).
 
 The lift: a point moved along its own normal carries the surface's noise out with it, more the farther it goes (at 8 % the
 stroke runs from side to side), so the fit works on the points ON the surface and each anchor it keeps moves along the
-normals averaged over the stroke around it, in a window that grows with the lift.
+normals averaged over the stroke around it, in a window that grows with the lift. Root Rise eases the lift in from the
+stroke's first point, so the root of the drawn hair sits on the head and the hair rises off it.
 
 The filter: a screen sample counts when it lies MIN_PX pixels or more from the last one that counted. The press counts,
 the release is one more sample. Fingers shake by a pixel or two and fitPolyline keeps every turn over 50 degrees as a
@@ -29,16 +32,32 @@ MIN_PX = 6.0                                                        # the filter
 LIFT = 1.2                                                          # Distance from Head's default, % of the model size: placePoint's 0.012 (4647)
 SIMPLIFY_SPAN = 6.0                                                 # Simplify 1 is 2^6 times the original's tolerance
 NORMAL_SPAN = 2.5                                                   # the window the lift averages the normals over, in lifts on each side
+# ours (Hair from Shapes 1.2.14): hair that leaves the head hangs in the air. A hit more than this (% of the model size)
+# behind the plane facing the view through the stroke's last hit is no hit: the stroke went past an edge (the jaw, an
+# ear, the head's outline) and goes on in the air. In the air it lands again only on a surface within this of that plane,
+# behind or in front: a side lock drawn from the side fell onto the neck behind the jaw and then onto the shoulder that
+# sticks out toward the view under its ends. A stroke that only slips off the edge of the head for a sample or two comes
+# back onto it, nearer than this.
+JUMP = 3.0
 
 
 @dataclass(eq=False)
 class Stroke:
-    """a stroke in course: the points kept, on the surface; the normal each one is lifted by, None off the surface; the
-    last one that hit something and the last screen sample that counted"""
+    """a stroke in course: the points kept, on the surface or in the air; the normal each one is lifted by, None in the
+    air; the last one that hit something, its normal and how far along the stroke it is; the last screen sample that
+    counted; whether the last point kept is in the air. `lift` and `rise` (Distance from Head and Root Rise, model
+    units): a point in the air goes on the plane through the last hit as lifted, so the hair leaves the surface where it
+    stands and hangs on at that height, under the cursor"""
     pts: list = field(default_factory=list)
     normals: list = field(default_factory=list)
     last: Vec3 | None = None
     screen: tuple | None = None
+    air: bool = False
+    lift: float = 0.0
+    rise: float = 0.0
+    lastN: Vec3 | None = None
+    lastS: float = 0.0
+    length: float = 0.0
 
 
 def farEnough(stroke, x, y, min_px=MIN_PX):
@@ -67,19 +86,41 @@ def landing(ray, hits):
     return best
 
 
-def strokePoint(stroke, ray, cam_dir, pivot, hits):
+def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False):
     """where the ray lands: the nearest of `hits`, and that is the last hit, with its normal, or back along the ray where
-    the surface gives none (the meshes); else the plane facing the view through the last hit, or the pivot, with no
-    normal. Appended to the stroke and returned; None (nothing appended) when the plane is behind the ray."""
-    h = landing(ray, hits)
+    the surface gives none (the meshes); else in the air, with no normal: the plane facing the view through the last hit
+    as the lift will lift it (Stroke), or through the pivot before any hit. Appended to the stroke and returned; None
+    (nothing appended) when the plane is behind the ray.
+    `jump` (> 0, model units; ours): a hit more than that behind the plane through the last hit is no hit (an edge the
+    stroke went past), and once in the air one more than that in front of it neither (see JUMP).
+    `hang` (ours: Alt held while drawing): no hit at all, the point is in the air — a lock hanging past the jaw, which the
+    surface behind it (the neck, a shoulder) would otherwise catch."""
+    h = None if hang else landing(ray, hits)
+    if h is not None and jump > 0 and stroke.last is not None:
+        q = edit.planeHit(ray, stroke.last, cam_dir)
+        if q is not None:
+            gap = h[0].distanceTo(ray.origin) - q.distanceTo(ray.origin)
+            if gap > jump or (stroke.air and gap < -jump):
+                h = None
     if h is not None:
-        p = stroke.last = h[0].clone()
+        p = h[0].clone()
         n = h[1] if h[1] is not None else ray.direction.clone().multiplyScalar(-1)
     else:
-        p = edit.planeHit(ray, stroke.last if stroke.last is not None else pivot, cam_dir)
+        if stroke.last is None:
+            base = pivot
+        elif stroke.lift > 0 and stroke.lastN is not None:
+            base = lifted(stroke.last, stroke.lastN, stroke.lift * riseShare(stroke.lastS, stroke.rise))
+        else:
+            base = stroke.last
+        p = edit.planeHit(ray, base, cam_dir)
         n = None
     if p is not None:
+        if stroke.pts:
+            stroke.length += p.distanceTo(stroke.pts[len(stroke.pts) - 1])
+        if n is not None:
+            stroke.last = p.clone(); stroke.lastN = n.clone(); stroke.lastS = stroke.length
         stroke.pts.append(p); stroke.normals.append(n)
+        stroke.air = n is None
     return p
 
 
@@ -130,9 +171,20 @@ def smoothNormal(pts, normals, along, i, reach):
     return v.normalize() if v.lengthSq() > 0 else normals[i]
 
 
-def liftedAnchors(pts, normals, fit, lift):
+def riseShare(s, rise):
+    """how much of the lift a point `s` along the stroke gets with Root Rise `rise` (ours, 1.2.14): none at the root, all of
+    it from `rise` on, eased in (smoothstep) so the hair leaves the head without a kink; all of it with no rise"""
+    if rise <= 0:
+        return 1.0
+    t = min(max(s / rise, 0.0), 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def liftedAnchors(pts, normals, fit, lift, rise=0.0):
     """the points of `fit` (clones of `pts`, in order), `lift` off the surface along the smoothed normals; as they are with
-    no lift or no hit"""
+    no lift or no hit, and in the air (strokePoint put those at the lifted height already). `rise` (Root Rise, model
+    units): the lift grows from nothing at the stroke's first point to all of it that far along the stroke, so its root
+    sits on the head as a hair's does"""
     ns = filledNormals(normals) if lift > 0 and normals else None
     if ns is None:
         return [p for p, _corner in fit]
@@ -143,7 +195,10 @@ def liftedAnchors(pts, normals, fit, lift):
     for p, _corner in fit:
         while pts[i].x != p.x or pts[i].y != p.y or pts[i].z != p.z:
             i += 1
-        out.append(lifted(p, smoothNormal(pts, ns, along, i, lift * NORMAL_SPAN), lift))
+        if normals[i] is None:
+            out.append(p)
+            continue
+        out.append(lifted(p, smoothNormal(pts, ns, along, i, lift * NORMAL_SPAN), lift * riseShare(along[i], rise)))
     return out
 
 
@@ -173,11 +228,12 @@ def evenStroke(pts, normals, n):
     return out, (ns if normals else None), k
 
 
-def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=None, lift: float = 0, count: int = 0):
+def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=None, lift: float = 0, count: int = 0,
+                rise: float = 0):
     """the stroke as one open curve in `parent`, the way a drawing ends (addDrawPointAt, finishDrawing), or None with
     nothing touched: the fit over the points on the surface, then the lift; a corner of the fit is smoothness 0, and every
     anchor with `sharp` (New Anchors). `count` (Simplify By Count, ours): 2 or more, that many anchors spread evenly
-    along the stroke, no corner kept apart; 0, By Tolerance (`simplify`)"""
+    along the stroke, no corner kept apart; 0, By Tolerance (`simplify`). `rise` (Root Rise, ours): see liftedAnchors"""
     if not pts or not isLine(pts):
         return None
     if count >= 2:
@@ -186,7 +242,7 @@ def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=N
     else:
         fit = fitPolyline(pts, False, simplifyTol(simplify))
     state = edit.DrawState()
-    for q, (_p, corner) in zip(liftedAnchors(pts, normals, fit, lift), fit):
+    for q, (_p, corner) in zip(liftedAnchors(pts, normals, fit, lift, rise), fit):
         a = edit.addDrawPointAt(P, state, q, parent)
         if corner or sharp:
             a.smooth = 0
