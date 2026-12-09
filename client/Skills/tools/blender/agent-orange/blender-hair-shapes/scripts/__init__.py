@@ -874,16 +874,17 @@ class HS_PT_material(bpy.types.Panel):
         if not hs.is_hair_material(mat):
             if mat is not None and mat.node_tree and any(n.bl_idname == "ShaderNodeBsdfHairPrincipled" for n in mat.node_tree.nodes):
                 lay.operator("hair_shapes.make_controllable", icon="NODETREE")
-                lay.label(text="Keeps its look; its other nodes are replaced", icon="INFO")
+                # short lines: the sidebar cuts long ones off
+                lay.label(text="Keeps its colours and gloss", icon="INFO")
             else:
-                lay.label(text="New makes one with these settings" if mat is None else
-                          "Made another way: New makes one with these settings", icon="INFO")
+                lay.label(text="New makes a hair material" if mat is None else "Not a hair material: use New",
+                          icon="INFO")
             return
         p, nodes = mat.hs_hair, mat.node_tree.nodes
         box = lay.box()
         box.label(text="Strand colours")
         box.template_color_ramp(nodes[hs.MAT_COLOURS], "color_ramp", expand=True)
-        box.label(text="Each strand takes one; a colour runs to the next stop", icon="INFO")
+        box.label(text="Each strand takes one colour", icon="INFO")
         col = box.column(align=True)
         col.prop(p, "by_streak", slider=True)
         col.prop(p, "by_clump", slider=True)
@@ -893,7 +894,7 @@ class HS_PT_material(bpy.types.Panel):
         box.label(text="Root to tip")
         if hs.MAT_GRADIENT in nodes:
             box.template_color_ramp(nodes[hs.MAT_GRADIENT], "color_ramp", expand=True)
-        box.label(text="Over the strand colours: a stop's alpha is how much it covers", icon="INFO")
+        box.label(text="Alpha: how much a stop covers", icon="INFO")
         box.prop(p, "gradient_length")
         box = lay.box()
         box.label(text="Gloss")
