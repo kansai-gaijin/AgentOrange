@@ -4,7 +4,7 @@ with a creased root edge), check the blockout, then turn it into strand hair wit
 Blockout (all in one collection, HairShapes by default):
   lock(name, points, radii)          a lock: a curve from root to tip, thick where the radius is
   braid(name, points, width, ...)    three locks woven along a path, plus an optional loose tail
-  bun(name, base, axis, radius, ...) a braided bun: a braid wound round a ball, plaits facing out (bun_path: its path)
+  bun(name, base, axis, radius, ...) a bun: a braid (plaits facing out) or a twisted rope wound round a ball (bun_path: its path)
   scalp_ring / scalp_spiral(cap, centre, ...)   paths round a centre over the scalp, for crown braids
   on_surface(points, surface, lift)  pulls points onto a surface (a scalp) and lifts them off it
   tie(name, center, axis, radius)    an elastic: a small torus
@@ -190,8 +190,8 @@ def _nearest_on(ob, p):
 
 
 def braid(name, points, width=0.012, turns=4.0, strand_radius=0.40, tail=None, tail_flare=1.6, tail_stagger=0.12,
-          tail_locks=0, resolution=96, collection=SHAPES, up=(0, 0, 1), seed=0, root=None, depth=0.45):
-    """A three-strand braid along `points` (start at the tie or root, end at the bottom elastic).
+          tail_locks=0, resolution=96, collection=SHAPES, up=(0, 0, 1), seed=0, root=None, depth=0.45, rope=0):
+    """A three-strand braid along `points` (start at the tie or root, end at the bottom elastic), or a twisted rope.
     - width: across the weave. One number, or (top, bottom) for a braid that narrows towards the
       end as real ones do. The plaits shrink with it: the weave runs faster where it's narrower.
     - turns: full weave cycles. One cycle per 5 widths of length reads as a plait; per 8 the plaits
@@ -202,6 +202,11 @@ def braid(name, points, width=0.012, turns=4.0, strand_radius=0.40, tail=None, t
       crossing is plainly over and under. Thin strands that never touch (0.235) read as cords tied in a
       knot, with gaps; a shallow weave (depth 0.22) merges the crossings into a rope.
       The braid is then 1.8 widths across and its plaits stand 0.85 widths off its path each side.
+    - rope: 2 or more twists that many strands round each other instead of plaiting them: a rope braid, or the rope a
+      twisted bun is wound from. Each strand circles the path `turns` times (negative: the other way round, a mirror
+      image), half the width off it across and `depth` x width off it front to back (0.5: round; less: a rope
+      pressed flat). With strand_radius 0.5 each strand presses into its neighbours and fills the middle, so the
+      strands read as one rope, its hair running round it on the slant.
     - up: the braid's flat face looks along up x path, so point up across the plait's face. A function of the
       point gives an up for each point: a braid wound round a bun or a crown keeps its face to the outside
       (bun() passes the ball's outward direction).
@@ -226,23 +231,26 @@ def braid(name, points, width=0.012, turns=4.0, strand_radius=0.40, tail=None, t
     cum = [0.0]
     for a, b in zip(inv, inv[1:]):
         cum.append(cum[-1] + (a + b) / 2)
+    n = rope or 3
     obs = []
-    for k in range(3):
+    for k in range(n):
         pts, rad = [], []
         for i, c in enumerate(path):
             t = i / (resolution - 1)
             w = wid(t)
             _tan, side, dvec = _frame(path, i, up)
-            th = 2 * math.pi * turns * cum[i] / cum[-1] + 2 * math.pi * k / 3
-            # the classic plait: side to side once per cycle, front to back twice, so strands pass over and under
-            off = side * (0.5 * w * math.sin(th)) + dvec * (depth * w * math.sin(2 * th))
+            th = 2 * math.pi * turns * cum[i] / cum[-1] + 2 * math.pi * k / n
+            if rope:  # a twist: each strand circles the path
+                off = side * (0.5 * w * math.cos(th)) + dvec * (depth * w * math.sin(th))
+            else:  # the classic plait: side to side once per cycle, front to back twice, so strands pass over and under
+                off = side * (0.5 * w * math.sin(th)) + dvec * (depth * w * math.sin(2 * th))
             ease = min(1.0, t / 0.04, ((1 - t) / 0.05 if tail else 1.0))  # gathered at the tie and at the elastic
             pts.append(c + off * ease)
             rad.append(strand_radius * w * (0.75 + 0.25 * ease))
         if tpath:
             sr = strand_radius * w1
             stop = 1.0 - tail_stagger * k * rnd.uniform(0.8, 1.0)
-            a = 2 * math.pi * k / 3 + 0.6
+            a = 2 * math.pi * k / n + 0.6
             for j in range(1, len(tpath)):  # the tail: each strand a third of it, flaring, then closing to a point
                 u = j / (len(tpath) - 1)
                 if u > stop:
@@ -255,7 +263,7 @@ def braid(name, points, width=0.012, turns=4.0, strand_radius=0.40, tail=None, t
         if start is not None:  # from the scalp, under the gathered hair, to the tie
             _tan, side, _d = _frame(path, 0, up)
             r0 = strand_radius * w0 * 0.75
-            pts = [start - (start - path[0]).normalized() * 0.0015 + side * (w0 * 0.25 * (k - 1)),
+            pts = [start - (start - path[0]).normalized() * 0.0015 + side * (w0 * 0.25 * (k - (n - 1) / 2)),
                    start.lerp(path[0], 0.5)] + pts
             rad = [r0 * 0.8, r0] + rad
         obs.append(lock(f"{name}_strand{k}", pts, rad, resolution=len(pts), collection=collection))
@@ -327,10 +335,10 @@ def bun_path(base, axis, radius=0.0285, turns=2.4, lift=0.0085, start=0.0, low=1
 
 
 def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave=None, lift=0.0085, start=0.0,
-        low=125.0, high=15.0, squash=0.75, strand_radius=0.40, depth=0.40, plait=6.5, clockwise=False,
-        collection=SHAPES, root=None, seed=0, tuck=None, press=0.75):
-    """A braided bun: a three-strand braid wound into a ball (bun_path()), its plaits lying flat on the ball and
-    facing out all the way round. A fat braid wound about twice round reads like a real bun (a sculpted
+        low=125.0, high=15.0, squash=0.75, strand_radius=None, depth=None, plait=None, clockwise=False,
+        collection=SHAPES, root=None, seed=0, tuck=None, press=None, rope=0):
+    """A bun: a three-strand braid wound into a ball (bun_path()), its plaits lying flat on the ball and facing out
+    all the way round, or a twisted rope (`rope`). A fat braid wound about twice round reads like a real bun (a sculpted
     reference's plaits were 2.5-3 cm long); a thin one wound many times reads as knitting.
     weave: the braid's weave cycles (default: one per `plait` widths of its length; see braid() for
     strand_radius and depth). A bun's plaits are long, stretched round the coil: per 6.5 widths they matched a
@@ -341,7 +349,25 @@ def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave
     a bun about 8 cm across.
     root: the hair cap, so the braid's strands start on the scalp under the bun. The hair that goes into the bun
     should end under it (its footprint, `lift` off the scalp). tuck: see bun_path(); by default the end dives
-    just deeper than the braid stands off its path, so it's hidden. Returns braid()'s strand objects."""
+    just deeper than the braid stands off its path, so it's hidden.
+    rope: a number of strands makes it a twisted bun: they're twisted into a rope (braid()'s rope) wound round the
+    ball the same way, so the hair runs round the coil on the slant and swirls into the bun's middle. Four strands
+    read as one twisted rope (matched to a reference's messy twisted buns, Cycles): from the side the hair swirls into the
+    middle, from behind the coil shows soft loops. Two read as cords knotted round each other, three as plump
+    segments like a braid's; five or more smooth the coil into a plain swirl with no loops. A rope's defaults:
+    strand_radius 0.5 (pressed into each other, the middle filled), depth 0.5 (round), one twist per 6 widths
+    (`plait`; longer, the hair runs more along the coil and the loops flatten), the coils `press` 0.6 of the rope's
+    width apart. Round a bun that winds clockwise the rope twists the other way too, so two buns are mirror images.
+    Left as None, a braid's: strand_radius 0.40, depth 0.40, plait 6.5, press 0.75. Returns braid()'s strand
+    objects."""
+    if strand_radius is None:
+        strand_radius = 0.5 if rope else 0.40
+    if depth is None:
+        depth = 0.5 if rope else 0.40
+    if plait is None:
+        plait = 6.0 if rope else 6.5
+    if press is None:
+        press = 0.6 if rope else 0.75
     w0, w1 = (width, width) if isinstance(width, (int, float)) else (float(width[0]), float(width[-1]))
     if tuck is None:
         tuck = (depth + strand_radius) * w1 * 1.2
@@ -354,9 +380,11 @@ def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave
     length = sum((q - p).length for p, q in zip(path, path[1:]))
     if weave is None:
         weave = max(2.0, length / (plait * (w0 + w1) / 2))
+    if rope and clockwise:  # the mirror image twists the other way
+        weave = -weave
     return braid(name, path, width=(w0, w1), turns=weave, strand_radius=strand_radius, depth=depth,
                  resolution=max(96, int(length / 0.002)), collection=collection, up=lambda p: (p - c).normalized(),
-                 seed=seed, root=root)
+                 seed=seed, root=root, rope=rope)
 
 
 def to_cap(cap, locks, tol=0.002, along=SHAPES, far=0.02):

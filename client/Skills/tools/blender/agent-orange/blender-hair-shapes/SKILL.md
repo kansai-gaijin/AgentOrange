@@ -238,7 +238,8 @@ From the references, list the sections and the big shapes each one needs:
     lifts them further) into a bun that bulges off the head, where the reference's crown hugs the
     skull: its silhouette is the head's own shape plus one braid's thickness.
 - **A bun:** a few thick tubes wound round it. A braided bun is one fat braid wound about twice round
-  a ball, its end tucked in (`hs.bun`, or **Braided Bun** in the panel).
+  a ball, its end tucked in. A twisted bun is a rope of four strands wound the same way, its hair swirling into
+  the middle (`hs.bun`, or **Bun** in the panel).
 
 A whole head is typically 15–40 tubes, not hundreds. Fix the part line, the bang cut line and the
 gather points first; they read most.
@@ -326,8 +327,9 @@ Build all of this in one collection, `HairShapes`.
     16 guides with clump 0.6 came out stringy, like yarn. Clump 0.3 with a 2 mm spread blurred the
     creases between the plaits. 45 children left each plait's rim see-through in Cycles (the backdrop
     showed between the strands, so a bun lit from behind read as glass).
-- `hs.bun(name, base, axis, radius, turns, width=(top, end), lift, start, squash, clockwise, root=cap)`:
-  a braided bun, a braid wound into a ball with its plaits facing out all the way round.
+- `hs.bun(name, base, axis, radius, turns, width=(top, end), lift, start, squash, clockwise, root=cap, rope)`:
+  a braided bun, a braid wound into a ball with its plaits facing out all the way round; with `rope`, a twisted
+  bun (below).
   - `base` is the middle of the bun's footprint on the scalp. `axis` is the way the bun stands out.
     `lift` is the gathered hair between the scalp and the ball. `squash` is the ball's depth along the
     axis as a share of its radius: buns are wider than deep.
@@ -350,8 +352,34 @@ Build all of this in one collection, `HairShapes`.
     tuck, a cut end shows on top.
   - Left and right buns are mirror images: the same `start`, opposite `clockwise`.
   - Comb the hair that goes into the bun to its footprint, under the ball, not to the ball's surface.
-  - In the panel: **Braided Bun** at the 3D cursor (Shift+right-click on the scalp). The bun stands
-    straight out from the scalp there, or along the cursor's Z. Turns 0 means as many as fit.
+  - A twisted bun (`rope=4`, or Style: Twisted): the strands twist round each other into one rope, wound round
+    the ball the same way. From the side its hair swirls into the middle, from behind the coil shows soft loops.
+    Tested against a reference's messy twisted buns (hair2, Cycles):
+    - Four strands read as one twisted rope. Two read as cords knotted round each other (a pretzel), three as
+      plump segments like a braid's (a pineapple), five or more as a smooth swirl like a cinnamon roll, with no
+      loops from behind.
+    - The defaults: `strand_radius` 0.5, so each strand presses into its neighbours and fills the middle; `depth`
+      0.5 (round); one twist per 6 widths (`plait`); the coils 0.6 of the rope's width apart (`press`). Round a
+      clockwise bun the rope twists the other way too, so a pair are mirror images.
+    - A thinner rope with more turns (widths 1.6 to 1.2 cm) turned the front and back views into a woven basket of
+      small segments. The default widths (2.2 to 1.65 cm) with about two turns matched.
+    - Its hair is what makes it messy. Clumps children (even at spread 2 mm, clump 0.3) left the rope's strands
+      as neat combed cords. Layers children (wander 6 mm, clumps 7 mm at 0.5) with frizz 0.8 mm gave the
+      reference's soft, wavy loops.
+  - Place a bun from the pictures by its middle, not its base. The reference's bun sat where the skull curves
+    away, so the scalp's normal under it tilted it 22° back and it stuck out 1.5 cm too far in the back view.
+    It faced the side camera: its swirl's middle was near the middle of the bun in the side picture.
+  - Its size from the pictures: the side picture (face-on) gives its height and width: radius + the rope's
+    width = half of it. The front and back pictures give how far out it reaches: radius x depth + the end width
+    past its centre. Its centre's distance from the scalp is lift + radius x depth: raise the lift as you lower
+    the depth, and it keeps its place. The reference's twisted buns: radius 3.6 cm, depth 0.79, lift 2.15 cm.
+    Its front and back pictures disagreed by about a centimetre on how far out the buns reach (the reference
+    mesh sided with the back): take the middle.
+  - In the panel: **Bun**, then click the middle of the bun in a reference picture that shows it from the
+    side (Click: Its middle). Its centre lands on that line of sight, as far off the scalp as the ball needs.
+    Click: Its base instead clicks the scalp where it sits. Stands out: From the scalp, Towards you (for a bun
+    the picture shows face-on) or Along the 3D cursor's Z. Both sides adds its mirror image, as its own section.
+    From a script it goes to the 3D cursor. Turns 0 means as many as fit.
 - `hs.scalp_ring(cap, centre, radius, lift, start, sweep)` and `hs.scalp_spiral(cap, centre, r0, r1,
   turns, lift)`: paths over the scalp round a centre, with distances measured along the scalp. Use
   them for a braid that wraps a crown, a bun's base or a halo.

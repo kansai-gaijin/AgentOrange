@@ -29,7 +29,8 @@ for _n in [n for n, v in globals().items() if isinstance(v, type(sys)) and v.__n
     del globals()[_n]
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
+from bpy.props import (BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, PointerProperty,
+                       StringProperty)
 from bpy_extras.io_utils import ExportHelper
 
 from . import hair_shapes as hs
@@ -658,12 +659,20 @@ def _section_collection(context, name):
     return coll
 
 
-def _braid_hair(context, coll, obs, guides, children, spread, clump):
-    """Live strands on a braid's strand locks: points enough for their length, roots on the cap."""
+def _braid_hair(context, coll, obs, op):
+    """Live strands on a braid's strand locks with the operator's _BraidProps: points enough for their length, roots
+    on the cap; noise twice the frizz. Layers: the strands wander a third as far as their clumps, in waves 3 cm long
+    (a bun's loops)."""
     length = max(sum((q.co - p.co).length for p, q in zip(sp.points, sp.points[1:]))
                  for o in obs for sp in o.data.splines)
-    ob = hs.hair(f"Hair {coll.name}", coll.name, guides=guides, points=max(24, min(400, int(length / 0.0025))),
-                 children=children, spread=spread, clump=clump, trim=0.004, frizz=0.0003, noise=0.0006,
+    layers = clumps = None
+    if op.children_by == "LAYERS":
+        layers = {"wander1": op.wander, "wander2": op.wander / 3, "wave": 0.03}
+        if op.clump_size > 0 and op.clump > 0:
+            clumps = {"size": op.clump_size, "factor": op.clump, "shape": 0.5}
+    ob = hs.hair(f"Hair {coll.name}", coll.name, guides=op.guides, points=max(24, min(400, int(length / 0.0025))),
+                 children=op.children, spread=op.spread, clump=op.clump, trim=0.004, frizz=op.frizz,
+                 noise=2 * op.frizz, layers=layers, clumps=clumps,
                  strand_radius=0.00005, material=context.scene.hs_material, parent=_surface(context),
                  viewport=context.scene.hs_viewport, cap=context.scene.hs_cap)
     coll.hide_render = True
@@ -685,66 +694,247 @@ class _BraidProps:
                           description="How far each guide's children lie round it. More blurs the creases "
                                       "between the plaits")
     clump: FloatProperty(name="Clump", default=0.5, min=0.0, max=1.0)
+    frizz: FloatProperty(name="Frizz", default=0.0003, min=0.0, soft_max=0.003, unit="LENGTH", precision=4,
+                         description="How far each strand strays from its neighbours, and the noise along it twice "
+                                     "that: more for a soft, messy look")
+    # a soft, messy twisted bun matched to a reference's (Cycles): Layers, wander 6 mm, clumps 7 mm at 0.5, frizz 0.8 mm.
+    # With Clumps (spread 2 mm, clump 0.3) its rope read as neat combed cords
+    children_by: EnumProperty(name="Children", default="CLUMPS", items=(
+        ("CLUMPS", "Clumps", "Children spread round each guide and clumped to it: crisp plaits, neat hair"),
+        ("LAYERS", "Layers", "Copies of copies, each wandering on its own, gathered into clumps: soft, messy hair, "
+                             "a bun's loose loops")))
+    wander: FloatProperty(name="Wander", default=0.006, min=0.0, unit="LENGTH", precision=4,
+                          description="Layers: how far each clump wanders off its guide (each strand a third of that "
+                                      "off its clump)")
+    clump_size: FloatProperty(name="Clump size", default=0.007, min=0.0, unit="LENGTH", precision=4,
+                              description="Layers: how wide the clumps are (Clump: how far they pull together); 0: "
+                                          "none")
+
+
+def _scalp_tree(context):
+    """(the hair cap, or the Head without one; a BVH tree of it in world space, as the viewport shows it)."""
+    from mathutils.bvhtree import BVHTree
+    sc = context.scene
+    on = sc.hs_cap or sc.hs_surface
+    dg = context.evaluated_depsgraph_get()
+    try:
+        ev = on.evaluated_get(dg)
+        me = ev.to_mesh()
+        mw = ev.matrix_world
+        tree = BVHTree.FromPolygons([mw @ v.co for v in me.vertices], [p.vertices for p in me.polygons])
+        ev.to_mesh_clear()
+    except RuntimeError:  # not evaluated (hidden from the viewport): its mesh as it is
+        mw, me = on.matrix_world, on.data
+        tree = BVHTree.FromPolygons([mw @ v.co for v in me.vertices], [p.vertices for p in me.polygons])
+    return on, tree
+
+
+def _bun_place(tree, eye, look, middle, out, axis=None):
+    """Where a bun goes for a click: (its base, the way it stands out), or None.
+    middle: the click was on the bun's middle in a picture: its centre, `out` off the scalp, is the first point along
+    the line of sight that far from the scalp (stepped as a distance field: never past it), and it stands out from the
+    scalp's nearest point. Otherwise the click was on the scalp: there, straight out from it.
+    axis: stands out that way instead; a centre on the line of sight keeps its place (the base is `out` back from it)."""
+    look = look.normalized()
+    if not middle:
+        loc, nor, _i, _d = tree.ray_cast(eye, look)
+        if loc is None:
+            return None
+        return loc, axis if axis is not None else (nor.normalized() if nor.dot(look) < 0 else -nor.normalized())
+    t = 0.0
+    for _k in range(400):
+        p = eye + look * t
+        q = tree.find_nearest(p)[0]
+        if q is None:
+            return None
+        gap = (p - q).length - out
+        if gap < 1e-5:
+            return (q, (p - q).normalized()) if axis is None else (p - axis * out, axis)
+        t += gap
+        if t > 1e4:
+            break
+    return None
+
+
+def _view_region_at(context, x, y):
+    """The 3D view's main region under the window coordinates x, y; None over its sidebar, toolbar, headers or the
+    Adjust Last Operation panel (they lie over the main region when regions overlap) and outside a 3D view."""
+    for area in context.window.screen.areas:
+        if area.type != "VIEW_3D" or not (area.x <= x < area.x + area.width and area.y <= y < area.y + area.height):
+            continue
+        main = None
+        for r in area.regions:
+            if r.x <= x < r.x + r.width and r.y <= y < r.y + r.height:
+                if r.type == "WINDOW":
+                    main = r
+                elif r.width > 1 and r.height > 1:
+                    return None
+        return main
+    return None
 
 
 class HS_OT_bun(_BraidProps, bpy.types.Operator):
-    """A braided bun where the 3D cursor is (put it on the scalp where the bun sits: Shift+right-click): a three-strand
-    braid wound into a ball, its plaits facing out, rooted on the hair cap under the ball, as a new section with
-    live strands. Comb the hair it gathers to the bun's footprint, under the ball"""
+    """A bun: click this, then the middle of the bun in a reference picture that shows it from the side (or, with
+    Click: Its base, the scalp where it sits). A braid or a twisted rope wound into a ball, rooted on the hair cap under
+    it, as a new section with live strands; Both sides adds its mirror image. Comb the hair it gathers to the bun's
+    footprint, under the ball. From a script: at the 3D cursor"""
     bl_idname = "hair_shapes.bun"
-    bl_label = "Braided Bun"
+    bl_label = "Bun"
     bl_options = {"REGISTER", "UNDO"}
+    style: EnumProperty(name="Style", default="BRAID", items=(
+        ("BRAID", "Braided", "A three-strand braid wound into a ball, its plaits facing out"),
+        ("TWIST", "Twisted", "A rope of strands twisted round each other wound into a ball: the hair runs round the "
+                             "coil on the slant and swirls into the bun's middle")))
+    strands: IntProperty(name="Strands", default=4, min=2, max=6,
+                         description="How many strands the rope is twisted from: 4 read as one twisted rope; 2 as "
+                                     "cords knotted round each other, 3 as plump segments, 5 or more as a plain swirl")
     width_top: FloatProperty(name="Width at the top", default=0.022, min=0.002, unit="LENGTH", precision=4,
                              description="The strands' swing where the braid starts: the braid is about 1.8 x this "
-                                         "across. A fat braid wound about twice round reads like a real bun")
+                                         "across (a rope about 2 x). A fat braid wound about twice round reads like a "
+                                         "real bun")
     width_end: FloatProperty(name="Width at the end", default=0.0165, min=0.002, unit="LENGTH", precision=4,
                              description="The same at its end (real braids narrow)")
     radius: FloatProperty(name="Radius", default=0.030, min=0.005, unit="LENGTH", precision=4,
-                          description="Of the ball the braid winds round (the bun is about 0.85 x the braid's "
-                                      "width bigger all round)")
+                          description="Of the ball the braid winds round (the bun is about 0.8 x the braid's width "
+                                      "bigger all round, a twisted one 1 x)")
     squash: FloatProperty(name="Depth", default=0.75, min=0.2, max=1.5, subtype="FACTOR",
                           description="The ball's depth along the way it stands out, as a share of its radius "
                                       "(buns are wider than deep)")
     turns: FloatProperty(name="Turns", default=0.0, min=0.0, max=8.0,
                          description="Turns of braid round the ball; 0: as many as fit, the coils pressed together")
+    plait: FloatProperty(name="Plait length", default=0.0, min=0.0, max=20.0,
+                         description="How long each plait (a twist, twisted) is along the coil, in the braid's "
+                                     "widths; 0: 6.5 braided, 6 twisted. Longer plaits stretch a braid into a rope; "
+                                     "a longer twist runs the hair more along the coil")
     lift: FloatProperty(name="Lift", default=0.0085, min=0.0, unit="LENGTH", precision=4,
                         description="From the scalp to the ball (the gathered hair under it)")
+    place: EnumProperty(name="Click", default="MIDDLE", items=(
+        ("MIDDLE", "Its middle", "Click the middle of the bun in a reference picture that shows it from the side: its "
+                                 "centre lands on that line, as far off the scalp as the ball needs"),
+        ("BASE", "Its base", "Click the scalp where the bun sits")))
     axis_from: EnumProperty(name="Stands out", default="SCALP", items=(
-        ("SCALP", "From the scalp", "Straight out from the scalp under the cursor"),
+        ("SCALP", "From the scalp", "Straight out from the scalp under it"),
+        ("VIEW", "Towards you", "Towards the view you clicked in: for a bun the picture shows face-on, its swirl's "
+                                "middle in the middle of the bun"),
         ("CURSOR", "Along the cursor", "Along the 3D cursor's Z (rotate the cursor to tilt the bun)")))
     start: FloatProperty(name="Start", default=0.0, min=-180.0, max=180.0,
                          description="Where the braid starts round the ball, in degrees from its lowest side")
     flip: BoolProperty(name="Wind the other way", default=False,
                        description="Buns on the head's left and right wind opposite ways (mirror images); this swaps it")
+    pair: BoolProperty(name="Both sides", default=False,
+                       description="A mirror-image bun on the other side of the head too, as its own section")
+    eye: FloatVectorProperty(name="Eye", size=3, options={"HIDDEN", "SKIP_SAVE"},
+                             description="The click's line of sight: where it starts")
+    look: FloatVectorProperty(name="Look", size=3, options={"HIDDEN", "SKIP_SAVE"},
+                              description="The click's line of sight: its way")
+    placed: BoolProperty(name="Placed", default=False, options={"HIDDEN", "SKIP_SAVE"},
+                         description="Eye and Look hold a click; otherwise the bun goes to the 3D cursor")
 
     @classmethod
     def poll(cls, context):
         return context.scene.hs_surface is not None
 
+    def invoke(self, context, event):
+        if context.area is None or context.area.type != "VIEW_3D" or self.placed:
+            return self.execute(context)
+        context.window_manager.modal_handler_add(self)
+        context.workspace.status_text_set("Bun: click the middle of the bun in a reference picture from the side (or, "
+                                          "Click: Its base, the scalp where it sits)   Esc or right-click: cancel")
+        context.window.cursor_modal_set("CROSSHAIR")
+        return {"RUNNING_MODAL"}
+
+    def _done(self, context):
+        context.workspace.status_text_set(None)
+        context.window.cursor_modal_restore()
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+            self._done(context)
+            return {"CANCELLED"}
+        if event.type != "LEFTMOUSE":
+            return {"PASS_THROUGH"}  # the view still turns and zooms
+        region = _view_region_at(context, event.mouse_x, event.mouse_y)
+        if region is None:  # a click on a panel or elsewhere ends it, and does what it does there
+            self._done(context)
+            return {"CANCELLED", "PASS_THROUGH"}
+        if event.value != "RELEASE":  # the press is kept too, so the tool under it doesn't get half a click
+            return {"RUNNING_MODAL"}
+        from bpy_extras import view3d_utils
+        xy = (event.mouse_x - region.x, event.mouse_y - region.y)
+        self.eye = view3d_utils.region_2d_to_origin_3d(region, region.data, xy)
+        self.look = view3d_utils.region_2d_to_vector_3d(region, region.data, xy)
+        self.placed = True
+        self._done(context)
+        return self.execute(context)
+
+    def draw(self, context):
+        lay = self.layout
+        lay.use_property_split = True
+        lay.use_property_decorate = False
+        if self.placed:
+            lay.prop(self, "place")
+        lay.prop(self, "axis_from")
+        lay.prop(self, "style")
+        if self.style == "TWIST":
+            lay.prop(self, "strands")
+        for name in ("radius", "squash", "lift", "turns"):
+            lay.prop(self, name)
+        lay.prop(self, "plait", text="Twist length" if self.style == "TWIST" else "Plait length")
+        for name in ("width_top", "width_end", "start", "flip", "pair", "guides", "children_by"):
+            lay.prop(self, name)
+        for name in (("wander", "clump_size", "clump") if self.children_by == "LAYERS" else ("children", "spread", "clump")):
+            lay.prop(self, name)
+        lay.prop(self, "frizz")
+
+    def _one(self, context, name, base, axis, clockwise):
+        sc = context.scene
+        coll = _section_collection(context, name)
+        obs = hs.bun(coll.name, base, axis, radius=self.radius, turns=self.turns or None,
+                     width=(self.width_top, self.width_end), lift=self.lift, start=self.start, squash=self.squash,
+                     clockwise=clockwise, collection=coll.name, root=sc.hs_cap,
+                     rope=self.strands if self.style == "TWIST" else 0, plait=self.plait or None)
+        ob = _braid_hair(context, coll, obs, self)
+        _shapes_visible(context, coll, False)
+        return ob
+
     def execute(self, context):
         from mathutils import Vector
         sc = context.scene
-        on = sc.hs_cap or sc.hs_surface
-        mw = on.matrix_world
-        ok, loc, nor, _i = on.closest_point_on_mesh(mw.inverted() @ sc.cursor.location)
-        if not ok:
-            self.report({"ERROR"}, f"No point on {on.name} near the 3D cursor")
-            return {"CANCELLED"}
-        base = mw @ loc
-        if self.axis_from == "CURSOR":
-            axis = sc.cursor.matrix.to_3x3() @ Vector((0.0, 0.0, 1.0))
+        on, tree = _scalp_tree(context)
+        out = self.lift + self.radius * self.squash  # from the scalp to the ball's centre
+        cursor_z = sc.cursor.matrix.to_3x3() @ Vector((0.0, 0.0, 1.0))
+        if self.placed:
+            axis = {"VIEW": -Vector(self.look).normalized(), "CURSOR": cursor_z.normalized()}.get(self.axis_from)
+            at = _bun_place(tree, Vector(self.eye), Vector(self.look), self.place == "MIDDLE", out, axis)
+            if at is None:
+                self.report({"ERROR"}, "That line passes nowhere near the scalp: click the middle of a bun the picture "
+                                       "shows from the side" if self.place == "MIDDLE" else "Click on the scalp "
+                                       f"({on.name}), where the bun sits")
+                return {"CANCELLED"}
+            base, axis = at
         else:
-            axis = mw.to_3x3().inverted().transposed() @ nor
-        centre = sc.hs_surface.matrix_world @ (sum((Vector(b) for b in sc.hs_surface.bound_box), Vector()) / 8)
+            base, nor, _i, _d = tree.find_nearest(sc.cursor.location)
+            if base is None:
+                self.report({"ERROR"}, f"No point on {on.name} near the 3D cursor")
+                return {"CANCELLED"}
+            axis = cursor_z if self.axis_from == "CURSOR" else nor  # no view to face: from the scalp
+        axis = axis.normalized()
+        head = sc.hs_surface
+        centre = head.matrix_world @ (sum((Vector(b) for b in head.bound_box), Vector()) / 8)
         clockwise = (base.x < centre.x) != self.flip
-        coll = _section_collection(context, "Bun")
-        obs = hs.bun(coll.name, base, axis.normalized(), radius=self.radius, turns=self.turns or None,
-                     width=(self.width_top, self.width_end), lift=self.lift, start=self.start, squash=self.squash,
-                     clockwise=clockwise, collection=coll.name, root=sc.hs_cap)
-        ob = _braid_hair(context, coll, obs, self.guides, self.children, self.spread, self.clump)
-        _shapes_visible(context, coll, False)
-        context.view_layer.objects.active = ob
-        self.report({"INFO"}, f"{ob.name}: a bun of {len(obs)} braided strands on {on.name}")
+        made = [self._one(context, "Bun", base, axis, clockwise)]
+        if self.pair:  # the mirror image across the head's middle: its centre mirrored, standing out the same way
+            mid = base + axis * out
+            mid.x = 2 * centre.x - mid.x
+            ax = Vector((-axis.x, axis.y, axis.z))
+            q = tree.find_nearest(mid)[0] if self.axis_from == "SCALP" else None
+            other = (q, (mid - q).normalized()) if q is not None and (mid - q).length > 1e-4 else (mid - ax * out, ax)
+            made.append(self._one(context, made[0].name.removeprefix("Hair ") + " mirror", *other, not clockwise))
+        for ob in made:
+            ob.select_set(True)
+        context.view_layer.objects.active = made[0]
+        kind = "twisted" if self.style == "TWIST" else "braided"
+        self.report({"INFO"}, f"{', '.join(o.name for o in made)}: {kind} on {on.name}")
         return {"FINISHED"}
 
 
@@ -804,7 +994,7 @@ class HS_OT_braid(_BraidProps, bpy.types.Operator):
         obs = hs.braid(coll.name, pts, width=(self.width_top, self.width_end), turns=weave, tail=tail,
                        tail_locks=self.tail_locks, resolution=max(96, int(length / 0.002)), collection=coll.name,
                        up=up, root=context.scene.hs_cap)
-        ob = _braid_hair(context, coll, obs, self.guides, self.children, self.spread, self.clump)
+        ob = _braid_hair(context, coll, obs, self)
         src.hide_set(True)
         src.hide_render = True
         _shapes_visible(context, coll, False)
@@ -1055,7 +1245,7 @@ class HS_PT_panel(bpy.types.Panel):
         row = box.row(align=True)
         row.operator("hair_shapes.braid", icon="CURVE_DATA")
         row.operator("hair_shapes.bun", icon="MESH_UVSPHERE")
-        box.label(text="Bun: 3D cursor on the scalp first (Shift+right-click)", icon="INFO")
+        box.label(text="Bun: click it, then the bun's middle in a side picture", icon="INFO")
         box = lay.box()
         box.label(text="Shapes")
         row = box.row(align=True)
