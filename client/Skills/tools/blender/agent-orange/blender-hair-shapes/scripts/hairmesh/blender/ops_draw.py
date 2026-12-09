@@ -650,8 +650,13 @@ def stroke_hits(hm, root, P):
     changes nothing: the meshes, whatever it says"""
     shown = head_shown(root, P)
     ref = reference_of(hm) if shown else None
-    if ref is not None:
-        return [lambda ray: pick.reference_hit(root, ref, ray)]
+    under = pick.reference_under(P) if ref is not None else None
+    if under is not None:
+        def ref_hit(ray):
+            p = pick.reference_hit(root, ref, ray)
+            u = under(p) if p is not None else None
+            return None if u is None else (p, u[0])                 # (its normal: into the hair, towards the head under it)
+        return [ref_hit]
     hits = [lambda ray: pick.head_hit(P, ray)] if shown else []
     if hm.draw_project == 'SURFACE' or not shown:
         hits.append(lambda ray: pick.meshes_hit(bpy.context, root, P, ray))
@@ -663,7 +668,14 @@ def stroke_gap(hm, root, P):
     or None in the other modes"""
     if not head_shown(root, P) or reference_of(hm) is None:
         return None
-    return lambda p, n: pick.head_gap(P, p, n)
+    under = pick.reference_under(P)
+    if under is None:
+        return None
+
+    def gap(p, _n):
+        u = under(p)
+        return None if u is None else u[1]
+    return gap
 
 
 def project_text(hm, root, P):

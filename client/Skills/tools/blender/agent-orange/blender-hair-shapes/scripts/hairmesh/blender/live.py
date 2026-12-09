@@ -1487,6 +1487,8 @@ def rebuild(context, root, P=None):
             if ob is not None and ob.data is not None and SHOWN_KEY in ob.data:
                 del ob.data[SHOWN_KEY]
         ob.hide_viewport = not (grp is None or edit.isVisible(P, grp))
+        if not ob.hide_render:
+            ob.hide_render = True                                   # (Hair from Shapes 1.2.18: a view of the walls, never a render's)
         out[gid] = ob
     for key, ob in existing.items():                                # groups that lost their last wall
         me = ob.data

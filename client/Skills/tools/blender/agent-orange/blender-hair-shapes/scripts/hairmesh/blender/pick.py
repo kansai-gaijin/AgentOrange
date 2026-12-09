@@ -930,9 +930,9 @@ def reference_bvh(ob):
 
 
 def reference_hit(root, ob, ray):
-    """Project On Reference: the reference mesh's surface under the model-space ray, as a hit of core/freehand.py: (the
-    point, the unit normal turned away from the view, into the hair) in the model's space, or None. Both sides of its
-    faces count (a generated mesh's normals may point either way)."""
+    """Project On Reference: the reference mesh's surface under the model-space ray: the point in the model's space, or
+    None. Both sides of its faces count (a generated mesh's normals may point either way); which way is into the hair
+    comes from the head (reference_under), not from the mesh's own normals."""
     from ..core.vec3 import V3
     from .coords import from_blender
     if ob is None or ob.type != 'MESH':
@@ -942,35 +942,43 @@ def reference_hit(root, ob, ray):
     except ReferenceError:
         return None
     M = ob.matrix_world.inverted() @ root.matrix_world              # (the model's space, in Blender's axes -> the object's)
-    M3 = M.to_3x3()
-    o = M @ Vector(to_blender(ray.origin)); d = (M3 @ Vector(to_blender(ray.direction))).normalized()
-    loc, nrm, _i, _dist = tree.ray_cast(o, d)
+    o = M @ Vector(to_blender(ray.origin)); d = (M.to_3x3() @ Vector(to_blender(ray.direction))).normalized()
+    loc, _nrm, _i, _dist = tree.ray_cast(o, d)
     if loc is None:
         return None
     p = M.inverted() @ loc
-    n = (M3.transposed() @ nrm).normalized()                        # (a normal goes back by the inverse's transpose)
-    if n.dot(Vector(to_blender(ray.direction))) < 0:
-        n = -n                                                      # (into the hair, away from the view)
-    return V3(*from_blender(p.x, p.y, p.z)), V3(*from_blender(n.x, n.y, n.z))
+    return V3(*from_blender(p.x, p.y, p.z))
 
 
-def head_gap(P, p, n):
-    """Project On Reference: how far the head's surface lies under the point p along the unit direction n (the model's
-    space): the distance to it, negative when p is inside the head (that far under the surface over it), None when
-    nothing of the head is under p (hair hanging in the air)"""
-    import numpy as np
-    ht = head_tris(P)
-    if ht is None:
+UNDER_EPS = 1e-6                                                    # model units: a point this close to the head is on it
+
+
+def reference_under(P):
+    """Project On Reference (1.2.18): under(p) -> (the unit direction into the hair, the distance to the head along it)
+    for a point p of the reference's surface, or None without a head. What lies under the hair is the head's closest
+    point to p: the direction goes there and the distance is how far it is, so a move of that much along it lands on the
+    scalp (Root Rise's root). Negative inside the head, with the direction on into it: the move then brings p out onto
+    the surface. A generated mesh's normals can't say this: its strands' ridges turn them every way, and where it is
+    seen edge on (the top of the head from the front) they point out of the hair as often as into it (1.2.17's roots
+    were left floating on the reference, or pushed centimetres sideways)."""
+    nearest = head_nearest(P)
+    if nearest is None:
         return None
-    o = (p.x, p.y, p.z); d = (n.x, n.y, n.z)
-    h = ray_tris(o, d, ht, front=True)
-    if h is not None:
-        return float(h[0])
-    up = (-d[0], -d[1], -d[2])
-    b = ray_tris(o, up, ht)                                         # (inside: the surface over p, seen from within)
-    if b is not None and float(np.dot(np.cross(ht[3][b[1]], ht[4][b[1]]), up)) > 0:
-        return -float(b[0])
-    return None
+
+    def under(p):
+        got = nearest(p)
+        if got is None:
+            return None
+        c, N = got
+        v = c.clone().sub(p)
+        h = v.length()
+        if h <= UNDER_EPS:
+            return N.clone().negate().normalize(), 0.0
+        v.divideScalar(h)
+        if v.dot(N) > 0:                                            # (the head's surface faces p from behind: p is inside)
+            return v.negate(), -h
+        return v, h
+    return under
 
 
 def surface_point(context, root, P, ray, x, y, curves, radius):

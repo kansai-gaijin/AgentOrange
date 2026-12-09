@@ -238,7 +238,8 @@ def strands(groups=None, material=None, parent=None, cap=None, layers=True, dens
     density level. strays: also a "Strays <group>" object of loose hairs per group (hair_shapes.strays(); True,
     or a dict of its settings over STRAYS). clumps= (in hair_args) gathers the strands into real clumps; thin= cuts
     each strand (and with clumps each clump) to its own length, so the ends fade out (hair_shapes.thin_tips()).
-    Returns {group name: hair object}; a group that already has strands keeps them."""
+    Returns {group name: hair object}; a group that already has strands keeps them. A group's meshes leave the render
+    once it has strands (they stay in the viewport, the strands' source)."""
     try:
         from . import hair_shapes as hs
     except ImportError:
@@ -256,6 +257,9 @@ def strands(groups=None, material=None, parent=None, cap=None, layers=True, dens
                          density=density, **hair_args)
             ob["hs_section"] = coll.name
         out[gname] = ob
+        for src in coll.objects:                                    # (1.2.18: the strands are what renders now; the mesh
+            if src.get("hairmesh_type") == "mesh" and not src.hide_render:   # they grow from stays in the viewport only)
+                src.hide_render = True
         if strays and bpy.data.objects.get(f"Strays {gname}") is None:
             # the strays curl like the hair, or a little (straight hair's flyaways) when it doesn't curl
             kw = {**STRAYS, "strand_radius": hair_args.get("strand_radius", 0.00005),
