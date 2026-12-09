@@ -118,7 +118,8 @@ def _after_slide(root, rebuild=True):
 
 # ---- the surface panel (phase 3.5, 8745-8822): views on the LAST selected wall (renderProps shows the last selected
 # item); a slider's float32 goes back to the short decimal the original would store (f32). Width segments are shown
-# as the slider of the original (segs - 1: 0 = one quad wide); Clean topology applies to every selected wall.
+# as the slider of the original (segs - 1: 0 = one quad wide). Ours (1.2.15): every setting applies to every selected
+# wall, as Clean topology did and the curve sheet does: F makes a lock's walls selected, and one edit sets them all.
 def _wall(key):
     """(root, P, wall, value of key) for the last selected wall, or (None, None, None, None)"""
     from . import select
@@ -146,31 +147,40 @@ def _wall_prop(key, kind, default=0.0):
         root, P, sf, _old = _wall(key)
         if sf is None:
             return
+        _r, _P, sel = _current()
+        walls = select.walls_of(P, sel)                             # every selected wall, the one shown included
+        if sf not in walls:
+            walls.append(sf)
         touch = None
         if kind == 'int1':
-            if int(v) + 1 == sf.p.get(key):
+            todo = [w for w in walls if w.p.get(key) != int(v) + 1]
+            if not todo:
                 return
-            WL.setWallProp(P, sf, key, int(v) + 1)
+            for w in todo:
+                WL.setWallProp(P, w, key, int(v) + 1)
             return _after_slide(root)
         elif kind == 'bool':
-            WL.setWallProp(P, sf, key, bool(v))
+            for w in walls:
+                WL.setWallProp(P, w, key, bool(v))
         elif kind == 'b2on':
-            WL.setSecondSurface(P, sf, bool(v))
+            for w in walls:
+                if not v or w.p.get('bulge'):                      # (a second surface needs a bulge: the walls without one keep none)
+                    WL.setSecondSurface(P, w, bool(v))
         elif kind == 'clean':
-            _r, _P, sel = _current()
-            walls = select.walls_of(P, sel)
-            if sf not in walls:
-                walls.append(sf)
             WL.setClean(P, walls, bool(v)); touch = [c for w in walls for c in (w.a, w.b)]   # the loops of these locks go straight across (surfDirty, 8793)
         else:
             from ..core import effects as E
-            if field_same(sf.p.get(key), f32(v)):
+            todo = [w for w in walls if not field_same(w.p.get(key), f32(v))]
+            if not todo:
                 return
-            acts = key not in ('bfade', 'jfade') or E.fadeActs(P, sf, key)
-            was = sf.dirty
-            WL.setWallProp(P, sf, key, f32(v))
-            if not acts:
-                sf.dirty = was                                      # (a dimmed fade: the grid would come out the same — lot ux8, part 2)
+            acts = False
+            for w in todo:
+                act = key not in ('bfade', 'jfade') or E.fadeActs(P, w, key)
+                was = w.dirty
+                WL.setWallProp(P, w, key, f32(v))
+                if not act:
+                    w.dirty = was                                   # (a dimmed fade: the grid would come out the same — lot ux8, part 2)
+                acts = acts or act
             return _after_slide(root, acts)
         _after_set(root, P, touch)
     return get, set
@@ -669,10 +679,10 @@ class HairMeshSceneProps(PropertyGroup):
     sel_anchors: StringProperty(name='Selected anchors', description='JSON list of anchor ids', default='[]', options={'HIDDEN'})
     edge_sel: StringProperty(name='Selected edges', description='S.edges of the Edges tool: JSON with the mesh id, its data token, the edges in order and the last picked one', default='', options={'HIDDEN'})
     # the surface panel (3.5): the last selected wall
-    wall_flip: BoolProperty(name='Bulge to the Other Side', description='The bulge goes to the other side of the wall', get=_wall_prop('flip', 'bool')[0], set=_wall_prop('flip', 'bool')[1])
+    wall_flip: BoolProperty(name='Bulge to the Other Side', description='The bulge goes to the other side of the wall. Applies to all selected walls', get=_wall_prop('flip', 'bool')[0], set=_wall_prop('flip', 'bool')[1])
     wall_clean: BoolProperty(name='Clean Topology', description='The loops on this wall go straight across it, evenly and parallel — the cleanest topology; where a slant is unavoidable it goes into the neighboring walls of the lock. Applies to all selected walls', get=_wall_prop('clean', 'clean')[0], set=_wall_prop('clean', 'clean')[1])
-    wall_b2on: BoolProperty(name='Second Surface', description='A second wall between the same two curves with its own settings — together they make a closed lock (e.g. triangular). Available when Bulge is not 0', get=_wall_prop('b2on', 'b2on')[0], set=_wall_prop('b2on', 'b2on')[1])
-    wall_b2flip: BoolProperty(name='Second: Bulge to the Other Side', description='The second surface bulges to the other side', get=_wall_prop('b2flip', 'bool')[0], set=_wall_prop('b2flip', 'bool')[1])
+    wall_b2on: BoolProperty(name='Second Surface', description='A second wall between the same two curves with its own settings — together they make a closed lock (e.g. triangular). Available when Bulge is not 0. Applies to all selected walls', get=_wall_prop('b2on', 'b2on')[0], set=_wall_prop('b2on', 'b2on')[1])
+    wall_b2flip: BoolProperty(name='Second: Bulge to the Other Side', description='The second surface bulges to the other side. Applies to all selected walls', get=_wall_prop('b2flip', 'bool')[0], set=_wall_prop('b2flip', 'bool')[1])
     # the active group (3.6): the group panel of the original (8640-8690) over the active collection's group
     group_name: StringProperty(name='Name', description='The group name (its collection follows the model)', get=_get_group_name, set=_set_group_name)
     group_color: FloatVectorProperty(name='Marker Color', default=(0x4a / 255.0, 0x7f / 255.0, 0xd6 / 255.0), description='The color of the group: its curves and its live walls show it, and its converted meshes too in Viewport Shading > Color > Object (their materials are not changed). The topmost colored group above an item covers the colors below it: then the sheet says "Color from" that group and this swatch, locked, shows that group’s color (the group’s own comes back when that one is cleared). Clear Color (or a right click) takes the color away', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0, get=_get_group_color, set=_set_group_color)
@@ -700,14 +710,14 @@ class HairMeshSlideProps(PropertyGroup):
     curve_round: FloatProperty(name='Roundness', description='0: smooth spline (with 3 anchors a parabola); 1: every bend follows the circular arc through its anchors. Applies to all selected curves', min=0.0, max=1.0, subtype='FACTOR', get=_curve_prop('round')[0], set=_curve_prop('round')[1])
     curve_fair: FloatProperty(name='Smoothing', description="Moves the anchors' handles towards the smoothest curve through them (no curvature jumps). Frozen handles and anchors shared with other curves stay. Applies to all selected curves", min=0.0, max=1.0, subtype='FACTOR', get=_curve_prop('fair')[0], set=_curve_prop('fair')[1])
     curve_even: FloatProperty(name='Even Out Anchors', description='Moves the anchors so the curve runs smoothly: takes out the wobble of a wavy line and keeps its overall shape. Curve ends and anchors shared with other curves stay. Always from the positions before, so 0 goes back. Applies to all selected curves', min=0.0, max=1.0, subtype='FACTOR', get=_curve_prop('asm')[0], set=_curve_prop('asm')[1])
-    wall_segs: IntProperty(name='Width Segments', description='Extra edges across the wall: 0 = one quad wide', min=0, max=11, get=_wall_prop('segs', 'int1')[0], set=_wall_prop('segs', 'int1')[1])
-    wall_seg_off: FloatProperty(name='Segment Offset', description='Shifts the segment lines towards the first curve (−) or the second (+), keeping their proportions', min=-1.0, max=1.0, subtype='FACTOR', get=_wall_prop('segOff', 'float')[0], set=_wall_prop('segOff', 'float')[1])
-    wall_seg_spread: FloatProperty(name='Spread from Center', description='Moves the segment lines towards the middle of the wall (−) or towards its edges (+)', min=-1.0, max=1.0, subtype='FACTOR', get=_wall_prop('segSpread', 'float')[0], set=_wall_prop('segSpread', 'float')[1])
-    wall_bulge: FloatProperty(name='Bulge', description='How much the wall bulges out of its flat shape (0: flat, no volume; negative: the other way). It only shapes the wall with Width Segments 1 or more (one quad across has no inner edge to move); not 0, it makes the Second Surface available', min=-1.0, max=1.0, subtype='FACTOR', get=_wall_prop('bulge', 'float')[0], set=_wall_prop('bulge', 'float')[1])
-    wall_b2segs: IntProperty(name='Second: Width Segments', description='Width segments of the second surface', min=0, max=11, get=_wall_prop('b2segs', 'int1')[0], set=_wall_prop('b2segs', 'int1')[1])
-    wall_b2bulge: FloatProperty(name='Second: Bulge', description='Bulge of the second surface', min=-1.0, max=1.0, subtype='FACTOR', get=_wall_prop('b2bulge', 'float', lambda p: p.get('bulge') or 0)[0], set=_wall_prop('b2bulge', 'float')[1])
-    wall_bfade: FloatProperty(name='Bulge Fade (Root)', description='Share of the lock length over which the bulge fades in from the crown (shorter — sharper)', min=0.02, max=1.0, subtype='FACTOR', get=_wall_prop('bfade', 'float', 0.2)[0], set=_wall_prop('bfade', 'float')[1])
-    wall_jfade: FloatProperty(name='Bulge Fade (Junction)', description='Share of the lock length over which the bulge fades in from the junction (shorter — sharper)', min=0.02, max=1.0, subtype='FACTOR', get=_wall_prop('jfade', 'float', 0.3)[0], set=_wall_prop('jfade', 'float')[1])
+    wall_segs: IntProperty(name='Width Segments', description='Extra edges across the wall: 0 = one quad wide. Applies to all selected walls', min=0, max=11, get=_wall_prop('segs', 'int1')[0], set=_wall_prop('segs', 'int1')[1])
+    wall_seg_off: FloatProperty(name='Segment Offset', description='Shifts the segment lines towards the first curve (−) or the second (+), keeping their proportions. Applies to all selected walls', min=-1.0, max=1.0, subtype='FACTOR', get=_wall_prop('segOff', 'float')[0], set=_wall_prop('segOff', 'float')[1])
+    wall_seg_spread: FloatProperty(name='Spread from Center', description='Moves the segment lines towards the middle of the wall (−) or towards its edges (+). Applies to all selected walls', min=-1.0, max=1.0, subtype='FACTOR', get=_wall_prop('segSpread', 'float')[0], set=_wall_prop('segSpread', 'float')[1])
+    wall_bulge: FloatProperty(name='Bulge', description='How much the wall bulges out of its flat shape (0: flat, no volume; negative: the other way). It only shapes the wall with Width Segments 1 or more (one quad across has no inner edge to move); not 0, it makes the Second Surface available. Applies to all selected walls', min=-1.0, max=1.0, subtype='FACTOR', get=_wall_prop('bulge', 'float')[0], set=_wall_prop('bulge', 'float')[1])
+    wall_b2segs: IntProperty(name='Second: Width Segments', description='Width segments of the second surface. Applies to all selected walls', min=0, max=11, get=_wall_prop('b2segs', 'int1')[0], set=_wall_prop('b2segs', 'int1')[1])
+    wall_b2bulge: FloatProperty(name='Second: Bulge', description='Bulge of the second surface. Applies to all selected walls', min=-1.0, max=1.0, subtype='FACTOR', get=_wall_prop('b2bulge', 'float', lambda p: p.get('bulge') or 0)[0], set=_wall_prop('b2bulge', 'float')[1])
+    wall_bfade: FloatProperty(name='Bulge Fade (Root)', description='Share of the lock length over which the bulge fades in from the crown (shorter — sharper). Applies to all selected walls', min=0.02, max=1.0, subtype='FACTOR', get=_wall_prop('bfade', 'float', 0.2)[0], set=_wall_prop('bfade', 'float')[1])
+    wall_jfade: FloatProperty(name='Bulge Fade (Junction)', description='Share of the lock length over which the bulge fades in from the junction (shorter — sharper). Applies to all selected walls', min=0.02, max=1.0, subtype='FACTOR', get=_wall_prop('jfade', 'float', 0.3)[0], set=_wall_prop('jfade', 'float')[1])
 
 
 SLIDE_ATTRS = frozenset(HairMeshSlideProps.__annotations__)

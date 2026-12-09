@@ -367,7 +367,9 @@ Its own curves, walls, crowns, guides, symmetry and conversion are used as they 
 only adds the root of each converted lock and the strands.
 - **By hand:** sidebar > Hair > Hair Shapes > New Project (with the head active), then the Hair
   Shapes tool (Shift+Alt+H): **2** draws a curve (click along the head root first, Enter), **F** makes
-  walls between the selected curves (Alt+F closes them into a volume lock), **D** > Conversion >
+  walls between the selected curves (Alt+F closes them into a volume lock). In the Select sub-tool (1),
+  Alt+A then A twice selects every curve in the order drawn, the order F needs. The new walls stay
+  selected: Width Segments and Bulge (D, Selection) set them all at once. **D** > Conversion >
   Convert, Confirm. Then **Strands from Hair Shapes**: one live hair object per group. Pick **All groups**
   (the groups without strands get them) or one group (its strands are made again with the settings, so
   a fringe and a hanging lock each get their own). Its settings (the Adjust Last Operation panel)
@@ -386,7 +388,9 @@ only adds the root of each converted lock and the strands.
   - Hold **Alt** from where a lock leaves the head (a side lock at the cheekbone): the rest of the
     stroke hangs in the air, on the plane facing the view through the last point on the head, at the
     stroke's Distance from Head. Without Alt the stroke lands on whatever the cursor passes over (the
-    jaw, the neck, a shoulder).
+    jaw, the neck, a shoulder). Press it before the cursor leaves the cheek: one more sample without it
+    lands on the head behind the lock, becomes that last point, and the whole hanging part goes on a
+    plane that much deeper (a side lock's end ends up 1 to 2 cm off).
   - A side lock is one stroke and a Profile. Draw it from the side, a little behind and below (Numpad 3,
     then orbit with the middle mouse about 25° towards the back and 9° down): the part drawn with Alt
     hangs on the plane facing that view, which brings the lock's end in towards the chin; from the plain
