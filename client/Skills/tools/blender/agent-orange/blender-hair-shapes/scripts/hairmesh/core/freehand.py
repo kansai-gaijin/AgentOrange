@@ -93,6 +93,45 @@ def landing(ray, hits):
     return best
 
 
+CEILING_STEP = 0.25                                                 # Max Height's march along the ray, in ceilings
+CEILING_BISECT = 12                                                 # then halvings: 0.25 / 4096 of a ceiling
+
+
+def underCeiling(ray, t0, ceiling, height, reach):
+    """Project On Reference with Max Height (ours, Hair from Shapes 1.2.21): where the reference stands more than `ceiling`
+    over the head (a bun, a bow, a ponytail), the stroke's point goes on along the ray, through it, to the first point
+    that is `ceiling` or less over the head. The stroke then passes under the bun at that height, down the side of the
+    head to its foot, where hair drawn into a bun belongs, instead of climbing onto it. The point stays under the cursor.
+    `t0`: the reference's surface along the ray; height(p) -> how far the head lies under p (negative inside it), None
+    off the head; `reach`: how far past t0 to look. The point, or None when the ray comes no that close to the head
+    within `reach` (the stroke goes on in the air)."""
+    step = ceiling * CEILING_STEP
+    if step <= 0 or reach <= 0:
+        return None
+    from .raycast import Ray
+    from .vec3 import V3
+    r = Ray(ray.origin.clone(), ray.direction.clone().normalize())
+    at = lambda t: r.at(t, V3())                                    # noqa: E731
+
+    def low(t):
+        h = height(at(t))
+        return h is not None and h <= ceiling
+    prev = t = t0
+    while t - t0 < reach:
+        t = min(t + step, t0 + reach)
+        if low(t):
+            lo, hi = prev, t
+            for _ in range(CEILING_BISECT):
+                mid = (lo + hi) / 2
+                if low(mid):
+                    hi = mid
+                else:
+                    lo = mid
+            return at(hi)
+        prev = t
+    return None
+
+
 def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None):
     """where the ray lands: the nearest of `hits`, and that is the last hit, with its normal, or back along the ray where
     the surface gives none (the meshes); else in the air, with no normal: the plane facing the view through the last hit

@@ -90,8 +90,10 @@ except ImportError:  # imported or run as a plain script
 
 SHAPES = "HairShapes"
 CORE = "AO Shapes to Hair"
-CORE_VERSION = 4  # 2: mesh shapes rooted by crease or UV seam, smoothed and made denser; 3: one whole strand per root;
-#                   4: each guide's hs_streak (its index), which children made from it keep
+CORE_VERSION = 5  # 2: mesh shapes rooted by crease or UV seam, smoothed and made denser; 3: one whole strand per root;
+#                   4: each guide's hs_streak (its index), which children made from it keep; 5: Even Roots
+EVEN = "AO Even Roots"
+EVEN_VERSION = 1
 STREAK_ATTR = "hs_streak"  # strands made together (a guide and its children, or a Strand Layers first-layer copy and its
 #                            copies): the hair material's Streaks give them one colour
 ASSETS = ("Duplicate Hair Curves", "Clump Hair Curves", "Trim Hair Curves", "Frizz Hair Curves", "Hair Curves Noise",
@@ -1147,6 +1149,156 @@ def _drop_previews(ng):
     return ng
 
 
+def even_roots_group():
+    """Geometry Nodes: more guides where a mesh shape's neighbouring guides lie far apart. Every root edge of the mesh
+    (crease_edge) joins two guides, whose roots are its ends. Where the pair is wider than the average pair (the widest
+    of its gaps at the root, halfway and at the tip), it gets guides in between: each point a blend of the two guides'
+    points with the same index, so the new guides follow the pair and converge where it does. Without them a wall
+    drawn between two strokes far apart got as many guides as a narrow one and its strands showed as stripes with the
+    scalp between them (the front hairline of hair combed into a bun, 6 cm wide beside walls of 2 cm, hair2
+    2026-12-10). Takes the subdivided mesh and its guides (Points per Guide points each); returns only the new
+    guides."""
+    ng = bpy.data.node_groups.get(EVEN)
+    if ng is not None and ng.get("hs_version", 1) >= EVEN_VERSION:
+        return ng
+    if ng is not None:
+        ng.name = f"{EVEN} (v{ng.get('hs_version', 1)})"
+    ng = bpy.data.node_groups.new(EVEN, "GeometryNodeTree")
+    ng["hs_version"] = EVEN_VERSION
+    io = ng.interface
+    io.new_socket("Mesh", in_out="INPUT", socket_type="NodeSocketGeometry")
+    io.new_socket("Guides", in_out="INPUT", socket_type="NodeSocketGeometry")
+    s = io.new_socket("Points per Guide", in_out="INPUT", socket_type="NodeSocketInt")
+    s.default_value, s.min_value = 24, 2
+    s = io.new_socket("Even", in_out="INPUT", socket_type="NodeSocketBool")
+    s.default_value = True
+    io.new_socket("Guides", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes.new, ng.links.new
+    gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+    count = _out(gin, "Points per Guide")
+
+    def math(op, a, b=None):
+        m = N("ShaderNodeMath")
+        m.operation = op
+        for i, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                m.inputs[i].default_value = v
+            else:
+                L(v, m.inputs[i])
+        return m.outputs[0]
+
+    # the guides' points, in order: guide c's point i is c x count + i (every guide has count points)
+    gpts = N("GeometryNodeCurveToPoints")
+    gpts.mode = "EVALUATED"
+    L(_out(gin, "Guides"), _in(gpts, "Curve"))
+    guide_pts = _out(gpts, "Points")
+    pos = N("GeometryNodeInputPosition").outputs[0]
+
+    def nearest(p):
+        """the index of the guide point at p (a root: distance 0)"""
+        sn = N("GeometryNodeSampleNearest")
+        sn.domain = "POINT"
+        L(guide_pts, _in(sn, "Geometry"))
+        L(p, _in(sn, "Sample Position"))
+        return _out(sn, "Index")
+
+    def point(root, off):
+        """the position of the guide point off steps from a guide's root (root: its index)"""
+        si = N("GeometryNodeSampleIndex")
+        si.data_type, si.domain = "FLOAT_VECTOR", "POINT"
+        L(guide_pts, _in(si, "Geometry"))
+        L(pos, _in(si, "Value"))
+        L(math("ADD", root, off), _in(si, "Index"))
+        return _out(si, "Value")
+
+    def gap(a, b):
+        d = N("ShaderNodeVectorMath")
+        d.operation = "DISTANCE"
+        L(a, d.inputs[0])
+        L(b, d.inputs[1])
+        return _out(d, "Value")
+
+    # one point per root edge, holding its ends
+    ev = N("GeometryNodeInputMeshEdgeVertices")
+    ends = N("GeometryNodeCaptureAttribute")
+    ends.domain = "EDGE"
+    ends.capture_items.new("VECTOR", "A")
+    ends.capture_items.new("VECTOR", "B")
+    L(_out(gin, "Mesh"), ends.inputs[0])
+    L(_out(ev, "Position 1"), _in(ends, "A"))
+    L(_out(ev, "Position 2"), _in(ends, "B"))
+    crease = N("GeometryNodeInputNamedAttribute")
+    crease.data_type = "FLOAT"
+    _in(crease, "Name").default_value = "crease_edge"
+    is_root = N("FunctionNodeCompare")
+    is_root.data_type, is_root.operation = "FLOAT", "GREATER_THAN"
+    L(_out(crease, "Attribute"), _in(is_root, "A"))
+    _in(is_root, "B").default_value = 0.5
+    pairs = N("GeometryNodeMeshToPoints")
+    pairs.mode = "EDGES"
+    L(ends.outputs[0], _in(pairs, "Mesh"))
+    L(is_root.outputs[0], _in(pairs, "Selection"))
+
+    # each pair's width: the widest of its gaps at the root, halfway and at the tip
+    ia, ib = nearest(_out(ends, "A")), nearest(_out(ends, "B"))
+    half = math("FLOOR", math("DIVIDE", count, 2))
+    last = math("SUBTRACT", count, 1)
+    width = math("MAXIMUM", math("MAXIMUM", gap(point(ia, 0), point(ib, 0)), gap(point(ia, half), point(ib, half))),
+                 gap(point(ia, last), point(ib, last)))
+    stat = N("GeometryNodeAttributeStatistic")
+    stat.data_type, stat.domain = "FLOAT", "POINT"
+    L(pairs.outputs[0], _in(stat, "Geometry"))
+    L(width, _in(stat, "Attribute"))
+    # new guides: as many as make the pair about as wide as the average one (a pair under 1.5 x the average gets none)
+    extra = math("MAXIMUM", math("SUBTRACT", math("ROUND", math("DIVIDE", width, math("MAXIMUM", _out(stat, "Mean"),
+                                                                                         1e-9))), 1), 0)
+    extra = math("MULTIPLY", math("MINIMUM", extra, 16), _out(gin, "Even"))
+    keep = N("GeometryNodeCaptureAttribute")
+    keep.domain = "POINT"
+    keep.capture_items.new("INT", "iA")
+    keep.capture_items.new("INT", "iB")
+    keep.capture_items.new("FLOAT", "Extra")
+    L(pairs.outputs[0], keep.inputs[0])
+    L(ia, _in(keep, "iA"))
+    L(ib, _in(keep, "iB"))
+    L(extra, _in(keep, "Extra"))
+
+    # a point per new guide (t: where it lies between the pair), then count points per guide
+    each = N("GeometryNodeDuplicateElements")
+    each.domain = "POINT"
+    L(keep.outputs[0], _in(each, "Geometry"))
+    L(_out(keep, "Extra"), _in(each, "Amount"))
+    share = math("DIVIDE", math("ADD", _out(each, "Duplicate Index"), 1), math("ADD", _out(keep, "Extra"), 1))
+    which = N("GeometryNodeCaptureAttribute")
+    which.domain = "POINT"
+    which.capture_items.new("FLOAT", "t")
+    which.capture_items.new("INT", "Guide")
+    L(_out(each, "Geometry"), which.inputs[0])
+    L(share, _in(which, "t"))
+    L(N("GeometryNodeInputIndex").outputs[0], _in(which, "Guide"))
+    along = N("GeometryNodeDuplicateElements")
+    along.domain = "POINT"
+    L(which.outputs[0], _in(along, "Geometry"))
+    L(count, _in(along, "Amount"))
+    step = _out(along, "Duplicate Index")
+    mix = N("ShaderNodeMix")
+    mix.data_type = "VECTOR"
+    L(_out(which, "t"), _in(mix, "Factor"))
+    L(point(_out(keep, "iA"), step), _in(mix, "A"))
+    L(point(_out(keep, "iB"), step), _in(mix, "B"))
+    place = N("GeometryNodeSetPosition")
+    L(_out(along, "Geometry"), _in(place, "Geometry"))
+    L(_out(mix, "Result"), _in(place, "Position"))
+    curves = N("GeometryNodePointsToCurves")
+    L(place.outputs[0], _in(curves, "Points"))
+    L(_out(which, "Guide"), _in(curves, "Curve Group ID"))
+    L(step, _in(curves, "Weight"))
+    L(_out(curves, "Curves"), gout.inputs[0])
+    return ng
+
+
 def core_group():
     """The node group that turns a collection of locks into guide hairs, built from scratch:
     curves -> resample -> mark the start ring -> tube mesh (Curve Circle profile, Scale = radius) ->
@@ -1181,6 +1333,10 @@ def core_group():
     s = io.new_socket("Density", in_out="INPUT", socket_type="NodeSocketInt")
     s.default_value, s.min_value, s.max_value = 0, 0, 4
     s.description = "Mesh shapes: plain subdivision levels on top; each level doubles the guides across the shape"
+    s = io.new_socket("Even Roots", in_out="INPUT", socket_type="NodeSocketBool")
+    s.default_value = True
+    s.description = ("Mesh shapes: guides in between where two neighbouring guides lie much farther apart than "
+                     "the average two (a wall between strokes drawn far apart), so the hair is as thick there")
     io.new_socket("Material", in_out="INPUT", socket_type="NodeSocketMaterial")
     io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     N, L = ng.nodes.new, ng.links.new
@@ -1376,6 +1532,14 @@ def core_group():
     join = N("GeometryNodeJoinGeometry")
     L(even.outputs[0], join.inputs[0])
     L(centre.outputs[0], join.inputs[0])
+    # plus guides between neighbours far apart on the mesh shapes (Even Roots)
+    fill = N("GeometryNodeGroup")
+    fill.node_tree = even_roots_group()
+    L(dense.outputs[0], _in(fill, "Mesh"))
+    L(even.outputs[0], _in(fill, "Guides"))
+    L(_out(gin, "Points per Guide"), _in(fill, "Points per Guide"))
+    L(_out(gin, "Even Roots"), _in(fill, "Even"))
+    L(fill.outputs[0], join.inputs[0])
     thin = N("GeometryNodeSetCurveRadius")
     _in(thin, "Radius").default_value = 0.00005
     L(join.outputs[0], _in(thin, "Curve"))
@@ -1659,11 +1823,13 @@ def _keep_out(ob, head, cap=None, avoid=None):
 def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0, density=0, children=60, spread=0.0025, clump=0.55, clump_shape=0.3,
          tip_spread=0.0, trim=0.02, frizz=0.0006, noise=0.0012, noise_scale=40.0, curl=0.0, strand_radius=0.00006,
          material=None, parent=None, viewport=0.1, seed=0, cumulative=False, cap=None, avoid=None, layers=None,
-         taper=0.1, clumps=None, thin=None, fade=0.0, volume=0.0):
+         taper=0.1, clumps=None, thin=None, fade=0.0, volume=0.0, even_roots=True):
     """Strand hair from every lock in `collection`. Guides: `guides` per lock round its edge, two inner
     rings (at `fill` and fill x 0.4 of its radius) and the centre line, each `points` long. Mesh shapes (rooted
     by a creased edge or a UV seam) are first smoothed (`smoothness` Catmull-Clark levels) and made denser
-    (`density` plain levels, each doubling the guides across the shape; 0 and 0 keep it as modelled). Then live
+    (`density` plain levels, each doubling the guides across the shape; 0 and 0 keep it as modelled), and with
+    `even_roots` get guides in between where two neighbours lie much farther apart than the average two (see
+    even_roots_group()). Then live
     modifiers, top to bottom:
       Duplicate (children per guide, spread m around it; `viewport`: the share of them shown in the
       viewport, 0.1 by default, as a full head in Material Preview can crash Blender; renders get all) -> Clump (factor, shape,
@@ -1690,7 +1856,8 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     down to the scalp instead of reading as a hollow shell. Returns the hair object."""
     g = _assets()
     ob = _curves_object(name, parent)
-    vals = {"Guides per Lock": guides, "Points per Guide": points, "Fill": fill, "Smoothness": smoothness, "Density": density}
+    vals = {"Guides per Lock": guides, "Points per Guide": points, "Fill": fill, "Smoothness": smoothness, "Density": density,
+            "Even Roots": even_roots}
     if material:
         vals["Material"] = material
     md = _modifier(ob, core_group(), vals, name="Shapes to Hair")

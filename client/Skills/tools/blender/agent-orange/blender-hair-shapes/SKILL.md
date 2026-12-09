@@ -391,7 +391,13 @@ only adds the root of each converted lock and the strands.
   - **Look** fills all of them at once with what a hime wig took on a life-size head: **Combed** for
     hair combed smooth to where it's gathered (a back, sides into a bun, the layers under the hair),
     **Fringe** for a blunt-cut fringe, **Hanging Lock** for a lock that hangs free. Pick the group, then
-    its Look; change single settings after that if needed.
+    its Look; change single settings after that if needed. Combed and Fringe give every guide 12 x 24
+    copies: with 6 x 14 the scalp showed between the streaks of sides combed into a bun (Cycles).
+  - **Even roots** (on by default) adds guides between two neighbouring guides that lie much farther
+    apart than the average two, blending their shapes, so the new ones converge where the pair does.
+    Density gives every wall the same number of guides, so a wall between strokes drawn far apart (a
+    front hairline 6 cm wide beside walls of 2 cm) got its guides 7 mm apart and showed as stripes with
+    the scalp between them. With it the stroke spacing no longer sets how thick the hair is.
   - **Volume** (Combed 1, Fringe 0.5, Hanging Lock 0) spreads the strands through the hair's thickness:
     each streak of strands goes toward the head by its own share of the gap, most of them near the shape,
     some down to the scalp. A section drawn on the outside of the hair (on a reference) needs it: without
@@ -410,6 +416,12 @@ only adds the root of each converted lock and the strands.
       deeper than the head, so where the reference's hair is thin (a hairline, a part) the curve lies on the skin.
       The curve gets an anchor where the rise ends, so it rises over that length and no further (without it,
       By Tolerance kept no point there and a 1 % rise spread over 3 cm or more).
+    - **Max Height** keeps the curve from climbing onto what stands out of the hair: a bun, a bow, a
+      ponytail. Where the reference stands higher over the head than that, the stroke passes under it at
+      Max Height, along the ray under the cursor, so hair drawn into a bun runs down the side of the head to
+      its foot instead of ending on the bun's top. Set it to the hair's own thickness over the head (7 %,
+      2.5 cm, for hair 2.5 cm thick on top: the curves then lie 2.2 to 2.5 cm out at Depth 1 %); 0 is no
+      limit.
     - The reference can stay hidden while you draw (its eye off), so the curves show over the picture.
     - Draw each section on the reference, about 1 % deep (3.6 mm on a life-size head), and give its strands
       Volume (Combed has it): they fill the hair's thickness down to the head. Draw a layer under it on the

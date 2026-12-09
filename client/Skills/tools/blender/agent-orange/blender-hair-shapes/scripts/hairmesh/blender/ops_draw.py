@@ -366,6 +366,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         end_clear()
         context.window_manager.modal_handler_add(self)
         rise = f', Root Rise: {hm.draw_rise:.1f}%' if hm.draw_rise > 0 else ''
+        if ceiling_of(hm, self.P) > 0:
+            rise = f', Max Height: {hm.draw_max_height:.1f}%{rise}'
         on, dist = project_text(hm, self.root, self.P)
         live.header(context.area, f'Hair Shapes Freehand (Project On: {on}, {dist}: {hm.draw_distance:.2f}%{rise}, {simplify_text(hm)})', STROKE_KEYS)
         return {'RUNNING_MODAL'}
@@ -652,15 +654,36 @@ def stroke_hits(hm, root, P):
     ref = reference_of(hm) if shown else None
     under = pick.reference_under(P) if ref is not None else None
     if under is not None:
+        ceiling = ceiling_of(hm, P)
+        reach = P.S.scale * CEILING_REACH
+
+        def height(q):
+            u = under(q)
+            return None if u is None else u[1]
+
         def ref_hit(ray):
             p = pick.reference_hit(root, ref, ray)
             u = under(p) if p is not None else None
+            if u is not None and ceiling > 0 and u[1] > ceiling:   # (Max Height: under a bun, not onto it)
+                p = freehand.underCeiling(ray, p.distanceTo(ray.origin), ceiling, height, reach)
+                u = under(p) if p is not None else None
             return None if u is None else (p, u[0])                 # (its normal: into the hair, towards the head under it)
         return [ref_hit]
     hits = [lambda ray: pick.head_hit(P, ray)] if shown else []
     if hm.draw_project == 'SURFACE' or not shown:
         hits.append(lambda ray: pick.meshes_hit(bpy.context, root, P, ray))
     return hits
+
+
+CEILING_REACH = 0.5                                                 # Max Height looks this far past the reference's surface (model sizes): through a bun
+
+
+def ceiling_of(hm, P):
+    """Max Height (ours, 1.2.21) as the height of the surface the stroke lands on, in model units: the curve goes Depth
+    under it, so it lies Max Height over the head at most. 0: no limit"""
+    if hm.draw_project != 'REFERENCE' or hm.draw_max_height <= 0:
+        return 0.0
+    return P.S.scale * (f32(hm.draw_max_height) + f32(hm.draw_distance)) / 100
 
 
 def stroke_gap(hm, root, P):
@@ -746,8 +769,10 @@ def draw_tool_rows(context, P, room):
         ref = context.scene.hairmesh.draw_project == 'REFERENCE'
         if ref:
             rows += [[field('Reference', ('prop', 'draw_reference', ''))]]
-        rows += [[field('Depth' if ref else 'Distance from Head', ('prop', 'draw_distance', ''))],
-                 [field('Root Rise', ('prop', 'draw_rise', ''))], [GAP],
+        rows += [[field('Depth' if ref else 'Distance from Head', ('prop', 'draw_distance', ''))]]
+        if ref:
+            rows += [[field('Max Height', ('prop', 'draw_max_height', ''))]]
+        rows += [[field('Root Rise', ('prop', 'draw_rise', ''))], [GAP],
                  [fitted(context, 'Simplify', simp, width=max(2 * per, item_need(context, simp)))],
                  [field('Anchors', ('prop', 'draw_count', ''))] if context.scene.hairmesh.draw_simplify_mode == 'COUNT'
                  else [field('Tolerance', ('prop', 'draw_simplify', ''))]]

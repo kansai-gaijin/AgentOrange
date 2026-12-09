@@ -61,9 +61,11 @@ def _thin(amount, bias, clump_amount):
 # The Strands button's Looks: whole sets of its settings, as a hime wig took them (2026-12-09) on a life-size head.
 # Combed: hair combed smooth to where it's gathered (its ends are hidden there); Fringe: a blunt cut; Hanging Lock:
 # a lock that hangs free. Picking one fills the settings, which can then be changed one by one.
+# Combed had 6 x 14 copies a guide: on sides combed into a bun (hair2, 2026-12-10) the scalp showed between the
+# streaks in Cycles, 10 x 20 still let it through in places, 12 x 24 (the Fringe's) covers it.
 _LOOK_BASE = dict(root_fade=0.012, root_share=0.6, tip_spread=0.0004, strand_radius=0.00005, smoothness=0, taper=0.1)
 LOOKS = {
-    "COMBED": dict(_LOOK_BASE, layer1=6, wander1=0.003, layer2=14, wander2=0.0012, wave=0.06, density=3, points=28,
+    "COMBED": dict(_LOOK_BASE, layer1=12, wander1=0.003, layer2=24, wander2=0.0012, wave=0.06, density=3, points=28,
                    trim=0.0, clump_size=0.009, clumping=0.45, clump_shape=0.5, frizz=0.0004, noise=0.0008, thin=0.0,
                    thin_bias=1.8, clump_lengths=0.0, fade=0.0, volume=1.0),
     "FRINGE": dict(_LOOK_BASE, layer1=12, wander1=0.0025, layer2=24, wander2=0.0012, wave=0.06, density=4, points=28,
@@ -463,6 +465,10 @@ class HS_OT_shape_strands(bpy.types.Operator):
     smoothness: IntProperty(name="Smoothness", default=0, min=0, max=4,
                             description="Smoothing levels before the guides (converted meshes are smooth already)")
     density: IntProperty(name="Density", default=1, min=0, max=4, description="Each level doubles the guides across a lock")
+    even_roots: BoolProperty(name="Even roots", default=True,
+                             description="Guides in between where two neighbouring guides lie much farther apart "
+                                         "than the average two (a wall between strokes drawn far apart), so the hair is "
+                                         "as thick there and no stripes of scalp show")
     points: IntProperty(name="Points", default=24, min=4, max=100,
                         description="Points along each strand: more for long or curving hair (40 on a lock to the chin)")
     volume: FloatProperty(name="Volume", default=0.0, min=0.0, max=1.0, subtype="FACTOR",
@@ -543,7 +549,7 @@ class HS_OT_shape_strands(bpy.types.Operator):
                                        smoothness=self.smoothness, density=self.density, strand_radius=self.strand_radius,
                                        viewport=context.scene.hs_viewport, taper=self.taper, frizz=self.frizz,
                                        noise=self.noise, strays=self.strays, trim=self.trim, fade=self.fade,
-                                       volume=self.volume,
+                                       volume=self.volume, even_roots=self.even_roots,
                                        thin=_thin(self.thin, self.thin_bias,
                                                   self.clump_lengths if self.clump_size > 0 and self.clumping > 0 else 0.0))
         except RuntimeError as e:
