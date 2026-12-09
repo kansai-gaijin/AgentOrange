@@ -56,6 +56,7 @@ from .walls import makeSurface
 
 TUBE_NR = 96                                                        # rings of the modifier's display (6672)
 CONVERT_NR = 200                                                    # rings Convert reads the edges from (6761)
+FRAME_NR = 400                                                      # (ours, 1.2.23) points the frames are carried along, whatever the rings' count (sweepFrames)
 DEG2RAD = math.pi / 180                                             # THREE.MathUtils.DEG2RAD (Math.PI / 180)
 
 
@@ -159,8 +160,25 @@ def framesAlong(P, pts):
 
 
 def sweepFrames(P, c, NR):
-    # port of sweepFrames (9606): the frames of NR points evenly along the curve's samples
-    return framesAlong(P, resample([s.p for s in c.samples], NR))
+    """port of sweepFrames (9606): the frames of NR points evenly along the curve's samples.
+    Ours (1.2.23): the normals are carried along FRAME_NR points and read at the NR ones. Carried along the NR points
+    alone they turned by a different amount at each count wherever the curve bends tightly (a side lock's root hooking
+    over the hairline): the display's 96 rings and Convert's 200 differed by 20 to 45 degrees, so a lock set to lie
+    flat in the preview came out of Convert to Curves & Walls turned. The points and tangents stay the NR points' own."""
+    pts = [s.p for s in c.samples]
+    F = framesAlong(P, resample(pts, NR))
+    if NR < 2 or NR >= FRAME_NR:
+        return F
+    M = FRAME_NR
+    fine = framesAlong(P, resample(pts, M))
+    for i, f in enumerate(F):
+        x = i * (M - 1) / (NR - 1); k = min(int(x), M - 2); u = x - k
+        N = _perp(fine[k].N.clone().lerp(fine[k + 1].N, u), f.T)
+        if N.lengthSq() < 1e-12:
+            continue                                                # (the tangents disagree: keep the coarse frame)
+        f.N = N.normalize()
+        f.B = V3().crossVectors(f.N, f.T).normalize()
+    return F
 
 
 # ======================= the three profiles (6400-6416) =======================
@@ -448,8 +466,8 @@ def _extras_frames(P, it, c, ex, NR):
     e = memo.get((it.id, NR))
     if MEMO_EXTRAS[0] and e is not None and e[0] is c.samples and e[1] == key:
         return e[2]
-    F = sweepFrames(P, c, extraRings(it, ex, NR))
-    out = applyExtras(P, it, ex, F)
+    F = sweepFrames(P, c, extraRings(it, ex, max(NR, CONVERT_NR)))  # (ours, 1.2.23: the display as many rings as Convert, so the
+    out = applyExtras(P, it, ex, F)                                 # frames carried along the displaced line agree too)
     memo[(it.id, NR)] = (c.samples, key, out)
     if len(memo) > 64:
         memo.pop(next(iter(memo)))

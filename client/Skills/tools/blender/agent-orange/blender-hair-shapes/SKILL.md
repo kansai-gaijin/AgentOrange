@@ -390,15 +390,17 @@ only adds the root of each converted lock and the strands.
   ends look (see Ends below); without them every lock ends on one line.
   - **Look** fills all of them at once with what a hime wig took on a life-size head: **Combed** for
     hair combed smooth to where it's gathered (a back, sides into a bun, the layers under the hair),
-    **Fringe** for a blunt-cut fringe, **Hanging Lock** for a lock that hangs free. Pick the group, then
-    its Look; change single settings after that if needed. Combed and Fringe give every guide 12 x 24
+    **Fringe** for a blunt-cut fringe, **Hanging Lock** for a lock that hangs free, **Curled Lock** for
+    one whose end curls (Hanging Lock's cut ends thin a curl in the lock's last third to a few wisps;
+    here they stay full to the tip, with 60 points along each strand for the turn). Pick the group, then
+    its Look; change single settings after that if needed. Every Look gives each guide 12 x 24
     copies: with 6 x 14 the scalp showed between the streaks of sides combed into a bun (Cycles).
   - **Even roots** (on by default) adds guides between two neighbouring guides that lie much farther
     apart than the average two, blending their shapes, so the new ones converge where the pair does.
     Density gives every wall the same number of guides, so a wall between strokes drawn far apart (a
     front hairline 6 cm wide beside walls of 2 cm) got its guides 7 mm apart and showed as stripes with
     the scalp between them. With it the stroke spacing no longer sets how thick the hair is.
-  - **Volume** (Combed 1, Fringe 0.5, Hanging Lock 0) spreads the strands through the hair's thickness:
+  - **Volume** (Combed 1, Fringe 0.5, Hanging and Curled Lock 0) spreads the strands through the hair's thickness:
     each streak of strands goes toward the head by its own share of the gap, most of them near the shape,
     some down to the scalp. A section drawn on the outside of the hair (on a reference) needs it: without
     it the hair is a hollow shell, the scalp shows in lines between the streaks, and from the side the
@@ -439,10 +441,21 @@ only adds the root of each converted lock and the strands.
     side it hangs straight down past the chin. Start at the bangs' outer corner, beside the bangs (a
     root higher up shows as a band over the crown), and draw down the lock's middle, with Alt from the
     cheekbone (Distance from Head 2.2 %, Root Rise 28 %: 8 mm and 10 cm on a life-size head). Then
-    D > Modifiers > Profile > Quad > Apply. Leave Rotation at 0: the flat side lies against the face (at
-    90 it stands out from the face, and from the side you see its thin edge, see-through). Set the
-    Radius to 8 mm at the Start, 15 in the Middle and 12 at the End (about 3 cm wide and 1 cm thick),
-    untick Collapse the Tip, and Convert to Curves & Walls: a flat lock hanging beside the face.
+    D > Modifiers > Profile > Quad > Apply. Set the Radius to 8 mm at the Start, 15 in the Middle and 12
+    at the End (about 3 cm wide and 1 cm thick), untick Collapse the Tip, and Convert to Curves & Walls:
+    a flat lock hanging beside the face.
+  - **Rotation** turns the ribbon about the lock. Which way 0 lies depends on how the stroke starts (a
+    root that hooks over the hairline before it turns down turns it), so set it at the Start, Middle and
+    End while you watch the preview from the front and the side: flat against the face, the lock reads
+    about 3 cm wide from the side and 1 cm from the front; edge-on (90 off) it stands out from the face
+    and from the side you see its thin edge, see-through. The preview and Convert to Curves & Walls
+    agree since 1.2.23 (before, a tight bend near the root turned the converted lock 20 to 45° more).
+  - A lock whose end curls (a J, a ringlet), drawn on a reference mesh: Look Through the view that
+    faces the curl (a curl rolling forward and in towards the chest faces the Front 45 view), Depth
+    2.5 % (9 mm, the middle of a lock 18 mm thick), and Alt from where the lock leaves the shoulder: the
+    curl hangs on the plane facing that view, round as you draw it. At the End, turn the Rotation a
+    quarter further than in the Middle, so the curl winds around the ribbon's width as a curl does
+    (hair2: 10, 45 and 85 at Start, Middle and End). Its strands: **Curled Lock**.
   - A stroke lands on the head where it passes over it; a point more than 3 % of the model size behind
     the last one (past an edge, onto the head behind an ear) doesn't count, nor, once in the air, one
     that far in front.
@@ -460,10 +473,11 @@ only adds the root of each converted lock and the strands.
     outer 1.8 %, the cover over the ear 1.9 % (3, 6.5 and 7 mm). A high Distance over a long Root Rise
     leaves an overhang near the roots, low at the hairline and high just above it; from the side its
     underside reads as a flat black patch above the ear.
-  - Keep the gaps between a section's strokes close in width (none more than about half again as
-    wide as its neighbours). Every wall gets the same strands however wide it is, so a gap twice as
-    wide gets half as dense hair, with a bare line at its edge. Where the strokes fan out (a fringe's
-    outer corners), draw one more.
+  - Keep the gaps between a section's strokes close in width where you can. Every wall gets the same
+    number of guides however wide it is; Even roots (Strands, on by default) then adds guides to a
+    wall more than half again as wide as the average, blended from its two edges, so the hair stays as
+    thick. The blend is straight across, so where a wide wall should bulge or turn (a fringe's outer
+    corners fanning out), draw one more stroke there.
 - **From code** (`hs.shapes`, the same project the tool shows, so a person can carry on by hand):
 ```python
 S = hs.shapes

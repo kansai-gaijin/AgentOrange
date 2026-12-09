@@ -74,6 +74,12 @@ LOOKS = {
     "LOCK": dict(_LOOK_BASE, layer1=12, wander1=0.004, layer2=24, wander2=0.0015, wave=0.07, density=3, points=40,
                  trim=0.004, clump_size=0.006, clumping=0.7, clump_shape=0.8, frizz=0.0008, noise=0.0015, thin=0.3,
                  thin_bias=1.3, clump_lengths=0.12, fade=0.2, volume=0.0),
+    # Curled Lock (hair2's side locks, 2026-12-10): Hanging Lock's cut ends thinned a curl at the end of a lock to a few
+    # wisps (the curl is its last third, where most strands stop); here the ends stay full to the tip, and 60 points
+    # follow a turn of 2 cm smoothly
+    "CURL": dict(_LOOK_BASE, layer1=12, wander1=0.004, layer2=24, wander2=0.0015, wave=0.07, density=3, points=60,
+                 trim=0.002, clump_size=0.006, clumping=0.7, clump_shape=0.8, frizz=0.0008, noise=0.0015, thin=0.05,
+                 thin_bias=1.8, clump_lengths=0.03, fade=0.1, volume=0.0),
 }
 
 
@@ -460,7 +466,9 @@ class HS_OT_shape_strands(bpy.types.Operator):
                              "the hair): wide, soft clumps and no cut ends"),
         ("FRINGE", "Fringe", "A blunt-cut fringe: dense hair, pointed clumps at the hem, ends that stay full and go soft"),
         ("LOCK", "Hanging Lock", "A lock that hangs free (a side lock): long strands, pointed clumps, ends that thin out "
-                                 "at different lengths and fade")),
+                                 "at different lengths and fade"),
+        ("CURL", "Curled Lock", "A lock whose end curls (a ringlet, a J): Hanging Lock with ends that stay full to the "
+                                "tip, so the curl keeps its shape, and more points along each strand for the turn")),
         description="Fill the settings below for a kind of hair, then change them one by one if needed")
     smoothness: IntProperty(name="Smoothness", default=0, min=0, max=4,
                             description="Smoothing levels before the guides (converted meshes are smooth already)")
