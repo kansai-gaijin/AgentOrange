@@ -672,6 +672,14 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
     keeps each strand's own colour below; cover 1 on every stop gives every strand that gradient.
     `gradient_length=0.04` lays it over the first 4 cm from the root instead of each whole strand, so
     a short fringe and a long lock change colour the same distance down (grown-out roots).
+  - **Dyed ends in pieces:** `tip_share=0.55` lays the gradient over about that share of the big clumps
+    (else streaks); the rest keep their strand colour root to tip. Look closely at a reference with
+    coloured ends: often only some pieces of a lock are dyed and the rest stay dark into the tips. Drawn
+    strand by strand, two colours blend into one muddy colour at a distance; whole clumps keep them
+    apart, as the pictures show them. `stagger=0.1` moves each strand's gradient up or down by up to a
+    tenth of the strand, so the colour changes along a ragged edge, not a line across the lock. The
+    blue space buns' side locks: royal blue, pink (sRGB A665B5) covering from 0.65 and fading in from
+    0.45, tip_share 0.55, stagger 0.1. A paler pink (B27CC2) rendered greyish white, not pink.
   - The older `stops` (one colour, or a root-to-tip gradient) and `alt`/`alt_share` (a second colour
     for a share of the strands) still work and become the same two layers.
   - Direct colours on the hair BSDF come out much lighter than the number: dark brown is about
@@ -832,9 +840,11 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
     settings in the redo panel), Bake Guides, Bake Strands, Unbake, Follow Head and Export Groom.
   - Its **Hair Material** panel edits the active hair's material (with no hair active, the one new hair gets):
     the strand colours (a colour ramp: each strand picks a stop, the gap after a stop is its share), Streaks,
-    Clumps, Brightness, Seed, the Root to tip ramp (a stop's alpha is how much it covers) with Gradient length, and the
-    gloss (model, roughness, reflection...). New makes one, or a copy of the one shown, and puts it on the
-    active hair; Make Controllable rebuilds an older hair material with these settings, keeping its look.
+    Clumps, Brightness, Seed, the Root to tip ramp (a stop's alpha is how much it covers) with Gradient length,
+    Strands (`tip_share`) and Stagger, and the gloss (model, roughness, reflection...). New makes one, or a copy
+    of the one shown, and puts it on the active hair and every other hair selected with it (both side locks at
+    once); the name field under it names the copy. Make Controllable rebuilds an older hair material with these
+    settings, keeping its look; Update Material gives a hair material from before 1.2.27 Strands and Stagger.
     Every setting is a node of the material (two colour ramps and three small node groups), so the Shader
     Editor shows the same numbers.
   - Sections stack in their collection order, the first nearest the scalp.

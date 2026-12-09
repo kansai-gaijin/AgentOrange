@@ -1010,15 +1010,17 @@ def _mat_node(mat, name):
 
 def _group_prop(node, socket, **kw):
     """A Hair Material setting that is an input of one of the material's node groups (hs.hair_material): the panel
-    and the Shader Editor show the same number."""
+    and the Shader Editor show the same number. A material with older groups lacks the newer inputs (Update)."""
     def get(self):
         n = _mat_node(self.id_data, node)
-        return n.inputs[socket].default_value if n else 0.0
+        s = n.inputs.get(socket) if n else None
+        return s.default_value if s else kw.get("default", 0.0)
 
     def set(self, v):
         n = _mat_node(self.id_data, node)
-        if n:
-            n.inputs[socket].default_value = v
+        s = n.inputs.get(socket) if n else None
+        if s:
+            s.default_value = v
     return FloatProperty(get=get, set=set, **kw)
 
 
@@ -1083,6 +1085,13 @@ class HS_HairMaterial(bpy.types.PropertyGroup):
                                  description="0: Root to tip spans each whole strand. Above 0 it spans this distance from "
                                              "the root, so a short fringe and a long lock change colour the same "
                                              "distance down (grown-out roots)")
+    tip_share: _group_prop(hs.MAT_PICK, "Tip Share", name="Strands", min=0.0, max=1.0, subtype="FACTOR", default=1.0,
+                           description="Share of the strands Root to tip lies over, by whole big clumps (else "
+                                       "streaks): the rest keep their strand colour root to tip. Pink ends on some "
+                                       "pieces of a blue lock, the others blue to the tip")
+    stagger: _group_prop(hs.MAT_ALONG, "Stagger", name="Stagger", min=0.0, max=1.0, soft_max=0.3, subtype="FACTOR",
+                         description="Each strand's Root to tip moved up or down by up to this share of the strand, so "
+                                     "the colour changes along a ragged edge, not a line across the lock")
     model: EnumProperty(name="Model", items=MODELS, get=_get_model, set=_set_model)
     roughness: _bsdf_prop("Roughness", name="Roughness",
                           description="Along the strand: lower is glossier, a narrower and brighter highlight")
@@ -1115,7 +1124,8 @@ class HS_OT_new_material(bpy.types.Operator):
     bl_idname = "hair_shapes.new_material"
     bl_label = "New Hair Material"
     bl_description = ("A hair material with the Hair Material settings (strand colours, root to tip, gloss): a copy of "
-                      "the one shown when it has them, else brown hair. It goes on the active hair, or new hair gets it")
+                      "the one shown when it has them, else brown hair. It goes on the selected hair (the active one and "
+                      "every other hair object selected with it: both side locks at once), or new hair gets it")
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -1130,7 +1140,9 @@ class HS_OT_new_material(bpy.types.Operator):
         if hair is None:
             context.scene.hs_material = mat
         else:
-            hs.use_material(hair, mat)
+            # hs.use_material, not Blender's Link Materials: Shapes to Hair's own Material input is what renders
+            for ob in [hair] + [o for o in context.selected_objects if o.type == "CURVES" and o is not hair]:
+                hs.use_material(ob, mat)
         return {"FINISHED"}
 
 
@@ -1146,6 +1158,21 @@ class HS_OT_make_controllable(bpy.types.Operator):
         if hs.make_controllable(mat) is None:
             self.report({"WARNING"}, f"{mat.name if mat else 'No material'}: no Principled Hair BSDF to start from")
             return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class HS_OT_update_material(bpy.types.Operator):
+    bl_idname = "hair_shapes.update_material"
+    bl_label = "Update Material"
+    bl_description = ("Rebuilds this hair material with the newer settings (Strands and Stagger under Root to tip), "
+                      "keeping its look; every hair that has it keeps it (Ctrl+Z undoes)")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        _hair, mat = _shown_material(context)
+        if not hs.is_hair_material(mat):
+            return {"CANCELLED"}
+        hs.update_hair_material(mat)
         return {"FINISHED"}
 
 
@@ -1172,6 +1199,9 @@ class HS_PT_material(bpy.types.Panel):
             else:
                 row.prop(hair, "active_material", text="")
             row.operator("hair_shapes.new_material", text="", icon="DUPLICATE" if mat is not None else "ADD")
+            if mat is not None:
+                # the field above only picks one: a copy made here is named here ("Royal blue.001" says nothing)
+                col.prop(mat, "name", text="", icon="GREASEPENCIL")
         if not hs.is_hair_material(mat):
             if mat is not None and mat.node_tree and any(n.bl_idname == "ShaderNodeBsdfHairPrincipled" for n in mat.node_tree.nodes):
                 lay.operator("hair_shapes.make_controllable", icon="NODETREE")
@@ -1197,6 +1227,13 @@ class HS_PT_material(bpy.types.Panel):
             box.template_color_ramp(nodes[hs.MAT_GRADIENT], "color_ramp", expand=True)
         box.label(text="Alpha: how much a stop covers", icon="INFO")
         box.prop(p, "gradient_length")
+        if hs.hair_material_outdated(mat):
+            box.operator("hair_shapes.update_material", icon="FILE_REFRESH")
+            box.label(text="Adds Strands and Stagger", icon="INFO")
+        else:
+            col = box.column(align=True)
+            col.prop(p, "tip_share", slider=True)
+            col.prop(p, "stagger", slider=True)
         box = lay.box()
         box.label(text="Gloss")
         box.row().prop(p, "model", expand=True)
@@ -1274,7 +1311,8 @@ class HS_PT_panel(bpy.types.Panel):
 
 CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_bun, HS_OT_braid,
-           HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_PT_panel, HS_PT_material)
+           HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_panel,
+           HS_PT_material)
 
 
 def register():
