@@ -1184,10 +1184,11 @@ class Occluder:
 class Sight:
     """Ours (lot 1.4c, item 4): what the box and the circle select see, as Blender's selection without X-Ray — an
     anchor (or a point of a curve) counts only where the view shows it: the first thing pickables() puts on the way
-    from the camera to it is nothing, something behind it (within Occluder.eps), or its own lock (its walls, a cap or
-    a converted mesh of them: Occluder.own) — never the head (both sides, as drawn), another lock, a crown, a preview or
-    a disc in front — nor the live mirror's halves (mirror_soup: drawn, they hide; the image of a lock, never its
-    own). Blender's X-Ray on: everything counts (blender_xray). The original's marquee (6050) and the click on an
+    from the camera to it is nothing, something behind it (within Occluder.eps), its own lock (its walls, a cap or
+    a converted mesh of them: Occluder.own) or the Profile modifier of its own curve (1.2.24: the anchors lie inside
+    the tube, which hid every one of them from the box) — never the head (both sides, as drawn), another lock, a crown,
+    another preview or a disc in front — nor the live mirror's halves (mirror_soup: drawn, they hide; the image of a
+    lock, never its own). Blender's X-Ray on: everything counts (blender_xray). The original's marquee (6050) and the click on an
     anchor (pickAnchor, 5190) never test depth; the click stays so.
 
     The rays go through mathutils BVH trees (a box over the whole example asks ~1800 points: Occluder.first_hit's
@@ -1212,6 +1213,10 @@ class Sight:
             for i in ids:
                 self.locks[i] = L
         self.by_anchor = P.anchor_curves()
+        self.tubes_of = {}                                          # curve id -> its Profile modifiers (1.2.24: a tube never hides its own curve)
+        for t in P.tubes():
+            if t.src is not None:
+                self.tubes_of.setdefault(t.src, set()).add(t.id)
         self.mirror = mirror_soup(root, P)
         import numpy as np
         o = self.occ
@@ -1259,8 +1264,9 @@ class Sight:
                     best = (h[0], 'disc', g.id)
         return best
 
-    def _seen(self, p, locks):
-        key = (p.x, p.y, p.z, tuple(id(L) for L in locks))        # (a stroke of the circle asks the same points again)
+    def _seen(self, p, locks, own=frozenset()):
+        """`own`: the ids of the Profile modifiers of the curves through p, whose surface counts as p's own"""
+        key = (p.x, p.y, p.z, tuple(id(L) for L in locks), own)   # (a stroke of the circle asks the same points again)
         v = self.memo.get(key)
         if v is None:
             s = self.project(p)
@@ -1270,7 +1276,8 @@ class Sight:
                 o = self.occ
                 ray = model_ray(o.root, o.region, o.rv3d, (s[0], s[1]))
                 h = self.first(ray)                                 # (a 'mirror' hit has no id: Occluder.own says no)
-                v = h is None or h[0] >= ray.origin.distanceTo(p) - o.eps or any(o.own(L, h) for L in locks)
+                v = (h is None or h[0] >= ray.origin.distanceTo(p) - o.eps or any(o.own(L, h) for L in locks)
+                     or (h[2] is not None and h[2] in own))
             self.memo[key] = v
         return v
 
@@ -1278,8 +1285,10 @@ class Sight:
         """whether anchor `a` is seen (any lock of a curve through it counts as its own)"""
         if self.all:
             return True
-        locks = {id(L): L for c in self.by_anchor.get(a.id, ()) if (L := self.locks.get(c.id)) is not None}
-        return self._seen(a.pos, list(locks.values()))
+        cs = self.by_anchor.get(a.id, ())
+        locks = {id(L): L for c in cs if (L := self.locks.get(c.id)) is not None}
+        own = frozenset(t for c in cs for t in self.tubes_of.get(c.id, ()))
+        return self._seen(a.pos, list(locks.values()), own)
 
     def anchors(self, anchors):
         return [a for a in anchors if self.anchor(a)]
@@ -1298,7 +1307,8 @@ class Sight:
         n = nearest_on_screen(c, self.project, x, y)
         if n is not None:
             pts.append(n['point'])
-        return any(self._seen(p, locks) for p in pts)
+        own = frozenset(self.tubes_of.get(c.id, ()))
+        return any(self._seen(p, locks, own) for p in pts)
 
 
 def clear_caches():
