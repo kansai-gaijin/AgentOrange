@@ -402,6 +402,8 @@ only adds the root of each converted lock and the strands.
       reference's volume: a domed fringe, hair rising into a bun, a lock that hangs and curls.
     - Root Rise starts the curve on the head under the reference and eases it up to that depth. No point goes
       deeper than the head, so where the reference's hair is thin (a hairline, a part) the curve lies on the skin.
+      The curve gets an anchor where the rise ends, so it rises over that length and no further (without it,
+      By Tolerance kept no point there and a 1 % rise spread over 3 cm or more).
     - The reference can stay hidden while you draw (its eye off), so the curves show over the picture.
     - Draw each section's outer layer on the reference, about 0.8 % deep (3 mm on a life-size head), and
       the layer under it on the Head.

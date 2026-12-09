@@ -191,6 +191,36 @@ def riseShare(s, rise):
     return t * t * (3.0 - 2.0 * t)
 
 
+RISE_NEAR = (0.75, 1.5)                                             # a kept point this far along (in Root Rises) already ends it
+
+
+def riseAnchor(pts, fit, rise):
+    """the fit (fitPolyline's: clones of points of `pts`, in order) with an anchor where Root Rise ends: the first point
+    of the stroke `rise` or more along it, unless one the fit keeps lies about there already (RISE_NEAR) (ours, Hair from
+    Shapes 1.2.19). The fit works on the points on the surface, where the root's climb does not show, so its second
+    anchor could lie far past the rise: the curve then climbed from the head over that whole span (3 cm on a back drawn
+    with a 1.4 cm Root Rise), and Root Rise did not set how fast the hair leaves the head. A stroke no longer than the
+    rise keeps its fit"""
+    if rise <= 0 or len(pts) < 3 or len(fit) < 2:
+        return fit
+    along = [0.0]
+    for k in range(1, len(pts)):
+        along.append(along[k - 1] + pts[k].distanceTo(pts[k - 1]))
+    j = next((k for k in range(1, len(pts)) if along[k] >= rise), None)
+    if j is None or j >= len(pts) - 1:
+        return fit
+    at = []; i = 0                                                  # each kept point's index in pts (they come in order)
+    for p, _corner in fit:
+        while pts[i].x != p.x or pts[i].y != p.y or pts[i].z != p.z:
+            i += 1
+        at.append(i)
+    lo, hi = rise * RISE_NEAR[0], rise * RISE_NEAR[1]
+    if j in at or any(lo <= along[i] <= hi for i in at[1:]):
+        return fit                                                  # (kept already: a second one there is a doubled anchor)
+    n = next(m for m, i in enumerate(at) if i > j)
+    return fit[:n] + [(pts[j].clone(), False)] + fit[n:]
+
+
 def liftedAnchors(pts, normals, fit, lift, rise=0.0, gaps=None):
     """the points of `fit` (clones of `pts`, in order), `lift` off the surface along the smoothed normals; as they are with
     no lift or no hit, and in the air (strokePoint put those at the lifted height already). `rise` (Root Rise, model
@@ -267,6 +297,8 @@ def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=N
         fit = [(pts[i * k], False) for i in range(count)]
     else:
         fit = fitPolyline(pts, False, simplifyTol(simplify))
+        if rise > 0 and normals and (lift > 0 or gaps is not None):
+            fit = riseAnchor(pts, fit, rise)
     state = edit.DrawState()
     for q, (_p, corner) in zip(liftedAnchors(pts, normals, fit, lift, rise, gaps), fit):
         a = edit.addDrawPointAt(P, state, q, parent)

@@ -152,7 +152,11 @@ def _props(op):
     """the properties set on an operator call, short: "(mode='LIVE')" """
     try:
         ps = op.properties
-        got = [(k, getattr(ps, k), ps.bl_rna.properties[k].subtype) for k in ps.bl_rna.properties.keys() if k != 'rna_type' and ps.is_property_set(k)]
+        rna = ps.bl_rna.properties
+        # (a string's subtype alone, the paths: a length's, unit='LENGTH' without a subtype, is 65536 in Blender 5.3, no
+        # item of the enum, and reading it printed a warning)
+        got = [(k, getattr(ps, k), rna[k].subtype if rna[k].type == 'STRING' else '') for k in rna.keys()
+               if k != 'rna_type' and ps.is_property_set(k)]
     except Exception:
         return ''
     return short_props(got)

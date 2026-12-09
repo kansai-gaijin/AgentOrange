@@ -1017,8 +1017,11 @@ def is_slider(rna):
     """a filled bar only for a fraction of a closed range — the subtypes FACTOR and PERCENTAGE (Roundness, Bulge, a
     brush's strength or hardness, the conversion's Deviation...), where how much of the bar is full says something; a
     measure or a count (Radius, Rotation, Size, Segments, Density, the loop step, the guides' radii...) is a number
-    field, dragged or typed, as Quad Remesher's Quad Count: its soft_min / soft_max only bound a drag"""
-    return rna is not None and rna.type in ('FLOAT', 'INT') and rna.subtype in SLIDER_SUBTYPES
+    field, dragged or typed, as Quad Remesher's Quad Count: its soft_min / soft_max only bound a drag. A measure with
+    a unit is never one, and its subtype is not read: Blender 5.3 gives unit='LENGTH' without a subtype as 65536, no
+    item of the enum, and printed a warning each time the D menu drew a group's Loop Step"""
+    return (rna is not None and rna.type in ('FLOAT', 'INT') and rna.unit == 'NONE'
+            and rna.subtype in SLIDER_SUBTYPES)
 
 
 # ---- what an item needs to show its text whole (part 2b of the lot ux7: no text is ever cut with "…") ----
