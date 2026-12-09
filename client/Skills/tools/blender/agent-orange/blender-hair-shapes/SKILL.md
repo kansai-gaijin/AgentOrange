@@ -475,7 +475,8 @@ Then check it in detail:
 hs.to_cap(cap, "HairShapes")                  # every lock rooted on the cap
 hs.preview("HairShapes", on=False)            # tubes off (the hair ignores them, but they hide it)
 bpy.data.collections["HairShapes"].hide_render = True
-mat = hs.hair_material("M_Hair", ((0.0, root_rgb), (0.6, mid_rgb), (1.0, tip_rgb)))   # root 0 -> tip 1
+mat = hs.hair_material("M_Hair", colours=((0.0, rgb_a), (0.55, rgb_b)), by_streak=0.6, vary=0.1,  # strands
+                       gradient=((0.0, root_rgb, 0.5), (0.4, root_rgb, 0.0)))                     # root 0 -> tip 1
 main = hs.hair("Hair", material=mat, parent=head, cap=cap)
 loose = hs.strays("Strays", material=mat, parent=head, cap=cap)
 baby = hs.baby_hair("BabyHair", head, hairline, material=mat, cap=cap)
@@ -511,12 +512,35 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
     A fringe at 0.65 with shape 0.3 reads as comb teeth. Frizz and noise come after the clumps and fill
     their gaps: keep frizz under about 1 mm and noise under about 1.5 mm on hanging hair, and about
     half that on hair combed tight to a bun, or its sheen breaks up into a dark fuzz.
-- **Per-strand colour:** `hair_material(..., vary=0.25, alt=rgb, alt_share=0.5)`: each strand up to 25%
-  lighter or darker, and about half of them a second colour (still dark at the root). One colour
-  for every strand reads as a smooth surface. Direct colours on the hair BSDF come out much lighter
-  than the number: dark brown is about (0.05, 0.022, 0.012) at the tip, (0.002, 0.0015, 0.0015) at the root.
-- For Huang highlights in Cycles, pass `model="HUANG", reflection=0.48` to `hair_material`.
-  Reflection controls the primary highlight. Radial roughness and coat apply to the default Chiang model.
+- **Per-strand colour:** one colour on every strand reads as a smooth surface. Real and wig hair
+  mixes strands: look at the reference up close (crop it, enlarge it 4x) before choosing colours.
+  `hair_material` builds it in two layers, and the add-on's Hair Material panel edits both:
+  - `colours=((0.0, black), (0.5, violet))`: each strand draws a random number 0-1 and takes the colour
+    whose stretch it lands in (here half black, half violet). Strand by strand, the colours blend into
+    one at a distance. `by_streak` is the share of strands that take their streak's colour instead: the
+    strands made together (a Strand Layers first-layer copy and its copies, or a guide and its
+    children, stored as `hs_streak`), a few millimetres wide. `by_clump` is the share that take their
+    big clump's colour, over that: 1 makes whole clumps one colour, which reads as dyed stripes.
+    `vary=0.1`: each strand up to 10% lighter or darker. `seed`: another draw.
+  - `gradient=((0.0, rgb, cover), ...)` lies over the strand colours, 0 root to 1 tip. Cover (the stop's
+    alpha) is how much it hides them: `((0.0, dark, 0.5), (0.5, dark, 0.0))` darkens the roots and
+    keeps each strand's own colour below; cover 1 on every stop gives every strand that gradient.
+    `gradient_length=0.04` lays it over the first 4 cm from the root instead of each whole strand, so
+    a short fringe and a long lock change colour the same distance down (grown-out roots).
+  - The older `stops` (one colour, or a root-to-tip gradient) and `alt`/`alt_share` (a second colour
+    for a share of the strands) still work and become the same two layers.
+  - Direct colours on the hair BSDF come out much lighter than the number: dark brown is about
+    (0.05, 0.022, 0.012) at the tip, (0.002, 0.0015, 0.0015) at the root.
+- **Gloss:** `roughness` is along the strand: lower gives a narrower, brighter highlight. With
+  `model="HUANG"`, `reflection` sets the white primary highlight; too much washes dark dye grey.
+  Radial roughness and coat apply to the default Chiang model. A glossy wig fibre shows one crisp
+  pale band across each lock; matte hair shows a broad soft sheen.
+- **Changing an existing hair's material:** Shapes to Hair sets the material inside the modifier
+  stack, over the material slot, so a new slot material changes nothing. Use
+  `hs.use_material(hair, mat)`, or the Hair Material panel's field and New.
+- **A hair material from before 1.2.13** (or made by hand around a Principled Hair BSDF):
+  `hs.make_controllable(mat)` (the panel's Make Controllable) rebuilds it in place with the same
+  colours and gloss, so every hair that has it keeps it, now with the panel's settings.
 - **Colour:** for a colour change down a braid, choose gradient stops by where the change falls
   along that strand. A separate material per section is fine: put each section in its own shapes
   collection and call `hair()` once per collection.
@@ -661,6 +685,13 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   - Install the .zip from Preferences > Get Extensions > Install from Disk.
   - The sidebar (N) gets a Hair tab with tubes on and off, Hide (the shapes), Stack Sections, Convert Section (with its
     settings in the redo panel), Bake Guides, Bake Strands, Unbake, Follow Head and Export Groom.
+  - Its **Hair Material** panel edits the active hair's material (with no hair active, the one new hair gets):
+    the strand colours (a colour ramp: each strand picks a stop, the gap after a stop is its share), Streaks,
+    Clumps, Brightness, Seed, the Root to tip ramp (a stop's alpha is how much it covers) with Gradient length, and the
+    gloss (model, roughness, reflection...). New makes one, or a copy of the one shown, and puts it on the
+    active hair; Make Controllable rebuilds an older hair material with these settings, keeping its look.
+    Every setting is a node of the material (two colour ramps and three small node groups), so the Shader
+    Editor shows the same numbers.
   - Sections stack in their collection order, the first nearest the scalp.
   - One section is one hair object with one set of settings. So when a person brings in their own
     shapes as several objects (cards from a hair-card app, say), give each object its own section

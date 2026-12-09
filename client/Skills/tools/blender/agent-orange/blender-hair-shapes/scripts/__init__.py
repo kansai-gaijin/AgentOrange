@@ -12,6 +12,8 @@ the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
              Cards to Hair: imported hair cards, a section and hair each (a re-import keeps the hair)
   Bake       guides (comb them, the children stay live), strands (everything real), unbake
   Use        follow the head (cut-scenes in Blender), export a groom (.abc) for a game engine
+  Hair Material  the active hair's material (or the one new hair gets): strand colours each strand or clump picks
+             from, a root-to-tip gradient over them, gloss; New makes one (hs.hair_material)
 """
 import sys
 
@@ -700,6 +702,215 @@ class HS_OT_braid(_BraidProps, bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _mat_node(mat, name):
+    nt = mat.node_tree if mat is not None else None
+    return nt.nodes.get(name) if nt is not None else None
+
+
+def _group_prop(node, socket, **kw):
+    """A Hair Material setting that is an input of one of the material's node groups (hs.hair_material): the panel
+    and the Shader Editor show the same number."""
+    def get(self):
+        n = _mat_node(self.id_data, node)
+        return n.inputs[socket].default_value if n else 0.0
+
+    def set(self, v):
+        n = _mat_node(self.id_data, node)
+        if n:
+            n.inputs[socket].default_value = v
+    return FloatProperty(get=get, set=set, **kw)
+
+
+def _bsdf_prop(socket, **kw):
+    """A Hair Material setting that is an input of the material's Principled Hair BSDF; EEVEE's surface follows."""
+    def get(self):
+        n = _mat_node(self.id_data, hs.MAT_BSDF)
+        return hs.hair_input(n, socket).default_value if n else 0.0
+
+    def set(self, v):
+        n = _mat_node(self.id_data, hs.MAT_BSDF)
+        if n:
+            hs.hair_input(n, socket).default_value = v
+            hs.sync_eevee(self.id_data)
+    return FloatProperty(get=get, set=set, **{"min": 0.0, "max": 1.0, "subtype": "FACTOR", **kw})
+
+
+def _get_seed(self):
+    n = _mat_node(self.id_data, hs.MAT_PICK)
+    return int(round(n.inputs["Seed"].default_value)) if n else 0
+
+
+def _set_seed(self, v):
+    n = _mat_node(self.id_data, hs.MAT_PICK)
+    if n:
+        n.inputs["Seed"].default_value = float(v)
+
+
+MODELS = (("CHIANG", "Chiang", "Blender's default hair model, with Radial roughness and Coat", 0),
+          ("HUANG", "Huang", "Elliptical strands, with the highlights apart: Reflection sets the white one", 1))
+
+
+def _get_model(self):
+    n = _mat_node(self.id_data, hs.MAT_BSDF)
+    return 1 if n is not None and n.model == "HUANG" else 0
+
+
+def _set_model(self, v):
+    n = _mat_node(self.id_data, hs.MAT_BSDF)
+    if n:
+        n.model = MODELS[v][0]
+        hs.sync_eevee(self.id_data)
+
+
+class HS_HairMaterial(bpy.types.PropertyGroup):
+    """The Hair Material panel's settings: each reads and writes a node of a hs.hair_material() material."""
+    by_streak: _group_prop(hs.MAT_PICK, "Streaks", name="Streaks", min=0.0, max=1.0, subtype="FACTOR",
+                           description="Share of the strands that take their streak's colour instead of their own. A "
+                                       "streak is the strands made together (a Strand Layers first-layer copy and its "
+                                       "copies, or a guide and its children), a few mm wide: strand by strand the "
+                                       "colours blend into one at a distance, streaks show them, as in mixed wig fibres")
+    by_clump: _group_prop(hs.MAT_PICK, "Clumps", name="Clumps", min=0.0, max=1.0, subtype="FACTOR",
+                          description="Share of the strands that take their big clump's colour, over the streaks: 1 whole "
+                                      "clumps one colour, 0.2 some clumps darker or lighter. Hair without clumps: no change")
+    brightness: _group_prop(hs.MAT_SHADE, "Brightness", name="Brightness", min=0.0, max=1.0, soft_max=0.5, subtype="FACTOR",
+                            description="Each strand up to this share lighter or darker; one colour on every strand "
+                                        "reads as a smooth surface")
+    seed: IntProperty(name="Seed", min=0, get=_get_seed, set=_set_seed,
+                      description="Another draw of which strand (or clump) gets which colour")
+    gradient_length: _group_prop(hs.MAT_ALONG, "Length", name="Gradient length", min=0.0, soft_max=0.5, subtype="DISTANCE",
+                                 unit="LENGTH",
+                                 description="0: Root to tip spans each whole strand. Above 0 it spans this distance from "
+                                             "the root, so a short fringe and a long lock change colour the same "
+                                             "distance down (grown-out roots)")
+    model: EnumProperty(name="Model", items=MODELS, get=_get_model, set=_set_model)
+    roughness: _bsdf_prop("Roughness", name="Roughness",
+                          description="Along the strand: lower is glossier, a narrower and brighter highlight")
+    reflection: _bsdf_prop("Reflection", name="Reflection",
+                           description="The white highlight off the strand's surface: higher is glossier; too much "
+                                       "washes dark dye grey")
+    transmission: _bsdf_prop("Transmission", name="Transmission",
+                             description="Light through the strand, in its colour: the glow at the ends and edges "
+                                         "against a light behind")
+    secondary: _bsdf_prop("Secondary Reflection", name="Secondary",
+                          description="The coloured highlight, from light that goes into the strand and back out")
+    radial_roughness: _bsdf_prop("Radial Roughness", name="Radial roughness",
+                                 description="Across the strand: lower makes the highlights narrower glints")
+    coat: _bsdf_prop("Coat", name="Coat", description="A shiny coat on the first bounce, as on fur")
+    random_roughness: _bsdf_prop("Random Roughness", name="Random roughness",
+                                 description="Each strand's roughness varies by up to this share, so some shine more")
+    ior: _bsdf_prop("IOR", name="IOR", min=1.0, max=3.0, soft_max=2.0, subtype="NONE",
+                    description="How strongly the strand reflects at a glancing angle; hair is about 1.55")
+
+
+def _shown_material(context):
+    """The Hair Material panel's material: the active hair object's, else the one new hair gets."""
+    ob = context.active_object
+    if ob is not None and ob.type == "CURVES":
+        return ob, hs.hair_material_of(ob)
+    return None, context.scene.hs_material
+
+
+class HS_OT_new_material(bpy.types.Operator):
+    bl_idname = "hair_shapes.new_material"
+    bl_label = "New Hair Material"
+    bl_description = ("A hair material with the Hair Material settings (strand colours, root to tip, gloss): a copy of "
+                      "the one shown when it has them, else brown hair. It goes on the active hair, or new hair gets it")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        hair, cur = _shown_material(context)
+        if hs.is_hair_material(cur):
+            mat = cur.copy()
+        else:
+            name, i = "Hair", 1
+            while name in bpy.data.materials:
+                name, i = f"Hair.{i:03d}", i + 1
+            mat = hs.hair_material(name, **hs.HAIR_LOOK)
+        if hair is None:
+            context.scene.hs_material = mat
+        else:
+            hs.use_material(hair, mat)
+        return {"FINISHED"}
+
+
+class HS_OT_make_controllable(bpy.types.Operator):
+    bl_idname = "hair_shapes.make_controllable"
+    bl_label = "Make Controllable"
+    bl_description = ("Rebuilds this hair material with the Hair Material settings, keeping its colours and gloss; every "
+                      "hair that has it keeps it. Its other nodes are replaced (Ctrl+Z undoes)")
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        _hair, mat = _shown_material(context)
+        if hs.make_controllable(mat) is None:
+            self.report({"WARNING"}, f"{mat.name if mat else 'No material'}: no Principled Hair BSDF to start from")
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class HS_PT_material(bpy.types.Panel):
+    bl_label = "Hair Material"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Hair"
+
+    def draw(self, context):
+        lay = self.layout
+        hair, mat = _shown_material(context)
+        col = lay.column(align=True)
+        if hair is None:
+            col.label(text="New hair gets", icon="ADD")
+            col.template_ID(context.scene, "hs_material", new="hair_shapes.new_material")
+        else:
+            # Shapes to Hair sets the material inside the modifier stack, over the slot: change it there
+            col.label(text=hair.name, icon="OUTLINER_OB_CURVES")
+            row = col.row(align=True)
+            held = next(hs.material_inputs(hair), None)
+            if held is not None:
+                row.prop(held, "value", text="")
+            else:
+                row.prop(hair, "active_material", text="")
+            row.operator("hair_shapes.new_material", text="", icon="DUPLICATE" if mat is not None else "ADD")
+        if not hs.is_hair_material(mat):
+            if mat is not None and mat.node_tree and any(n.bl_idname == "ShaderNodeBsdfHairPrincipled" for n in mat.node_tree.nodes):
+                lay.operator("hair_shapes.make_controllable", icon="NODETREE")
+                lay.label(text="Keeps its look; its other nodes are replaced", icon="INFO")
+            else:
+                lay.label(text="New makes one with these settings" if mat is None else
+                          "Made another way: New makes one with these settings", icon="INFO")
+            return
+        p, nodes = mat.hs_hair, mat.node_tree.nodes
+        box = lay.box()
+        box.label(text="Strand colours")
+        box.template_color_ramp(nodes[hs.MAT_COLOURS], "color_ramp", expand=True)
+        box.label(text="Each strand takes one; a colour runs to the next stop", icon="INFO")
+        col = box.column(align=True)
+        col.prop(p, "by_streak", slider=True)
+        col.prop(p, "by_clump", slider=True)
+        col.prop(p, "brightness", slider=True)
+        col.prop(p, "seed")
+        box = lay.box()
+        box.label(text="Root to tip")
+        if hs.MAT_GRADIENT in nodes:
+            box.template_color_ramp(nodes[hs.MAT_GRADIENT], "color_ramp", expand=True)
+        box.label(text="Over the strand colours: a stop's alpha is how much it covers", icon="INFO")
+        box.prop(p, "gradient_length")
+        box = lay.box()
+        box.label(text="Gloss")
+        box.row().prop(p, "model", expand=True)
+        col = box.column(align=True)
+        col.prop(p, "roughness", slider=True)
+        if p.model == "HUANG":
+            col.prop(p, "reflection", slider=True)
+            col.prop(p, "transmission", slider=True)
+            col.prop(p, "secondary", slider=True)
+        else:
+            col.prop(p, "radial_roughness", slider=True)
+            col.prop(p, "coat", slider=True)
+        col.prop(p, "random_roughness", slider=True)
+        col.prop(p, "ior")
+
+
 class HS_PT_panel(bpy.types.Panel):
     bl_label = "Hair from Shapes"
     bl_space_type = "VIEW_3D"
@@ -761,7 +972,7 @@ class HS_PT_panel(bpy.types.Panel):
 
 CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_bun, HS_OT_braid,
-           HS_PT_panel)
+           HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_PT_panel, HS_PT_material)
 
 
 def register():
@@ -780,6 +991,7 @@ def register():
                                                             "A full head at 1 can crash Material Preview")
     for c in CLASSES:
         bpy.utils.register_class(c)
+    bpy.types.Material.hs_hair = PointerProperty(type=HS_HairMaterial)
     _shape_tools(True)
 
 
@@ -812,6 +1024,7 @@ def _shape_tools(on):
 
 def unregister():
     _shape_tools(False)
+    del bpy.types.Material.hs_hair
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
     del bpy.types.Scene.hs_shapes, bpy.types.Scene.hs_surface, bpy.types.Scene.hs_material, bpy.types.Scene.hs_viewport

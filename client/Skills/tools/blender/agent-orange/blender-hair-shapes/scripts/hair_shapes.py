@@ -26,7 +26,12 @@ Hair:
                                      (hair(fade=...))
   big_clumps(hair, size, factor, shape)  clumps of many strands about `size` across, gathering near the tips by
                                      default (thin_tips clump_amount: per-clump lengths)
-  hair_material(name, stops)         Principled Hair, one colour or a root-to-tip gradient, plus an EEVEE output
+  hair_material(name, colours, gradient, by_clump, ...)   Principled Hair: each strand (or clump) takes one of
+                                     the strand colours, a root-to-tip gradient lies over it, plus an EEVEE output;
+                                     the add-on's Hair Material panel edits it
+  use_material(hair, mat) / hair_material_of(hair)   a hair object's material: Shapes to Hair sets it inside the
+                                     modifier stack, over the material slot, so set it with use_material
+  make_controllable(mat)             an older hair material rebuilt in place as a hair_material(), same look
   eevee_branch(mat)                  gives an existing hair material its EEVEE output (EEVEE can't draw hair BSDFs)
 Make the shapes (shape_tools.py, as hs.shapes; the Hair Shapes tool, HairMesh by Riel, does the same by hand):
   shapes.project(head)               a Hair Shapes project on the head
@@ -85,7 +90,10 @@ except ImportError:  # imported or run as a plain script
 
 SHAPES = "HairShapes"
 CORE = "AO Shapes to Hair"
-CORE_VERSION = 3  # 2: mesh shapes rooted by crease or UV seam, smoothed and made denser; 3: one whole strand per root
+CORE_VERSION = 4  # 2: mesh shapes rooted by crease or UV seam, smoothed and made denser; 3: one whole strand per root;
+#                   4: each guide's hs_streak (its index), which children made from it keep
+STREAK_ATTR = "hs_streak"  # strands made together (a guide and its children, or a Strand Layers first-layer copy and its
+#                            copies): the hair material's Streaks give them one colour
 ASSETS = ("Duplicate Hair Curves", "Clump Hair Curves", "Trim Hair Curves", "Frizz Hair Curves", "Hair Curves Noise",
           "Curl Hair Curves", "Set Hair Curve Profile")
 
@@ -1377,8 +1385,19 @@ def core_group():
     setmat = N("GeometryNodeSetMaterial")
     L(clean.outputs[0], _in(setmat, "Geometry"))
     L(_out(gin, "Material"), _in(setmat, "Material"))
-    L(setmat.outputs[0], gout.inputs[0])
+    L(_store_streak(N, L, setmat.outputs[0]), gout.inputs[0])
     return ng
+
+
+def _store_streak(N, L, geo):
+    """Stores each curve's index as hs_streak: the copies made from it later keep it (Duplicate Elements and the
+    bundled Duplicate Hair Curves copy a curve's attributes), so the hair material can colour them together."""
+    store = N("GeometryNodeStoreNamedAttribute")
+    store.data_type, store.domain = "INT", "CURVE"
+    _in(store, "Name").default_value = STREAK_ATTR
+    L(geo, _in(store, "Geometry"))
+    L(N("GeometryNodeInputIndex").outputs[0], _in(store, "Value"))
+    return store.outputs[0]
 
 
 # ---------------------------------------------------------------- hair objects and detail
@@ -2218,7 +2237,7 @@ def tip_fade(ob, fade=0.2, tip=0.0):
 
 
 LAYERS = "HS Strand Layers"
-LAYERS_VERSION = 1
+LAYERS_VERSION = 2  # 2: each first-layer copy's hs_streak, which its second-layer copies keep
 
 
 def layers_group():
@@ -2229,7 +2248,8 @@ def layers_group():
     wandering clumps of finer wandering strands, from noise alone. The push fades in over the first
     Root Fade m from the root (Root Share of it at the root itself), so roots stay near the scalp, and
     Clumping fades it out towards the tips (1: tips meet their parent). Viewport: the share of Layer 2
-    copies shown in the viewport (renders get all)."""
+    copies shown in the viewport (renders get all). Each first-layer copy and its copies share an hs_streak,
+    which the hair material's Streaks colour together."""
     ng = bpy.data.node_groups.get(LAYERS)
     if ng is not None and ng.get("hs_version", 1) >= LAYERS_VERSION:
         return ng
@@ -2322,7 +2342,8 @@ def layers_group():
     L(_out(gin, "Layer 2"), _in(amount2, "False"))
     L(vp_amount, _in(amount2, "True"))
     first = layer(_out(gin, "Geometry"), _out(gin, "Layer 1"), _out(gin, "Wander 1"), 0)
-    second = layer(first, amount2.outputs[0], _out(gin, "Wander 2"), 7)
+    # a streak: a first-layer copy and its Layer 2 copies, wandering together a few millimetres wide
+    second = layer(_store_streak(N, L, first), amount2.outputs[0], _out(gin, "Wander 2"), 7)
     L(second, gout.inputs[0])
     return ng
 
@@ -2333,6 +2354,7 @@ def strand_layers(ob, layer1=7, wander1=0.012, layer2=10, wander2=0.004, wave=0.
     a groom breaks up, big wandering clumps of finer wandering strands (see layers_group()). It takes
     the place of Duplicate and Clump, which it turns off. Strands: guides x layer1 x layer2."""
     md = ob.modifiers.get("Strand Layers") or _modifier(ob, layers_group(), {}, name="Strand Layers")
+    md.node_group = layers_group()                                  # an older Strand Layers is rebuilt
     _set_inputs(md, {"Layer 1": layer1, "Wander 1": wander1, "Layer 2": layer2, "Wander 2": wander2, "Wave Length": wave,
                      "Root Fade": root_fade, "Root Share": root_share, "Clumping": clumping, "Viewport": viewport,
                      "Seed": seed})
@@ -2614,109 +2636,357 @@ def big_clumps(ob, size=0.006, factor=0.7, shape=0.8, along=0.6, seed=0, tip_spr
     return md
 
 
+# The Hair Material panel (the add-on) edits these nodes of a hair_material() material, found by name: two colour
+# ramps, and the inputs of three node groups
+MAT_COLOURS = "HS Strand Colours"
+MAT_GRADIENT = "HS Root to Tip"
+MAT_PICK = "HS Strand Pick"        # Seed, Streaks, Clumps -> which strand colour
+MAT_ALONG = "HS Along Strand"      # Length -> where on the Root to Tip ramp
+MAT_SHADE = "HS Shade"             # Brightness
+MAT_BSDF = "HS Hair BSDF"
+MAT_GROUPS_VERSION = 1
+# what the panel's New makes: brown strands, some lighter, darker at the roots, Huang highlights
+HAIR_LOOK = dict(colours=((0.0, (0.035, 0.016, 0.009)), (0.6, (0.06, 0.028, 0.015))),
+                 gradient=((0.0, (0.003, 0.002, 0.002), 0.8), (0.35, (0.003, 0.002, 0.002), 0.0)),
+                 by_streak=0.85, by_clump=0.1, vary=0.12, model="HUANG", roughness=0.2, reflection=0.4,
+                 random_roughness=0.35)
+
+
+def is_hair_material(mat):
+    """A material made by hair_material(), with the nodes the Hair Material panel edits."""
+    return mat is not None and mat.node_tree is not None and MAT_COLOURS in mat.node_tree.nodes
+
+
+class _Nodes:
+    """Builds shader nodes: n.math("ADD", a, 0.5, x, y) takes sockets or numbers for inputs."""
+    def __init__(self, nt):
+        self.nt = nt
+
+    def node(self, kind, x, y, name=None, label=None):
+        n = self.nt.nodes.new(kind)
+        n.location = (x, y)
+        if name:
+            n.name = name
+        if label:
+            n.label = label
+        return n
+
+    def put(self, sock, v):
+        if isinstance(v, (int, float)):
+            sock.default_value = v
+        else:
+            self.nt.links.new(v, sock)
+
+    def math(self, op, a, b, x, y, c=None):
+        m = self.node("ShaderNodeMath", x, y)
+        m.operation = op
+        for sock, v in zip(m.inputs, (a, b) if c is None else (a, b, c)):
+            self.put(sock, v)
+        return m.outputs[0]
+
+    def mix(self, data_type, fac, a, b, x, y, blend="MIX"):
+        m = self.node("ShaderNodeMix", x, y)
+        m.data_type = data_type
+        if data_type == "RGBA":
+            m.blend_type = blend
+        for sock, v in ((_in(m, "Factor"), fac), (_in(m, "A"), a), (_in(m, "B"), b)):
+            self.put(sock, v)
+        return _out(m, "Result")
+
+
+def _shader_group(name, inputs, outputs):
+    """A shader node group (rebuilt when older than MAT_GROUPS_VERSION): inputs (name, kind, default, min, max,
+    subtype, description), outputs (name, kind). Returns (group, _Nodes, group input node, group output node), or
+    (group, None, None, None) when it is already there."""
+    ng = bpy.data.node_groups.get(name)
+    if ng is not None and ng.get("hs_version", 1) >= MAT_GROUPS_VERSION:
+        return ng, None, None, None
+    if ng is not None:
+        ng.name = f"{name} (v{ng.get('hs_version', 1)})"
+    ng = bpy.data.node_groups.new(name, "ShaderNodeTree")
+    ng["hs_version"] = MAT_GROUPS_VERSION
+    for sname, kind, default, lo, hi, subtype, desc in inputs:
+        s = ng.interface.new_socket(sname, in_out="INPUT", socket_type=kind)
+        if kind == "NodeSocketFloat":
+            s.default_value, s.min_value, s.max_value, s.subtype = default, lo, hi, subtype
+        s.description = desc
+    for sname, kind in outputs:
+        ng.interface.new_socket(sname, in_out="OUTPUT", socket_type=kind)
+    n = _Nodes(ng)
+    return ng, n, n.node("NodeGroupInput", -1300, 0), n.node("NodeGroupOutput", 300, 0)
+
+
+def strand_pick_group():
+    """Which strand colour a strand takes, 0-1 (the Strand Colours ramp's input). Its own random draw; Streaks of
+    the strands take their streak's draw (hs_streak) instead, and Clumps of them their clump's (hs_clump). Hair
+    without the attribute reads 0 everywhere, and so does group 0: those strands keep their own draw."""
+    ng, n, gin, gout = _shader_group(MAT_PICK, (
+        ("Seed", "NodeSocketFloat", 0.0, 0.0, 1e6, "NONE", "Another draw of which strand gets which colour"),
+        ("Streaks", "NodeSocketFloat", 0.0, 0.0, 1.0, "FACTOR",
+         "Share of the strands that take their streak's colour (strands made together, a few mm wide)"),
+        ("Clumps", "NodeSocketFloat", 0.0, 0.0, 1.0, "FACTOR", "Share of the strands that take their big clump's colour"),
+    ), (("Pick", "NodeSocketFloat"),))
+    if n is None:
+        return ng
+    info = n.node("ShaderNodeHairInfo", -1300, 400)
+    rnd = info.outputs["Random"]
+
+    def draw(key, offset, y):
+        """A random number 0-1 for each value of key (a strand's, a group's), a new one for each seed."""
+        xy = n.node("ShaderNodeCombineXYZ", -700, y)
+        n.put(xy.inputs[0], key)
+        n.put(xy.inputs[1], n.math("ADD", _out(gin, "Seed"), offset, -900, y))
+        wn = n.node("ShaderNodeTexWhiteNoise", -500, y)
+        wn.noise_dimensions = "2D"
+        n.put(wn.inputs["Vector"], xy.outputs[0])
+        return wn.outputs["Value"]
+
+    def take(pick, attr, offset, share, y):
+        """The share of strands that take their group's draw instead of the one they have."""
+        a = n.node("ShaderNodeAttribute", -1300, y)
+        a.attribute_type, a.attribute_name = "GEOMETRY", attr
+        key = n.mix("FLOAT", n.math("LESS_THAN", a.outputs["Fac"], 0.5, -1100, y + 80), a.outputs["Fac"], rnd, -1100, y - 80)
+        takes = n.math("LESS_THAN", draw(rnd, offset + 0.1, y - 220), share, -300, y - 220)
+        return n.mix("FLOAT", takes, pick, draw(key, offset, y), -100, y)
+
+    pick = draw(rnd, 0.0, 300)
+    pick = take(pick, STREAK_ATTR, 0.6, _out(gin, "Streaks"), 0)
+    pick = take(pick, CLUMP_ATTR, 0.3, _out(gin, "Clumps"), -500)
+    n.put(gout.inputs["Pick"], pick)
+    return ng
+
+
+def along_strand_group():
+    """Where a point is on the Root to Tip ramp: its share of the strand (Intercept), or with Length above 0 its
+    distance from the root over Length, so strands of any length change colour the same distance down."""
+    ng, n, gin, gout = _shader_group(MAT_ALONG, (
+        ("Length", "NodeSocketFloat", 0.0, 0.0, 10.0, "DISTANCE",
+         "0: the ramp spans each whole strand. Above 0 it spans this distance from the root"),
+    ), (("Along", "NodeSocketFloat"),))
+    if n is None:
+        return ng
+    info = n.node("ShaderNodeHairInfo", -1300, 200)
+    length = _out(gin, "Length")
+    down = n.math("MULTIPLY", info.outputs["Intercept"],
+                  n.math("DIVIDE", info.outputs["Length"], n.math("MAXIMUM", length, 1e-5, -1100, -100), -900, 0), -700, 0)
+    n.put(gout.inputs["Along"], n.mix("FLOAT", n.math("GREATER_THAN", length, 0.0, -900, 200), info.outputs["Intercept"],
+                                      down, -400, 100))
+    return ng
+
+
+def shade_group():
+    """Each strand up to Brightness lighter or darker (its own random draw): one colour on every strand reads as a
+    smooth surface."""
+    ng, n, gin, gout = _shader_group(MAT_SHADE, (
+        ("Color", "NodeSocketColor", None, None, None, None, "The strand's colour"),
+        ("Brightness", "NodeSocketFloat", 0.0, 0.0, 1.0, "FACTOR", "Each strand up to this share lighter or darker"),
+    ), (("Color", "NodeSocketColor"),))
+    if n is None:
+        return ng
+    info = n.node("ShaderNodeHairInfo", -1300, 300)
+    xy = n.node("ShaderNodeCombineXYZ", -1100, 300)
+    n.put(xy.inputs[0], info.outputs["Random"])
+    xy.inputs[1].default_value = 0.75
+    wn = n.node("ShaderNodeTexWhiteNoise", -900, 300)
+    wn.noise_dimensions = "2D"
+    n.put(wn.inputs["Vector"], xy.outputs[0])
+    shade = n.math("MULTIPLY_ADD", n.math("MULTIPLY_ADD", wn.outputs["Value"], 2.0, -700, 300, c=-1.0),
+                   _out(gin, "Brightness"), -500, 200, c=1.0)
+    n.put(gout.inputs["Color"], n.mix("RGBA", 1.0, _out(gin, "Color"), shade, -200, 100, blend="MULTIPLY"))
+    return ng
+
+
 def hair_material(name, stops=((0.0, (0.012, 0.010, 0.010)),), roughness=0.3, radial_roughness=0.3, coat=0.0,
-                  vary=0.0, alt=None, alt_share=0.5, model="CHIANG", reflection=1.0):
-    """Principled Hair BSDF coloured directly. stops: (position 0 root .. 1 tip, linear RGB) pairs; one
-    stop is a flat colour, more make a root-to-tip gradient along each strand (Hair Info Intercept).
-    For a gradient that starts part way down a braid, put the change where it should be on that strand.
-    Per strand, so the hair doesn't read as one smooth surface: `vary` makes each strand up to that
-    share lighter or darker; `alt` (linear RGB) is a second colour that about `alt_share` of the strands
-    take instead of the last stop, still darkened at the root by the earlier stops (mixed brown, a few
-    lighter or redder strands through darker ones). With model="HUANG", reflection sets the
-    primary reflection lobe, which controls how strongly the highlights wash out dark dye."""
+                  vary=0.0, alt=None, alt_share=0.5, model="CHIANG", reflection=1.0, colours=None, gradient=None,
+                  by_streak=0.0, by_clump=0.0, gradient_length=0.0, seed=0, random_roughness=0.0):
+    """Principled Hair BSDF coloured directly (linear RGB), built from the nodes the add-on's Hair Material
+    panel edits. Each strand takes one of the strand colours, and a root-to-tip gradient lies over it.
+      colours: ((start, rgb), ...). Each strand draws a random number 0-1 and takes the colour whose stretch
+        it lands in: ((0.0, black), (0.55, violet)) makes 55% of the strands black and 45% violet. Strand by
+        strand the colours blend into one at a distance, so a mix shows through groups:
+      by_streak: the share of strands that take their streak's colour instead of their own: a streak is the
+        strands made together (hs_streak: a Strand Layers first-layer copy and its copies, or a guide and its
+        children), a few millimetres wide; 0.6 gives fine streaks of each colour, as in a wig of mixed fibres.
+      by_clump: the share that take their big clump's colour (hs_clump) instead, over the streaks: 1 whole
+        clumps one colour, 0.2 some clumps darker or lighter. Hair without streaks or clumps: each strand
+        on its own.
+      gradient: ((position, rgb, cover), ...) along each strand, 0 root to 1 tip. Cover (0-1, the stop's
+        alpha) is how much the stop hides the strand colour: ((0.0, dark, 0.8), (0.3, dark, 0.0)) darkens
+        the roots and fades out by 30% down; cover 1 on every stop gives every strand the same gradient.
+      gradient_length (m): 0 spreads the gradient over each whole strand; above 0 it spans that distance
+        from the root, so a short fringe and a long lock change colour the same distance down.
+      vary: each strand up to that share lighter or darker. seed: another draw of which strand gets which
+        colour.
+    Without `colours`, `stops` and `alt` work as before: one stop is a flat colour, more make a
+    root-to-tip gradient, and `alt` is a second colour about `alt_share` of the strands take instead of
+    the last stop, still dark at the root from the earlier stops (mixed brown, a few lighter or redder
+    strands through darker ones). Gloss: `roughness` along the strand (lower, sharper highlights); with
+    model="HUANG", `reflection` sets the primary highlight, which controls how strongly it washes out dark
+    dye; with the default CHIANG, radial_roughness and coat. `random_roughness`: each strand's roughness
+    varies by up to that share, so some strands glint (0.35-0.5 on a glossy wig: crisp lines, not one sheet)."""
     if model not in {"CHIANG", "HUANG"}:
         raise ValueError(f"Unknown Principled Hair model: {model}")
+    if colours is None:
+        colours = [(0.0, stops[-1][1])]
+        if alt is not None:
+            colours.append((min(max(1.0 - alt_share, 0.0), 1.0), alt))
+    if gradient is None:
+        # the earlier stops over the last one: cover 1, fading to none where the last stop is
+        gradient = [(p, c, 1.0) for p, c in stops[:-1]]
+        if gradient:
+            gradient.append((stops[-1][0], stops[-2][1], 0.0))
+    gradient = gradient or [(0.0, (0.0, 0.0, 0.0), 0.0)]
     mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     nt = mat.node_tree
     nt.nodes.clear()
-    N, L = nt.nodes.new, nt.links.new
-    out = N("ShaderNodeOutputMaterial")
-    h = N("ShaderNodeBsdfHairPrincipled")
+    n = _Nodes(nt)
+
+    def group(name, ng, x, y, vals):
+        g = n.node("ShaderNodeGroup", x, y, name, name[3:])
+        g.node_tree = ng
+        for k, v in vals.items():
+            g.inputs[k].default_value = v
+        return g
+
+    def ramp(name, pts, interpolation, x, y, label):
+        r = n.node("ShaderNodeValToRGB", x, y, name, label)
+        r.color_ramp.interpolation = interpolation
+        els = r.color_ramp.elements
+        els.remove(els[1])
+        els[0].position, els[0].color = pts[0][0], (*pts[0][1], pts[0][2])
+        for pos, rgb, a in pts[1:]:
+            els.new(pos).color = (*rgb, a)
+        return r
+
+    pick = group(MAT_PICK, strand_pick_group(), -1000, 300, {"Seed": float(seed), "Streaks": by_streak, "Clumps": by_clump})
+    strand = ramp(MAT_COLOURS, [(p, c, 1.0) for p, c in colours], "CONSTANT", -750, 300, "Strand Colours")
+    n.put(strand.inputs[0], pick.outputs["Pick"])
+    along = group(MAT_ALONG, along_strand_group(), -1000, -50, {"Length": gradient_length})
+    grad = ramp(MAT_GRADIENT, gradient, "LINEAR", -750, -50, "Root to Tip")
+    n.put(grad.inputs[0], along.outputs["Along"])
+    col = n.mix("RGBA", grad.outputs["Alpha"], strand.outputs["Color"], grad.outputs["Color"], -450, 150)
+    shade = group(MAT_SHADE, shade_group(), -250, 150, {"Brightness": vary})
+    n.put(shade.inputs["Color"], col)
+    h = n.node("ShaderNodeBsdfHairPrincipled", 0, 150, MAT_BSDF, "Hair BSDF")
     h.model, h.parametrization = model, "COLOR"
-    h.inputs["Roughness"].default_value = roughness
-    if model == "HUANG":
-        h.inputs["Reflection"].default_value = reflection
-    else:
-        h.inputs["Radial Roughness"].default_value = radial_roughness
-        h.inputs["Coat"].default_value = coat
-    info = N("ShaderNodeHairInfo")
-    if len(stops) == 1:
-        col = None
-        h.inputs["Color"].default_value = (*stops[0][1], 1.0)
-    else:
-        ramp = N("ShaderNodeValToRGB")
-        els = ramp.color_ramp.elements
-        els[0].position, els[0].color = stops[0][0], (*stops[0][1], 1.0)
-        els[1].position, els[1].color = stops[1][0], (*stops[1][1], 1.0)
-        for pos, c in stops[2:]:
-            e = els.new(pos)
-            e.color = (*c, 1.0)
-        L(info.outputs["Intercept"], ramp.inputs[0])
-        col = ramp.outputs[0]
-    if alt is not None:
-        # which strands take alt: a soft step on the strand's random number
-        pick = N("ShaderNodeMapRange")
-        pick.interpolation_type = "SMOOTHSTEP"
-        L(info.outputs["Random"], pick.inputs["Value"])
-        pick.inputs["From Min"].default_value = 1.0 - alt_share - 0.05
-        pick.inputs["From Max"].default_value = 1.0 - alt_share + 0.05
-        fac = pick.outputs["Result"]
-        if col is not None and len(stops) > 1:
-            # alt grows in where the gradient reaches its last colour, so roots stay dark
-            grow = N("ShaderNodeMapRange")
-            L(info.outputs["Intercept"], grow.inputs["Value"])
-            grow.inputs["From Min"].default_value = stops[0][0]
-            grow.inputs["From Max"].default_value = max(stops[-2][0], stops[0][0] + 0.01)
-            both = N("ShaderNodeMath")
-            both.operation = "MULTIPLY"
-            L(fac, both.inputs[0])
-            L(grow.outputs["Result"], both.inputs[1])
-            fac = both.outputs[0]
-        mix = N("ShaderNodeMix")
-        mix.data_type = "RGBA"
-        L(fac, _in(mix, "Factor"))
-        if col is not None:
-            L(col, _in(mix, "A"))
-        else:
-            _in(mix, "A").default_value = (*stops[0][1], 1.0)
-        _in(mix, "B").default_value = (*alt, 1.0)
-        col = _out(mix, "Result")
-    if vary > 0:
-        shade = N("ShaderNodeMapRange")
-        shade.inputs["To Min"].default_value = 1.0 - vary
-        shade.inputs["To Max"].default_value = 1.0 + vary
-        mul = N("ShaderNodeMix")
-        mul.data_type, mul.blend_type = "RGBA", "MULTIPLY"
-        _in(mul, "Factor").default_value = 1.0
-        if col is not None:
-            L(col, _in(mul, "A"))
-        else:
-            _in(mul, "A").default_value = (*stops[0][1], 1.0)
-        # a second random number, so how light a strand is doesn't follow which colour it took
-        rnd = N("ShaderNodeMath")
-        rnd.operation = "FRACT"
-        times = N("ShaderNodeMath")
-        times.operation = "MULTIPLY"
-        L(info.outputs["Random"], times.inputs[0])
-        times.inputs[1].default_value = 7.31
-        L(times.outputs[0], rnd.inputs[0])
-        L(rnd.outputs[0], shade.inputs["Value"])
-        L(shade.outputs["Result"], _in(mul, "B"))
-        col = _out(mul, "Result")
-    if col is not None:
-        L(col, h.inputs["Color"])
-    L(h.outputs[0], out.inputs["Surface"])
-    eevee_branch(mat, variation=0.0 if vary > 0 else 0.15)
+    # all of them, so switching the model in the panel keeps the values passed here
+    for sock, v in (("Roughness", roughness), ("Reflection", reflection), ("Radial Roughness", radial_roughness),
+                    ("Coat", coat), ("Random Roughness", random_roughness)):
+        hair_input(h, sock).default_value = v
+    n.put(h.inputs["Color"], shade.outputs["Color"])
+    out = n.node("ShaderNodeOutputMaterial", 300, 150)
+    n.put(out.inputs["Surface"], h.outputs[0])
+    eevee_branch(mat)
     return mat
 
 
-def eevee_branch(mat, translucency=0.2, variation=0.15):
+def make_controllable(mat):
+    """Rebuilds a hair material made another way (an add-on before 1.2.13, or by hand, with a Principled Hair BSDF)
+    as a hair_material() in place, so every hair that has it keeps it: the same model and gloss, and its colour (a
+    flat colour, or a colour ramp along the strand, the older alt colour and brightness variation as hair_material's
+    own). Other nodes are replaced. Returns the material, or None when it has no Principled Hair BSDF."""
+    nodes = mat.node_tree.nodes if mat is not None and mat.node_tree is not None else ()
+    h = next((n for n in nodes if n.bl_idname == "ShaderNodeBsdfHairPrincipled"), None)
+    if h is None:
+        return None
+    kw = {"model": h.model, "roughness": h.inputs["Roughness"].default_value,
+          "reflection": hair_input(h, "Reflection").default_value, "coat": hair_input(h, "Coat").default_value,
+          "radial_roughness": hair_input(h, "Radial Roughness").default_value}
+    others = {s: hair_input(h, s).default_value for s in ("IOR", "Random Roughness", "Transmission", "Secondary Reflection",
+                                                           "Aspect Ratio", "Offset")}
+    # the colour, back from the BSDF: the older hair_material's multiply (brightness), alt mix, then its ramp
+    stops, sock = None, h.inputs["Color"]
+    while sock.is_linked:
+        n = sock.links[0].from_node
+        if n.bl_idname == "ShaderNodeValToRGB":
+            stops = [(e.position, tuple(e.color[:3])) for e in n.color_ramp.elements]
+            break
+        if n.bl_idname != "ShaderNodeMix" or n.data_type != "RGBA":
+            break
+        b = _in(n, "B")
+        if n.blend_type == "MULTIPLY" and b.is_linked and b.links[0].from_node.bl_idname == "ShaderNodeMapRange":
+            kw["vary"] = b.links[0].from_node.inputs["To Max"].default_value - 1.0
+        elif n.blend_type == "MIX" and not b.is_linked:
+            kw["alt"] = tuple(b.default_value[:3])
+            f = _in(n, "Factor")
+            pick = f.links[0].from_node if f.is_linked else None
+            if pick is not None and pick.bl_idname == "ShaderNodeMath" and pick.inputs[0].is_linked:
+                pick = pick.inputs[0].links[0].from_node
+            if pick is not None and pick.bl_idname == "ShaderNodeMapRange":
+                kw["alt_share"] = 1.0 - pick.inputs["From Min"].default_value - 0.05
+        a = _in(n, "A")
+        if not a.is_linked:
+            stops = [(0.0, tuple(a.default_value[:3]))]
+            break
+        sock = a
+    if stops is None:
+        stops = [(0.0, tuple(sock.default_value[:3]))]
+    hair_material(mat.name, stops=stops, **kw)
+    h = mat.node_tree.nodes[MAT_BSDF]
+    for s, v in others.items():
+        hair_input(h, s).default_value = v
+    sync_eevee(mat)
+    return mat
+
+
+def material_inputs(ob):
+    """The Material inputs of a hair object's modifiers (Shapes to Hair's)."""
+    for md in ob.modifiers:
+        if md.type == "NODES" and md.node_group is not None:
+            for it in md.node_group.interface.items_tree:
+                if getattr(it, "in_out", "") == "INPUT" and getattr(it, "socket_type", "") == "NodeSocketMaterial":
+                    yield getattr(md.properties.inputs, it.identifier)
+
+
+def hair_material_of(ob):
+    """The material a hair object renders with: its Shapes to Hair's Material input, which sets the material inside
+    the modifier stack, over the material slot; else its active slot's."""
+    return next((m.value for m in material_inputs(ob) if m.value is not None), None) or ob.active_material
+
+
+def use_material(ob, mat):
+    """Puts a material on a hair object: in its Shapes to Hair (what renders) and its first material slot."""
+    for m in material_inputs(ob):
+        m.value = mat
+    if ob.data.materials:
+        ob.data.materials[0] = mat
+    else:
+        ob.data.materials.append(mat)
+
+
+def hair_input(node, name):
+    """A Principled Hair BSDF input by name, also one the current model doesn't use (node.inputs[name] only finds
+    those it does)."""
+    return next(s for s in node.inputs if s.name == name)
+
+
+def sync_eevee(mat):
+    """The EEVEE surface (eevee_branch) takes the hair BSDF's gloss: roughness, IOR, coat (Chiang) and the
+    primary highlight (Huang's Reflection as specular). The Hair Material panel calls it on every change."""
+    nodes = mat.node_tree.nodes
+    hair = next((n for n in nodes if n.bl_idname == "ShaderNodeBsdfHairPrincipled"), None)
+    pb = nodes.get("EEVEE Surface")
+    if hair is None or pb is None:
+        return
+    # the hair BSDF's roughness is along the strand; on a round strand a little more reads the same
+    pb.inputs["Roughness"].default_value = min(1.0, hair.inputs["Roughness"].default_value + 0.12)
+    pb.inputs["IOR"].default_value = hair.inputs["IOR"].default_value
+    huang = hair.model == "HUANG"
+    pb.inputs["Coat Weight"].default_value = 0.0 if huang else hair_input(hair, "Coat").default_value
+    pb.inputs["Specular IOR Level"].default_value = 0.5 * (hair_input(hair, "Reflection").default_value if huang else 1.0)
+
+
+def eevee_branch(mat, translucency=0.2, variation=None):
     """EEVEE doesn't render the hair BSDFs (Principled Hair BSDF and Hair BSDF are Cycles only), so a hair
     material gets two outputs: the hair BSDF goes to a Cycles-only output, and an EEVEE-only output gets a
     Principled BSDF in the same colour (a 0.0-1.0 colour ramp along the strand carries over) mixed with a little
     Translucent BSDF for light through the strands, each strand a touch lighter or darker (Curves Info
-    Random), and the strand's own thickness as the material thickness so light passes through a hair, not
-    the whole head. Works on an existing hair material too; running it again replaces its EEVEE nodes."""
+    Random; `variation` 0.15, none on a hair_material(), whose Brightness does it for both engines), and the
+    strand's own thickness as the material thickness so light passes through a hair, not the whole head.
+    Its gloss follows the hair BSDF (sync_eevee). Works on an existing hair material too; running it again
+    replaces its EEVEE nodes."""
+    if variation is None:
+        variation = 0.0 if is_hair_material(mat) else 0.15
     nt = mat.node_tree
     hair = next((n for n in nt.nodes if n.bl_idname == "ShaderNodeBsdfHairPrincipled"), None)
     if hair is None:
@@ -2748,11 +3018,6 @@ def eevee_branch(mat, translucency=0.2, variation=0.15):
     L(vary.outputs["Result"], _in(col, "B"))
     pb = node("ShaderNodeBsdfPrincipled", "Surface")
     L(_out(col, "Result"), pb.inputs["Base Color"])
-    # the hair BSDF's roughness is along the strand; on a round strand a little more reads the same
-    pb.inputs["Roughness"].default_value = min(1.0, hair.inputs["Roughness"].default_value + 0.12)
-    pb.inputs["IOR"].default_value = hair.inputs["IOR"].default_value
-    if hair.model == "CHIANG":
-        pb.inputs["Coat Weight"].default_value = hair.inputs["Coat"].default_value
     tr = node("ShaderNodeBsdfTranslucent", "Through")
     L(_out(col, "Result"), tr.inputs["Color"])
     mix = node("ShaderNodeMixShader", "Mix")
@@ -2765,6 +3030,7 @@ def eevee_branch(mat, translucency=0.2, variation=0.15):
     L(info.outputs["Thickness"], out.inputs["Thickness"])
     mat.thickness_mode = "SPHERE"
     mat.surface_render_method = "DITHERED"
+    sync_eevee(mat)
     return mat
 
 
