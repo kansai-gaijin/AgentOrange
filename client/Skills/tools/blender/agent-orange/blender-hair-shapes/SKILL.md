@@ -63,6 +63,18 @@ print(hs.measure(cam))
   - Numbers and side-by-side renders miss whole shapes. A side lock hanging over the cheek instead of
     just in front of the ear, or one wide sheet where the reference has a few thin locks, is plain
     when the two lie on top of each other.
+- **By hand: Reference Views** (the top of the Hair tab) when the pictures were made from fixed cameras
+  round this head, e.g. square renders of the bald head given to an image generator that keeps the framing.
+  - The cameras it makes: Lens 85 mm on a 36 mm sensor, level with the head's centre and aimed at it, far
+    enough back that 0.56 m across fills the picture there. The centre is half way across the skull from
+    front to back, 17 cm under the top of the head. The angles go round her left: front 0, 45, left 90,
+    back 180, right -90.
+  - **Load Reference Views**: pick the pictures together in the file browser. Their names say the view
+    (front, back, left, right, 45 or a three-quarter, or degrees).
+  - Each picture goes on its own camera, placed where it was taken. **Look Through** one (the list under the
+    button) to see the picture over the view; it turns the viewport overlays on, since the picture is one.
+  - Opacity and Picture in Front set how it shows. Lens and Frame move every camera, for pictures made
+    another way.
 
 ## 2. Make the hair cap first
 Three rules hold for every hairstyle:

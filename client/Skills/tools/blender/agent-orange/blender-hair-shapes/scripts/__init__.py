@@ -1,6 +1,8 @@
 """Hair from Shapes (GPL-3.0-or-later), as a Blender add-on: the same library agents call (hair_shapes.py), as buttons in
 the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
 
+  Reference Views  pictures of the style from cameras round the head (front, 45, left, back), on those cameras
+             over the view, lined up with the head: draw against them, check from the same spots
   Hair cap   the scalp the hair roots on, never rendered: + (Make Hair Cap) finds a hairline from the ears;
              Fit Hair Cap (shrinkwrap icon) puts a cap made for another head (a MetaHuman groom scalp) on this one
   Hair Shapes  draw locks on the head (curves, walls, crowns: HairMesh by Riel, a port of Stylized HairMesh
@@ -30,6 +32,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, Po
 from bpy_extras.io_utils import ExportHelper
 
 from . import hair_shapes as hs
+from . import ref_views
 
 # The ends (Convert Section, Strands from Hair Shapes): Trim cuts each strand by a random 0..Trim; Thin Tips
 # (hs.thin_tips) by a random share of its length, most of them a little, and each clump by its own share; Tip Fade
@@ -1077,6 +1080,7 @@ def register():
     bpy.types.Scene.hs_viewport = FloatProperty(name="Viewport", default=0.1, min=0.0, max=1.0, update=_viewport_share,
                                                 description="Share of the hair shown in the viewport (renders get all). "
                                                             "A full head at 1 can crash Material Preview")
+    ref_views.register()  # first: its panel tops the Hair tab (the pictures come before the drawing)
     for c in CLASSES:
         bpy.utils.register_class(c)
     bpy.types.Material.hs_hair = PointerProperty(type=HS_HairMaterial)
@@ -1115,5 +1119,6 @@ def unregister():
     del bpy.types.Material.hs_hair
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
+    ref_views.unregister()
     del bpy.types.Scene.hs_shapes, bpy.types.Scene.hs_surface, bpy.types.Scene.hs_material, bpy.types.Scene.hs_viewport
     del bpy.types.Scene.hs_cap
