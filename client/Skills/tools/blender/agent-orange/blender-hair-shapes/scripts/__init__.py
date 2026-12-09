@@ -6,7 +6,8 @@ the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
   Hair cap   the scalp the hair roots on, never rendered: + (Make Hair Cap) finds a hairline from the ears;
              Fit Hair Cap (shrinkwrap icon) puts a cap made for another head (a MetaHuman groom scalp) on this one
   Hair Shapes  draw locks on the head (curves, walls, crowns: HairMesh by Riel, a port of Stylized HairMesh
-             Creator by catarackta), then strands on every converted group
+             Creator by catarackta), or on a mesh of the hairstyle (Freehand, Project On Reference), then
+             strands on every converted group
   Braids     a three-strand braid along a drawn curve, or a braided bun where the 3D cursor is, each a section
              with live strands
   Shapes     tubes on or off, stack the sections (the collection's children, the first nearest the scalp)

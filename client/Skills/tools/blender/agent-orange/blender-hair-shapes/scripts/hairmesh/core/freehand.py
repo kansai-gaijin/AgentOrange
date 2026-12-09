@@ -16,6 +16,12 @@ stroke runs from side to side), so the fit works on the points ON the surface an
 normals averaged over the stroke around it, in a window that grows with the lift. Root Rise eases the lift in from the
 stroke's first point, so the root of the drawn hair sits on the head and the hair rises off it.
 
+Project On Reference (ours, Hair from Shapes 1.2.17): the stroke lands on a reference mesh of the hairstyle (a sculpt, a
+generated model) and goes the Distance UNDER its surface (the hits give the normal turned into the hair). Each point
+also knows how far the head lies under it (`gap_of`, Stroke.gaps): Root Rise then starts the curve on the head and eases it
+up to that depth, and no point goes deeper than the head's surface where the reference's hair is thinner than the
+Distance (a hairline, a part).
+
 The filter: a screen sample counts when it lies MIN_PX pixels or more from the last one that counted. The press counts,
 the release is one more sample. Fingers shake by a pixel or two and fitPolyline keeps every turn over 50 degrees as a
 corner, so samples a pixel apart would turn the shake into corners; six pixels apart it takes a real turn."""
@@ -58,6 +64,7 @@ class Stroke:
     lastN: Vec3 | None = None
     lastS: float = 0.0
     length: float = 0.0
+    gaps: list = field(default_factory=list)                        # (Project On Reference) how far the head lies under each point, None off it
 
 
 def farEnough(stroke, x, y, min_px=MIN_PX):
@@ -86,7 +93,7 @@ def landing(ray, hits):
     return best
 
 
-def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False):
+def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None):
     """where the ray lands: the nearest of `hits`, and that is the last hit, with its normal, or back along the ray where
     the surface gives none (the meshes); else in the air, with no normal: the plane facing the view through the last hit
     as the lift will lift it (Stroke), or through the pivot before any hit. Appended to the stroke and returned; None
@@ -94,7 +101,9 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False):
     `jump` (> 0, model units; ours): a hit more than that behind the plane through the last hit is no hit (an edge the
     stroke went past), and once in the air one more than that in front of it neither (see JUMP).
     `hang` (ours: Alt held while drawing): no hit at all, the point is in the air — a lock hanging past the jaw, which the
-    surface behind it (the neck, a shoulder) would otherwise catch."""
+    surface behind it (the neck, a shoulder) would otherwise catch.
+    `gap_of` (ours, Project On Reference): gap_of(point, normal) -> how far the head lies under a point that landed, or None;
+    kept in stroke.gaps (None in the air)."""
     h = None if hang else landing(ray, hits)
     if h is not None and jump > 0 and stroke.last is not None:
         q = edit.planeHit(ray, stroke.last, cam_dir)
@@ -120,6 +129,8 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False):
         if n is not None:
             stroke.last = p.clone(); stroke.lastN = n.clone(); stroke.lastS = stroke.length
         stroke.pts.append(p); stroke.normals.append(n)
+        if gap_of is not None:
+            stroke.gaps.append(gap_of(p, n) if n is not None else None)
         stroke.air = n is None
     return p
 
@@ -180,12 +191,16 @@ def riseShare(s, rise):
     return t * t * (3.0 - 2.0 * t)
 
 
-def liftedAnchors(pts, normals, fit, lift, rise=0.0):
+def liftedAnchors(pts, normals, fit, lift, rise=0.0, gaps=None):
     """the points of `fit` (clones of `pts`, in order), `lift` off the surface along the smoothed normals; as they are with
     no lift or no hit, and in the air (strokePoint put those at the lifted height already). `rise` (Root Rise, model
     units): the lift grows from nothing at the stroke's first point to all of it that far along the stroke, so its root
-    sits on the head as a hair's does"""
-    ns = filledNormals(normals) if lift > 0 and normals else None
+    sits on the head as a hair's does.
+    `gaps` (Project On Reference: how far the head lies under each point, along its normal into the hair; None off the
+    head): the move along the normal starts at the head with Root Rise (the gap at the first point) and eases to `lift`
+    under the reference, and never passes the head (a point over thin hair stops on the skin)"""
+    ref = gaps is not None and len(gaps) == len(pts)
+    ns = filledNormals(normals) if (lift > 0 or (ref and rise > 0)) and normals else None
     if ns is None:
         return [p for p, _corner in fit]
     along = [0.0]
@@ -198,22 +213,29 @@ def liftedAnchors(pts, normals, fit, lift, rise=0.0):
         if normals[i] is None:
             out.append(p)
             continue
-        out.append(lifted(p, smoothNormal(pts, ns, along, i, lift * NORMAL_SPAN), lift * riseShare(along[i], rise)))
+        amount = lift * riseShare(along[i], rise)
+        g = gaps[i] if ref else None
+        if g is not None:
+            if rise > 0:
+                amount = g + (lift - g) * riseShare(along[i], rise)  # (from the head under the root up to the depth)
+            amount = min(amount, g)                                 # (no deeper than the head's surface)
+        out.append(lifted(p, smoothNormal(pts, ns, along, i, max(lift, 1e-9) * NORMAL_SPAN), amount))
     return out
 
 
-def evenStroke(pts, normals, n):
-    """(points, normals, k): the stroke redrawn with (n - 1) * k + 1 points evenly spaced along its length, so that every
+def evenStroke(pts, normals, n, gaps=None):
+    """(points, normals, k, gaps): the stroke redrawn with (n - 1) * k + 1 points evenly spaced along its length, so that every
     k-th of them is one of n anchors spread evenly over it (Simplify By Count, lot 1.4b); k keeps at least the stroke's
     own density, for the lift's smoothing of the normals. The points lie on the stroke's segments; a normal is the
-    blend of its segment's two (one of them alone when the other is missing: off the head)"""
+    blend of its segment's two (one of them alone when the other is missing: off the head); a gap (Project On Reference)
+    the same way, None without `gaps`"""
     k = max(1, math.ceil((len(pts) - 1) / (n - 1)))
     m = (n - 1) * k + 1
     along = [0.0]
     for i in range(1, len(pts)):
         along.append(along[i - 1] + pts[i].distanceTo(pts[i - 1]))
     tot = along[-1]
-    out, ns = [], []
+    out, ns, gs = [], [], []
     j = 0
     for q in range(m):
         d = tot * q / (m - 1)
@@ -225,24 +247,28 @@ def evenStroke(pts, normals, n):
         if normals:
             a, b = normals[j], normals[j + 1]
             ns.append(None if a is None and b is None else b.clone() if a is None else a.clone() if b is None or t == 0 else a.clone().lerp(b, t).normalize())
-    return out, (ns if normals else None), k
+        if gaps:
+            a, b = gaps[j], gaps[j + 1]
+            gs.append(None if a is None and b is None else b if a is None else a if b is None else a + (b - a) * t)
+    return out, (ns if normals else None), k, (gs if gaps else None)
 
 
 def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=None, lift: float = 0, count: int = 0,
-                rise: float = 0):
+                rise: float = 0, gaps=None):
     """the stroke as one open curve in `parent`, the way a drawing ends (addDrawPointAt, finishDrawing), or None with
     nothing touched: the fit over the points on the surface, then the lift; a corner of the fit is smoothness 0, and every
     anchor with `sharp` (New Anchors). `count` (Simplify By Count, ours): 2 or more, that many anchors spread evenly
-    along the stroke, no corner kept apart; 0, By Tolerance (`simplify`). `rise` (Root Rise, ours): see liftedAnchors"""
+    along the stroke, no corner kept apart; 0, By Tolerance (`simplify`). `rise` (Root Rise, ours) and `gaps` (Project On
+    Reference, ours): see liftedAnchors"""
     if not pts or not isLine(pts):
         return None
     if count >= 2:
-        pts, normals, k = evenStroke(pts, normals, count)
+        pts, normals, k, gaps = evenStroke(pts, normals, count, gaps)
         fit = [(pts[i * k], False) for i in range(count)]
     else:
         fit = fitPolyline(pts, False, simplifyTol(simplify))
     state = edit.DrawState()
-    for q, (_p, corner) in zip(liftedAnchors(pts, normals, fit, lift, rise), fit):
+    for q, (_p, corner) in zip(liftedAnchors(pts, normals, fit, lift, rise, gaps), fit):
         a = edit.addDrawPointAt(P, state, q, parent)
         if corner or sharp:
             a.smooth = 0

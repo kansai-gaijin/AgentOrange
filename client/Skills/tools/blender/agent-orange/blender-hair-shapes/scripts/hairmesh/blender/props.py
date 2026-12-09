@@ -3,7 +3,7 @@
 """The tool's state, kept on the Scene (so it is saved with the .blend and takes part in undo): the active sub-tool
 and, from step 3.3 on, the selection (ids of the model, never Blender objects)."""
 import bpy
-from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import PropertyGroup
 
 from ..core import groups as G
@@ -638,6 +638,18 @@ def sync_rows(hm, P):
             hm.xrows.add().xid = xid
 
 
+def _warm_reference(self, context):
+    """the reference just picked: its BVH tree built now, so the first stroke does not wait for it"""
+    ob = self.draw_reference
+    if ob is not None and ob.type == 'MESH':
+        try:
+            from . import pick
+            pick.reference_bvh(ob)
+        except Exception:
+            from . import errorlog
+            errorlog.record('props: the reference mesh for Project On Reference')
+
+
 class HairMeshSceneProps(PropertyGroup):
     subtool: EnumProperty(name='Sub-tool', items=SUBTOOLS, default='SELECT', update=_leave_pencil, get_transform=_known_subtool)
     cut_mode: EnumProperty(name='Scissors', items=CUT_MODES, default='CURVE', update=_redraw)   # (switched by hairmesh.set_cut_mode: the NURBS mode may start on the selected wall)
@@ -650,10 +662,14 @@ class HairMeshSceneProps(PropertyGroup):
         ('ANCHORS', 'Anchors', 'Place the anchors one click at a time', 0), ('FREEHAND', 'Freehand', 'Drag a stroke: it becomes one curve when the button is released', 1),
         ('LOCK', 'Lock', 'Draw a flat lock: the curve is its middle line, the circle at the cursor its width', 2)), default='ANCHORS', update=_draw_mode_changed)   # (1.0.2: S.drawMode 'lock', 11364; the redraw arms the width circle: brush._arm)
     draw_project: EnumProperty(name='Project On', description='Set what a stroke lands on', items=(
-        ('SURFACE', 'Surface', 'Land on what is nearest to the camera, the head or a mesh: add a layer over the hair', 0), ('HEAD', 'Head', 'Land on the head alone, through the meshes over it: draw close to the skull', 1)), default='SURFACE')
-    draw_distance: FloatProperty(name='Distance from Head', description='Lift the finished curve off the surface it was drawn on, as a share of the model size (0: on the surface). The default is what a click of Anchors lifts', min=0.0, soft_max=10.0, max=100.0, default=1.2, precision=2, subtype='PERCENTAGE')
+        ('SURFACE', 'Surface', 'Land on what is nearest to the camera, the head or a mesh: add a layer over the hair', 0), ('HEAD', 'Head', 'Land on the head alone, through the meshes over it: draw close to the skull', 1),
+        ('REFERENCE', 'Reference', 'Land on a mesh of the hairstyle (a sculpt or a generated model, placed on the head): the curve goes Depth under its surface, its root on the head with Root Rise. Trace the shapes of the reference', 2)), default='SURFACE')
+    # ours (Hair from Shapes 1.2.17): the mesh Project On Reference lands on (pick.reference_hit)
+    draw_reference: PointerProperty(type=bpy.types.Object, name='Reference', description='The mesh of the hairstyle strokes land on with Project On Reference: a sculpt or a generated model, placed on the head (shown or hidden)',
+                                    poll=lambda _self, ob: ob.type == 'MESH', update=_warm_reference)
+    draw_distance: FloatProperty(name='Distance from Head', description='Lift the finished curve off the surface it was drawn on, as a share of the model size (0: on the surface). The default is what a click of Anchors lifts. With Project On Reference: how deep under the surface of the reference the curve goes', min=0.0, soft_max=10.0, max=100.0, default=1.2, precision=2, subtype='PERCENTAGE')
     # ours (1.2.14): the lift eased in from the stroke's first point (core/freehand.liftedAnchors)
-    draw_rise: FloatProperty(name='Root Rise', description='Start the curve on the surface and rise to the full Distance from Head over this length from its first point, as a share of the model size (0: the whole curve at the distance). Draw from the root: the root sits on the head and the hair lifts off it, with no gap under it', min=0.0, soft_max=30.0, max=100.0, default=0.0, precision=1, subtype='PERCENTAGE')
+    draw_rise: FloatProperty(name='Root Rise', description='Start the curve on the surface and rise to the full Distance from Head over this length from its first point, as a share of the model size (0: the whole curve at the distance). Draw from the root: the root sits on the head and the hair lifts off it, with no gap under it. With Project On Reference the curve starts on the head under the reference and rises to its Depth', min=0.0, soft_max=30.0, max=100.0, default=0.0, precision=1, subtype='PERCENTAGE')
     draw_simplify: FloatProperty(name='Simplify', description='Follow the stroke with fewer anchors, for a smoother curve (0: the closest fit)', min=0.0, max=1.0, default=0.0, subtype='FACTOR')
     # lot 1.4b, item 6 (the owner's request of 23/11): how many anchors a stroke makes, as Blender's Resample Curve asks
     draw_simplify_mode: EnumProperty(name='Simplify', description='Set how a stroke picks its anchors', items=(

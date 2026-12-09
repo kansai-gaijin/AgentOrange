@@ -899,6 +899,80 @@ def meshes_hit(context, root, P, ray):
     return (ray.origin.clone().addScaledVector(ray.direction, min(ts)), None) if ts else None
 
 
+# ---------------- Hair from Shapes 1.2.17 (ours): Project On Reference ----------------
+
+_ref_bvh = {}                                                       # object name -> (its data's key, BVHTree in the object's own space)
+
+
+def _ref_key(ob):
+    me = ob.data
+    return (me.name, getattr(me, 'session_uid', id(me)), len(me.vertices), len(me.polygons))
+
+
+def reference_bvh(ob):
+    """a BVH tree of a reference mesh's own data (no modifiers; shown or hidden), in the object's space: built once and
+    kept while its data keeps its name and size (a generated mesh of a million vertices takes seconds)"""
+    import bmesh
+    from mathutils.bvhtree import BVHTree
+    key = _ref_key(ob)
+    c = _ref_bvh.get(ob.name)
+    if c is not None and c[0] == key:
+        return c[1]
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(ob.data)
+        tree = BVHTree.FromBMesh(bm)
+    finally:
+        bm.free()
+    _ref_bvh.clear()                                                # (one reference at a time: a big one is memory)
+    _ref_bvh[ob.name] = (key, tree)
+    return tree
+
+
+def reference_hit(root, ob, ray):
+    """Project On Reference: the reference mesh's surface under the model-space ray, as a hit of core/freehand.py: (the
+    point, the unit normal turned away from the view, into the hair) in the model's space, or None. Both sides of its
+    faces count (a generated mesh's normals may point either way)."""
+    from ..core.vec3 import V3
+    from .coords import from_blender
+    if ob is None or ob.type != 'MESH':
+        return None
+    try:
+        tree = reference_bvh(ob)
+    except ReferenceError:
+        return None
+    M = ob.matrix_world.inverted() @ root.matrix_world              # (the model's space, in Blender's axes -> the object's)
+    M3 = M.to_3x3()
+    o = M @ Vector(to_blender(ray.origin)); d = (M3 @ Vector(to_blender(ray.direction))).normalized()
+    loc, nrm, _i, _dist = tree.ray_cast(o, d)
+    if loc is None:
+        return None
+    p = M.inverted() @ loc
+    n = (M3.transposed() @ nrm).normalized()                        # (a normal goes back by the inverse's transpose)
+    if n.dot(Vector(to_blender(ray.direction))) < 0:
+        n = -n                                                      # (into the hair, away from the view)
+    return V3(*from_blender(p.x, p.y, p.z)), V3(*from_blender(n.x, n.y, n.z))
+
+
+def head_gap(P, p, n):
+    """Project On Reference: how far the head's surface lies under the point p along the unit direction n (the model's
+    space): the distance to it, negative when p is inside the head (that far under the surface over it), None when
+    nothing of the head is under p (hair hanging in the air)"""
+    import numpy as np
+    ht = head_tris(P)
+    if ht is None:
+        return None
+    o = (p.x, p.y, p.z); d = (n.x, n.y, n.z)
+    h = ray_tris(o, d, ht, front=True)
+    if h is not None:
+        return float(h[0])
+    up = (-d[0], -d[1], -d[2])
+    b = ray_tris(o, up, ht)                                         # (inside: the surface over p, seen from within)
+    if b is not None and float(np.dot(np.cross(ht[3][b[1]], ht[4][b[1]]), up)) > 0:
+        return -float(b[0])
+    return None
+
+
 def surface_point(context, root, P, ray, x, y, curves, radius):
     """port of surfacePoint (9493) in the viewport: what the click hits (surface_hit), else the point of the hair
     curve under it (pickCurve over `curves`, the shown hair curves, `radius` px), else the plane through the orbit
