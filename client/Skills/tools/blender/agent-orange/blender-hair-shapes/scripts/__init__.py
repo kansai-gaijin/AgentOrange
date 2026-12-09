@@ -65,13 +65,13 @@ _LOOK_BASE = dict(root_fade=0.012, root_share=0.6, tip_spread=0.0004, strand_rad
 LOOKS = {
     "COMBED": dict(_LOOK_BASE, layer1=6, wander1=0.003, layer2=14, wander2=0.0012, wave=0.06, density=3, points=28,
                    trim=0.0, clump_size=0.009, clumping=0.45, clump_shape=0.5, frizz=0.0004, noise=0.0008, thin=0.0,
-                   thin_bias=1.8, clump_lengths=0.0, fade=0.0),
+                   thin_bias=1.8, clump_lengths=0.0, fade=0.0, volume=1.0),
     "FRINGE": dict(_LOOK_BASE, layer1=12, wander1=0.0025, layer2=24, wander2=0.0012, wave=0.06, density=4, points=28,
                    trim=0.002, clump_size=0.006, clumping=0.7, clump_shape=0.8, frizz=0.0008, noise=0.0015, thin=0.1,
-                   thin_bias=1.8, clump_lengths=0.02, fade=0.15),
+                   thin_bias=1.8, clump_lengths=0.02, fade=0.15, volume=0.5),
     "LOCK": dict(_LOOK_BASE, layer1=12, wander1=0.004, layer2=24, wander2=0.0015, wave=0.07, density=3, points=40,
                  trim=0.004, clump_size=0.006, clumping=0.7, clump_shape=0.8, frizz=0.0008, noise=0.0015, thin=0.3,
-                 thin_bias=1.3, clump_lengths=0.12, fade=0.2),
+                 thin_bias=1.3, clump_lengths=0.12, fade=0.2, volume=0.0),
 }
 
 
@@ -465,6 +465,11 @@ class HS_OT_shape_strands(bpy.types.Operator):
     density: IntProperty(name="Density", default=1, min=0, max=4, description="Each level doubles the guides across a lock")
     points: IntProperty(name="Points", default=24, min=4, max=100,
                         description="Points along each strand: more for long or curving hair (40 on a lock to the chin)")
+    volume: FloatProperty(name="Volume", default=0.0, min=0.0, max=1.0, subtype="FACTOR",
+                          description="How deep the strands go into the hair's thickness: 0 all on the shape; 1 some of "
+                                      "them down to the head, most near the shape. A shape drawn on the outside of the "
+                                      "hair (on a reference sculpt) needs it, or the hair reads as a hollow shell: the "
+                                      "scalp shows between the streaks and its edges float off the head")
     layer1: IntProperty(name="Copies (clumps)", default=7, min=1, max=100,
                         description="Copies of every guide, each wandering on its own: the clumps")
     wander1: FloatProperty(name="Wander (clumps)", default=0.012, min=0.0, unit="LENGTH", precision=4)
@@ -538,6 +543,7 @@ class HS_OT_shape_strands(bpy.types.Operator):
                                        smoothness=self.smoothness, density=self.density, strand_radius=self.strand_radius,
                                        viewport=context.scene.hs_viewport, taper=self.taper, frizz=self.frizz,
                                        noise=self.noise, strays=self.strays, trim=self.trim, fade=self.fade,
+                                       volume=self.volume,
                                        thin=_thin(self.thin, self.thin_bias,
                                                   self.clump_lengths if self.clump_size > 0 and self.clumping > 0 else 0.0))
         except RuntimeError as e:

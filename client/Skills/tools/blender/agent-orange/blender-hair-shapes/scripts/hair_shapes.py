@@ -1659,7 +1659,7 @@ def _keep_out(ob, head, cap=None, avoid=None):
 def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0, density=0, children=60, spread=0.0025, clump=0.55, clump_shape=0.3,
          tip_spread=0.0, trim=0.02, frizz=0.0006, noise=0.0012, noise_scale=40.0, curl=0.0, strand_radius=0.00006,
          material=None, parent=None, viewport=0.1, seed=0, cumulative=False, cap=None, avoid=None, layers=None,
-         taper=0.1, clumps=None, thin=None, fade=0.0):
+         taper=0.1, clumps=None, thin=None, fade=0.0, volume=0.0):
     """Strand hair from every lock in `collection`. Guides: `guides` per lock round its edge, two inner
     rings (at `fill` and fill x 0.4 of its radius) and the centre line, each `points` long. Mesh shapes (rooted
     by a creased edge or a UV seam) are first smoothed (`smoothness` Catmull-Clark levels) and made denser
@@ -1685,7 +1685,9 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     into clumps of many strands, right after the children: on dense guides (a converted mesh) the only clumps
     that show. `thin` (True, or a dict of thin_tips() settings: amount, bias, clump_amount) cuts each strand to its
     own length after the Trim: point-cut ends that fade out instead of one cut line, and with `clumps`, whole clumps
-    ending at different lengths. Returns the hair object."""
+    ending at different lengths. `volume` (0..1) spreads the strands through the hair's thickness, each streak down
+    toward the head by its own share of the gap (see fill_volume()): a shape drawn on the outside of the hair fills
+    down to the scalp instead of reading as a hollow shell. Returns the hair object."""
     g = _assets()
     ob = _curves_object(name, parent)
     vals = {"Guides per Lock": guides, "Points per Guide": points, "Fill": fill, "Smoothness": smoothness, "Density": density}
@@ -1705,6 +1707,8 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
                                                "Guide Distance": spread * 2.5, "Seed": seed})
     if clumps:
         big_clumps(ob, **{"seed": seed, **(clumps if isinstance(clumps, dict) else {})})
+    if volume > 0:
+        fill_volume(ob, amount=volume, seed=seed)
     if trim > 0:  # Replace Length defaults on, which sets every strand to `Length` (1 m); Random Offset is in metres
         _modifier(ob, g["Trim Hair Curves"], {"Replace Length": False, "Scale Uniform": False, "Length Factor": 1.0,
                                               "Random Offset": trim, "Pin at Parameter": 0.0, "Seed": seed})
@@ -2232,6 +2236,146 @@ def tip_fade(ob, fade=0.2, tip=0.0):
     names = [m.name for m in ob.modifiers]
     if "Set Hair Curve Profile" in names:
         i, j = names.index("Tip Fade"), names.index("Set Hair Curve Profile")
+        ob.modifiers.move(i, j + 1 if i > j else j)
+    return md
+
+
+VOLUME = "HS Volume"
+VOLUME_VERSION = 1
+
+
+def volume_group():
+    """Strands through the hair's thickness instead of all on the shape: each streak of strands (an hs_streak, else
+    each strand) is moved toward the head by its own random share of the gap between it and the head (Volume x
+    random^Bias of it: most stay near the shape, some go down to Margin over the head). A shape drawn on the outside
+    of the hair (a reference sculpt) reads as a hollow shell without them: the scalp shows between the streaks and the
+    sheet floats off the head at its edges. Roots on the scalp stay there (no gap, no move). Only within Reach of the
+    head, fading out by 1.5 x Reach, so hair hanging free (a lock past the shoulder) is left alone; the move is
+    smoothed along each strand (Smooth steps), so a strand over a dip of the head doesn't kink."""
+    ng = bpy.data.node_groups.get(VOLUME)
+    if ng is not None and ng.get("hs_version", 1) >= VOLUME_VERSION:
+        return ng
+    if ng is not None:
+        ng.name = f"{VOLUME} (v{ng.get('hs_version', 1)})"
+    ng = bpy.data.node_groups.new(VOLUME, "GeometryNodeTree")
+    ng["hs_version"] = VOLUME_VERSION
+    ng.is_modifier = True
+    io = ng.interface
+    io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    io.new_socket("Head", in_out="INPUT", socket_type="NodeSocketObject")
+
+    def sock(name, kind, default, lo, hi, desc, subtype=None):
+        s = io.new_socket(name, in_out="INPUT", socket_type=kind)
+        s.default_value, s.min_value, s.max_value, s.description = default, lo, hi, desc
+        if subtype:
+            s.subtype = subtype
+
+    sock("Volume", "NodeSocketFloat", 1.0, 0.0, 1.0, "How deep the strands go: 0 all on the shape, 1 down to the head",
+         "FACTOR")
+    sock("Bias", "NodeSocketFloat", 2.0, 1.0, 10.0, "1 spreads the strands evenly through the depth; higher keeps more "
+         "of them near the shape (the outside you see)")
+    sock("Margin", "NodeSocketFloat", 0.0008, 0.0, 0.05, "The deepest strands stay this far over the head", "DISTANCE")
+    sock("Reach", "NodeSocketFloat", 0.04, 0.0, 1.0, "Only hair this close to the head fills down to it (it fades out "
+         "by half as far again)", "DISTANCE")
+    sock("Smooth", "NodeSocketInt", 4, 0, 100, "Steps of smoothing of the move along each strand")
+    io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
+    io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes.new, ng.links.new
+    gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+
+    def math(op, a, b=None, clamp=False):
+        n = N("ShaderNodeMath")
+        n.operation, n.use_clamp = op, clamp
+        for s, v in zip(n.inputs, (a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                s.default_value = v
+            else:
+                L(v, s)
+        return n.outputs[0]
+
+    info = N("GeometryNodeObjectInfo")
+    info.transform_space = "RELATIVE"
+    L(_out(gin, "Head"), _in(info, "Object"))
+    head = _out(info, "Geometry")
+    pos = N("GeometryNodeInputPosition").outputs[0]
+    prox = N("GeometryNodeProximity")
+    prox.target_element = "FACES"
+    L(head, _in(prox, "Geometry"))
+    L(pos, _in(prox, "Sample Position"))
+    nor = N("GeometryNodeSampleNearestSurface")
+    nor.data_type = "FLOAT_VECTOR"
+    L(head, _in(nor, "Mesh"))
+    L(N("GeometryNodeInputNormal").outputs["Normal"], _in(nor, "Value"))
+    L(pos, _in(nor, "Sample Position"))
+    off = N("ShaderNodeVectorMath")
+    off.operation = "SUBTRACT"
+    L(pos, off.inputs[0])
+    L(_out(prox, "Position"), off.inputs[1])
+    height = N("ShaderNodeVectorMath")
+    height.operation = "DOT_PRODUCT"
+    L(off.outputs["Vector"], height.inputs[0])
+    L(_out(nor, "Value"), height.inputs[1])
+    dist = _out(prox, "Distance")
+    # each streak's depth: its own random share (the strand's own without streaks)
+    attr = N("GeometryNodeInputNamedAttribute")
+    attr.data_type = "INT"
+    _in(attr, "Name").default_value = STREAK_ATTR
+    pick = N("GeometryNodeSwitch")
+    pick.input_type = "INT"
+    L(_out(attr, "Exists"), _in(pick, "Switch"))
+    L(_out(N("GeometryNodeCurveOfPoint"), "Curve Index"), _in(pick, "False"))
+    L(_out(attr, "Attribute"), _in(pick, "True"))
+    rnd = N("FunctionNodeRandomValue")
+    rnd.data_type = "FLOAT"
+    L(pick.outputs[0], _in(rnd, "ID"))
+    L(math("ADD", _out(gin, "Seed"), 211), _in(rnd, "Seed"))
+    share = math("MULTIPLY", _out(gin, "Volume"), math("POWER", _out(rnd, "Value"), _out(gin, "Bias")))
+    # within Reach of the head, fading out by 1.5 x Reach; only over it (a point under the surface is Keep Out's)
+    reach = _out(gin, "Reach")
+    near = math("DIVIDE", math("SUBTRACT", math("MULTIPLY", reach, 1.5), dist),
+                math("MAXIMUM", math("MULTIPLY", reach, 0.5), 1e-6), clamp=True)
+    over = math("GREATER_THAN", height.outputs["Value"], 0.0)
+    gap = math("MAXIMUM", math("SUBTRACT", dist, _out(gin, "Margin")), 0.0)
+    move = math("MULTIPLY", math("MULTIPLY", gap, share), math("MULTIPLY", near, over))
+    down = N("ShaderNodeVectorMath")
+    down.operation = "SCALE"
+    L(_out(nor, "Value"), down.inputs[0])
+    L(math("MULTIPLY", move, -1.0), down.inputs["Scale"])
+    blur = N("GeometryNodeBlurAttribute")
+    blur.data_type = "FLOAT_VECTOR"
+    L(down.outputs["Vector"], _in(blur, "Value"))
+    L(_out(gin, "Smooth"), _in(blur, "Iterations"))
+    setp = N("GeometryNodeSetPosition")
+    L(_out(gin, "Geometry"), _in(setp, "Geometry"))
+    L(_out(blur, "Value"), _in(setp, "Offset"))
+    L(setp.outputs[0], gout.inputs[0])
+    return ng
+
+
+def fill_volume(ob, amount=1.0, bias=2.0, margin=0.0008, reach=0.04, smooth=4, seed=0, head=None):
+    """Adds (or updates) a Volume modifier on live hair (see volume_group()): right after the clumps (or the
+    children), so each streak keeps its clumps and goes in by its own depth. head: the hair's parent by default.
+    amount 0 removes it."""
+    md = ob.modifiers.get("Volume")
+    if amount <= 0:
+        if md is not None:
+            ob.modifiers.remove(md)
+        return None
+    if head is None and ob.parent is not None and ob.parent.type == "MESH":
+        head = ob.parent
+    if head is None:
+        return None
+    md = md or _modifier(ob, volume_group(), {}, name="Volume")
+    md.node_group = volume_group()                                  # an older Volume is rebuilt
+    _set_inputs(md, {"Head": head, "Volume": amount, "Bias": bias, "Margin": margin, "Reach": reach, "Smooth": smooth,
+                     "Seed": seed})
+    names = [m.name for m in ob.modifiers]
+    after = next((n for n in ("Clump Hair Curves", "Strand Layers", "Duplicate Hair Curves", "Shapes to Hair")
+                  if n in names), None)
+    if after is not None:
+        i, j = names.index("Volume"), names.index(after)
         ob.modifiers.move(i, j + 1 if i > j else j)
     return md
 

@@ -392,6 +392,12 @@ only adds the root of each converted lock and the strands.
     hair combed smooth to where it's gathered (a back, sides into a bun, the layers under the hair),
     **Fringe** for a blunt-cut fringe, **Hanging Lock** for a lock that hangs free. Pick the group, then
     its Look; change single settings after that if needed.
+  - **Volume** (Combed 1, Fringe 0.5, Hanging Lock 0) spreads the strands through the hair's thickness:
+    each streak of strands goes toward the head by its own share of the gap, most of them near the shape,
+    some down to the scalp. A section drawn on the outside of the hair (on a reference) needs it: without
+    it the hair is a hollow shell, the scalp shows in lines between the streaks, and from the side the
+    sheet floats off the head. Only hair within 4 cm of the head fills down to it, so a lock hanging
+    free is left alone.
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Distance from Head** lifts the curve off the head. **Root Rise** starts it on the head instead
     and lifts it to the full distance over that length, so the roots sit on the scalp with no gap
@@ -405,8 +411,9 @@ only adds the root of each converted lock and the strands.
       The curve gets an anchor where the rise ends, so it rises over that length and no further (without it,
       By Tolerance kept no point there and a 1 % rise spread over 3 cm or more).
     - The reference can stay hidden while you draw (its eye off), so the curves show over the picture.
-    - Draw each section's outer layer on the reference, about 0.8 % deep (3 mm on a life-size head), and
-      the layer under it on the Head.
+    - Draw each section on the reference, about 1 % deep (3.6 mm on a life-size head), and give its strands
+      Volume (Combed has it): they fill the hair's thickness down to the head. Draw a layer under it on the
+      Head only where the hair underneath flows another way.
   - Hold **Ctrl** while drawing side by side: otherwise a stroke's ends weld into the curves they touch.
   - Hold **Alt** from where a lock leaves the head (a side lock at the cheekbone): the rest of the
     stroke hangs in the air, on the plane facing the view through the last point on the head, at the
