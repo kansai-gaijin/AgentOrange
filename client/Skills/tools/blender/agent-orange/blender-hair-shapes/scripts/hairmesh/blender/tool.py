@@ -865,10 +865,10 @@ def label_buttons(context, label, *items, room=ROOM, hm=None):
     """a label (the group an item lives in), then actions at the width of their texts, apart (G12, G14); the label as a
     paragraph above them where the row would cut it (a long name)"""
     acts = buttons(context, *items, hm=hm)
-    row = cols((fit.label_need(label[1], label[2] not in (None, 'NONE')), [label]), APART, *acts[1])
+    row = cols((item_need(context, label, hm), [label]), APART, *acts[1])
     if cols_fit(context, row[1], room, hm):
         return [[row]]
-    return [[text(label[1], label[2])], [acts]]
+    return [[text(*label_text(label)) if label[0] == 'label' else label], [acts]]   # (group_label's link stays a link on its own row)
 
 
 def with_why(row, why):
@@ -2102,9 +2102,18 @@ def _flat(rows):
 
 def group_label(P, it):
     """the group an item lives in, as a label row of the curve / wall / group sections (3.6): the outliner shows it
-    in the original; here the pop-up and the panel say it"""
+    in the original; here the pop-up and the panel say it. 1.2.24 (ours): in a group, a link drawn as the label — a
+    click selects that group, so its sheet (Symmetry, Conversion) is one click away from anything inside it, as the
+    outliner's row is (a lock's modifier sheet had no way back to its group but the outliner)"""
     g = P.parentOf(it)
-    return ('label', f'Group: {g.name}' if g is not None and g.type == 'group' else 'Group: (root level)', 'OUTLINER_COLLECTION')
+    if g is not None and g.type == 'group':
+        return ('op', 'hairmesh.select_group', f'Group: {g.name}', 'OUTLINER_COLLECTION', {'group': g.id}, {'emboss': False, 'left': True})
+    return ('label', 'Group: (root level)', 'OUTLINER_COLLECTION')
+
+
+def label_text(item):
+    """(text, icon) of a label, or of a button drawn as one (group_label's link)"""
+    return (item[2], item[3]) if item[0] == 'op' else (item[1], item[2])
 
 
 def group_menu_items(context):
@@ -2207,14 +2216,16 @@ def wall_rows(context, P, sf, room=ROOM):
     unite = [[GAP], [cols((max(span, item_need(context, ops_walls.UNITE)), [ops_walls.UNITE]), (None, []))], [GAP]] if ops_walls.unite_offered(P, sel.items) else []
     label = ('label', w['label'][1] + more_curves(len(select.curves_of(P, sel))), w['label'][2])
     g = group_label(P, sf)
-    where = ('label', f'{g[1].removeprefix("Group: ")} ({w["drivers"][1]})', g[2])
+    t, icon = label_text(g)
+    say = f'{t.removeprefix("Group: ")} ({w["drivers"][1]})'
+    where = ('op', g[1], say, icon, *g[4:]) if g[0] == 'op' else ('label', say, icon)   # (in a group: still the link to it)
     return align_fields([[label], *label_buttons(context, where, MOVE_MENU, w['delete'], room=room)] + unite + w['blocks'])   # (G12, G14: at the width of their texts, apart)
 
 
 def pair(a, b, width=ROOM):
     """two labels side by side when each shows whole in its half of the row, else one above the other (a long
     name: part 2b of the lot ux7)"""
-    if max(fit.label_need(a[1]), fit.label_need(b[1])) <= width / 2:
+    if max(fit.label_need(label_text(a)[0]), fit.label_need(label_text(b)[0])) <= width / 2:
         return [[a, b]]
     return [[a], [b]]
 
@@ -2713,6 +2724,8 @@ def draw_item(layout, hm, item, width=None):
             # leaves the aligned group around it, so the last button of the family (the Z of X Y Z) keeps its round
             # end; the same widget with a reason and without one, so the row keeps its widths in both states
             lay = layout.row(align=False); lay.active = opts.get('active', True); lay.enabled = opts.get('enabled', True)
+        elif opts.get('left'):                                      # (1.2.25: group_label's link reads as the label it was — from the left, as wide as its text — also alone on a row)
+            lay = layout.row(align=True); lay.alignment = 'LEFT'
         elif 'active' in opts or 'enabled' in opts:                 # (lot 1.2a: what can be dimmed has its row in both states; dim_op adds `active` only when dimmed)
             lay = layout.row(align=True); lay.active = opts.get('active', True)   # dimmed, still a button (a group included through a ticked one; part 1 of the lot ux7: an action that would change nothing now)
             lay.enabled = opts.get('enabled', True)                 # (lot 1.2a: the empty place of an "i", WHY_SLOT; an "i" that can be one carries enabled=True: the same row in both states)

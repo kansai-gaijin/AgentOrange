@@ -203,6 +203,19 @@ class HAIRMESH_OT_select_group(bpy.types.Operator):
     def poll(cls, context):
         return _poll(context)
 
+    @classmethod
+    def description(cls, context, properties):
+        # (1.2.25: the "Group: <name>" link of a sheet names the group it goes to; the outliner's rows say the same)
+        if properties.group < 0:
+            return 'Select nothing: the root level (new groups and curves go there)'
+        try:
+            P = session.get_project(session.find_root(context))
+            g = P.items.get(properties.group) if P is not None else None
+        except Exception:
+            g = None
+        name = f'"{g.name}"' if g is not None and g.type == 'group' else 'this group'
+        return f'Select the group {name}: its sheet (Display, Conversion, Symmetry) shows in the Selection tab, and new curves go into it'
+
     def invoke(self, context, event):
         self.extend = self.extend or event.shift
         return self.execute(context)

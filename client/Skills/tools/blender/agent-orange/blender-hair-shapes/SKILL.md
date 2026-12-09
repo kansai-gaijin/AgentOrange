@@ -456,6 +456,17 @@ only adds the root of each converted lock and the strands.
     curl hangs on the plane facing that view, round as you draw it. At the End, turn the Rotation a
     quarter further than in the Middle, so the curl winds around the ribbon's width as a curl does
     (hair2: 10, 45 and 85 at Start, Middle and End). Its strands: **Curled Lock**.
+  - Two side locks whose curls swing the same way (both towards her right, say) are not mirror images,
+    and Symmetry gives a mirror image. Draw one lock with Symmetry on and give it its Profile. On the
+    modifier's sheet (D > Modifiers), **Group: <name>** is a link: it selects the group. Selection tab >
+    Symmetry > **Apply Symmetry** makes the copy a curve and modifier of its own, in "<name> mirror".
+    Look Through Front, click the copy's line (its group becomes the active one), drag a box over the
+    curl's anchors from where the lock leaves the shoulder to the tip, then **S X -1**: the curl flips
+    about its middle and, mirrored twice, swings as the first one does. **G X** moves it back until it
+    joins the lock (the header shows how far). Click the line again (its curve now), D > Selection >
+    **Its Modifier**, and on the Modifiers tab give the copy its own End rotation: its ribbon carries on
+    from the mirrored part above (hair2: 0, against the first lock's 85). Then Convert to Curves & Walls
+    on each lock's modifier; a click on a lock whose group is not the active one selects its modifier.
   - A stroke lands on the head where it passes over it; a point more than 3 % of the model size behind
     the last one (past an edge, onto the head behind an ear) doesn't count, nor, once in the air, one
     that far in front.
