@@ -368,6 +368,34 @@ def enforceMaxGap(ctx, rows, Fs, Ps, sp, dev, spans, plen=None, spLen=None, L=No
     return oR, oF
 
 
+# ours (Hair from Shapes 1.2.37): the detail proxy may straighten a lock's loops, never wreck them. On a wide open sheet
+# (hair2's Back: nine curves from the crown round to behind the ear, closing to a V at the nape) lockDetail read the fold
+# for detail, and proxyLoops' plane, square to curves running another way, cut the curves next to the middle one far
+# above their loops. Held in order by its clamp, four loops there stood 0.2 px apart and the last gap down to the tip
+# was 73 px, one long box: the strands came out in strips on the neck. The proxy's loops are kept only while no curve's
+# gap between two loops shrinks under PROXY_SQUEEZE of what it was (a sliver, as dropSlivers sees one) or grows past the
+# max gap (as enforceMaxGap, which ran before it) and PROXY_STRETCH of what it was; else the lock keeps its own loops.
+PROXY_SQUEEZE = 0.25
+PROXY_STRETCH = 1.5
+
+
+def proxySkews(ctx, rows, before, Fs, Ps, dev, plen=None, spLen=None):
+    """did proxyLoops wreck the loops of this lock (before: every curve's loop positions before it, Fs: after)?"""
+    hL = levelH(ctx); guideGap = ctx.DBG['mergeOpts'].get('guideGap') is not False
+    pl = [polyLen(P) for P in Ps] if plen is None else plen
+    spl = js_or(spLen, 1e-9)
+    for ci, F in enumerate(Fs):
+        B = before[ci]; unit = pl[ci] / (len(Ps[ci]) - 1); sc = js_max(pl[ci] / spl, 0.25)
+        for k in range(1, len(F)):
+            a = rows[k - 1]; b = rows[k]
+            g0 = (B[k] - B[k - 1]) * unit; g1 = (F[k] - F[k - 1]) * unit
+            tgt = js_max(js_min(js_or(a.tgt, hL), js_or(b.tgt, hL)), 0.05 * hL)
+            lim = tgt * sc * ((1.5 + dev) if (a.guide or b.guide) and guideGap else (1 + dev))
+            if g1 < PROXY_SQUEEZE * g0 or (g1 > lim and g1 > PROXY_STRETCH * g0):
+                return True
+    return False
+
+
 def _unitInv(l2):
     """The factor normalize() multiplies by: 1 / (length() || 1), with length() = sqrt(l2) (three.js divideScalar)."""
     l = math.sqrt(l2)
@@ -1334,7 +1362,13 @@ def buildRowTables(P, trace_ids=None, changed=None, ctx=None):
             shellKeep(rows, Fs, Fsh)
         snapT('straighten')
         if det:
-            proxyLoops(L, rows, Fs, det); snapT('proxy')
+            pre = [list(F) for F in Fs]
+            proxyLoops(L, rows, Fs, det)
+            if proxySkews(ctx, rows, pre, Fs, L.Ps, clamp(nullish(ctx.CP.get('dev'), 0.3), 0, 1), L.plen, L.spLen):
+                Fs[:] = pre                                         # (ours, 1.2.37: the loops it had — see proxySkews)
+                ctx.DBG['locks'][len(ctx.DBG['locks']) - 1]['proxyKept'] = True
+                _br('buildRowTables.proxySkewed')
+            snapT('proxy')
         guidePriority(rows, Fs)
         snapT('guideprio')
         if not L.para:                                              # (2688)
