@@ -1109,6 +1109,17 @@ def _bsdf_prop(socket, **kw):
     return FloatProperty(get=get, set=set, **{"min": 0.0, "max": 1.0, "subtype": "FACTOR", **kw})
 
 
+def _get_tint(self):
+    return hs.highlight_tint_of(self.id_data)
+
+
+def _set_tint(self, v):
+    n = _mat_node(self.id_data, hs.MAT_TINT)
+    if n:
+        n.inputs["Factor"].default_value = v
+        hs.sync_eevee(self.id_data)
+
+
 def _get_seed(self):
     n = _mat_node(self.id_data, hs.MAT_PICK)
     return int(round(n.inputs["Seed"].default_value)) if n else 0
@@ -1179,6 +1190,10 @@ class HS_HairMaterial(bpy.types.PropertyGroup):
     coat: _bsdf_prop("Coat", name="Coat", description="A shiny coat on the first bounce, as on fur")
     random_roughness: _bsdf_prop("Random Roughness", name="Random roughness",
                                  description="Each strand's roughness varies by up to this share, so some shine more")
+    highlight_tint: FloatProperty(name="Highlight tint", min=0.0, max=1.0, subtype="FACTOR", get=_get_tint,
+                                  set=_set_tint,
+                                  description="EEVEE: the highlights from white (0) to the strand's own colour (1). "
+                                              "White highlights wash saturated dye out grey; tinted, a blue stays blue")
     ior: _bsdf_prop("IOR", name="IOR", min=1.0, max=3.0, soft_max=2.0, subtype="NONE",
                     description="How strongly the strand reflects at a glancing angle; hair is about 1.55")
 
@@ -1319,6 +1334,8 @@ class HS_PT_material(bpy.types.Panel):
             col.prop(p, "coat", slider=True)
         col.prop(p, "random_roughness", slider=True)
         col.prop(p, "ior")
+        if hs.MAT_TINT in nodes:
+            col.prop(p, "highlight_tint", slider=True)
 
 
 # The settings a hair keeps live, by modifier node group: (input, label, mm). A group not listed shows all its plain

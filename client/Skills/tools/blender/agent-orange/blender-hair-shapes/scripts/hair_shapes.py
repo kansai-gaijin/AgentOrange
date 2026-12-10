@@ -3064,6 +3064,7 @@ MAT_PICK = "HS Strand Pick"        # Seed, Streaks, Clumps -> which strand colou
 MAT_ALONG = "HS Along Strand"      # Length, Stagger -> where on the Root to Tip ramp
 MAT_SHADE = "HS Shade"             # Brightness
 MAT_BSDF = "HS Hair BSDF"
+MAT_TINT = "EEVEE Highlight Tint"  # Factor: EEVEE's highlights white (0) to the strand colour (1)
 MAT_GROUPS_VERSION = 2             # 2: Tip Share and Stagger (1.2.27)
 # what the panel's New makes: brown strands, some lighter, darker at the roots, Huang highlights
 HAIR_LOOK = dict(colours=((0.0, (0.035, 0.016, 0.009)), (0.6, (0.06, 0.028, 0.015))),
@@ -3242,7 +3243,7 @@ def shade_group():
 def hair_material(name, stops=((0.0, (0.012, 0.010, 0.010)),), roughness=0.3, radial_roughness=0.3, coat=0.0,
                   vary=0.0, alt=None, alt_share=0.5, model="CHIANG", reflection=1.0, colours=None, gradient=None,
                   by_streak=0.0, by_clump=0.0, gradient_length=0.0, seed=0, random_roughness=0.0, tip_share=1.0,
-                  stagger=0.0):
+                  stagger=0.0, highlight_tint=0.0):
     """Principled Hair BSDF coloured directly (linear RGB), built from the nodes the add-on's Hair Material
     panel edits. Each strand takes one of the strand colours, and a root-to-tip gradient lies over it.
       colours: ((start, rgb), ...). Each strand draws a random number 0-1 and takes the colour whose stretch
@@ -3272,7 +3273,8 @@ def hair_material(name, stops=((0.0, (0.012, 0.010, 0.010)),), roughness=0.3, ra
     strands through darker ones). Gloss: `roughness` along the strand (lower, sharper highlights); with
     model="HUANG", `reflection` sets the primary highlight, which controls how strongly it washes out dark
     dye; with the default CHIANG, radial_roughness and coat. `random_roughness`: each strand's roughness
-    varies by up to that share, so some strands glint (0.35-0.5 on a glossy wig: crisp lines, not one sheet)."""
+    varies by up to that share, so some strands glint (0.35-0.5 on a glossy wig: crisp lines, not one sheet).
+    `highlight_tint` (0-1, EEVEE only): its highlights from white to the strand's own colour (see eevee_branch())."""
     if model not in {"CHIANG", "HUANG"}:
         raise ValueError(f"Unknown Principled Hair model: {model}")
     if colours is None:
@@ -3327,7 +3329,7 @@ def hair_material(name, stops=((0.0, (0.012, 0.010, 0.010)),), roughness=0.3, ra
     n.put(h.inputs["Color"], shade.outputs["Color"])
     out = n.node("ShaderNodeOutputMaterial", 300, 150)
     n.put(out.inputs["Surface"], h.outputs[0])
-    eevee_branch(mat)
+    eevee_branch(mat, highlight_tint=highlight_tint)
     return mat
 
 
@@ -3415,12 +3417,13 @@ def update_hair_material(mat):
     gradient, gradient_look = ramp(MAT_GRADIENT)
     h = nodes.get(MAT_BSDF)
     bsdf = {s.name: s.default_value for s in (h.inputs if h else ()) if s.type == "VALUE" and not s.is_linked}
+    tint = highlight_tint_of(mat)
     model = h.model if h else "CHIANG"
     hair_material(mat.name, colours=[(p, c) for p, c, _a in colours], gradient=gradient, model=model,
                   by_streak=inp(MAT_PICK, "Streaks", 0.0), by_clump=inp(MAT_PICK, "Clumps", 0.0),
                   seed=int(round(inp(MAT_PICK, "Seed", 0.0))), tip_share=inp(MAT_PICK, "Tip Share", 1.0),
                   gradient_length=inp(MAT_ALONG, "Length", 0.0), stagger=inp(MAT_ALONG, "Stagger", 0.0),
-                  vary=inp(MAT_SHADE, "Brightness", 0.0))
+                  vary=inp(MAT_SHADE, "Brightness", 0.0), highlight_tint=tint)
     nodes = mat.node_tree.nodes
     for name, look in ((MAT_COLOURS, colours_look), (MAT_GRADIENT, gradient_look)):
         if look is not None:
@@ -3478,10 +3481,18 @@ def sync_eevee(mat):
     pb.inputs["IOR"].default_value = hair.inputs["IOR"].default_value
     huang = hair.model == "HUANG"
     pb.inputs["Coat Weight"].default_value = 0.0 if huang else hair_input(hair, "Coat").default_value
-    pb.inputs["Specular IOR Level"].default_value = 0.5 * (hair_input(hair, "Reflection").default_value if huang else 1.0)
+    # a tinted highlight is a darker one (white times the strand colour): up to twice the level makes up for it
+    pb.inputs["Specular IOR Level"].default_value = (0.5 * (hair_input(hair, "Reflection").default_value if huang else 1.0)
+                                                     * (1.0 + highlight_tint_of(mat)))
 
 
-def eevee_branch(mat, translucency=0.2, variation=None):
+def highlight_tint_of(mat):
+    """A hair material's Highlight Tint (0-1; 0 when it has none)."""
+    n = mat.node_tree.nodes.get(MAT_TINT) if mat is not None and mat.node_tree else None
+    return _in(n, "Factor").default_value if n is not None else 0.0
+
+
+def eevee_branch(mat, translucency=0.2, variation=None, highlight_tint=None):
     """EEVEE doesn't render the hair BSDFs (Principled Hair BSDF and Hair BSDF are Cycles only), so a hair
     material gets two outputs: the hair BSDF goes to a Cycles-only output, and an EEVEE-only output gets a
     Principled BSDF in the same colour (a 0.0-1.0 colour ramp along the strand carries over) mixed with a little
@@ -3489,9 +3500,15 @@ def eevee_branch(mat, translucency=0.2, variation=None):
     Random; `variation` 0.15, none on a hair_material(), whose Brightness does it for both engines), and the
     strand's own thickness as the material thickness so light passes through a hair, not the whole head.
     Its gloss follows the hair BSDF (sync_eevee). Works on an existing hair material too; running it again
-    replaces its EEVEE nodes."""
+    replaces its EEVEE nodes, keeping its Highlight Tint unless `highlight_tint` is given.
+    Highlight Tint: the Principled BSDF's highlights are white, and on saturated dye they wash the colour out
+    grey, where real hair's second highlight comes back through the strand in its colour. 0 keeps them white,
+    1 tints them the strand's colour (Specular Tint). Matched to a royal blue reference in EEVEE: 1 kept the blue
+    (median saturation 0.89 against 0.52 white), 2026-12-11."""
     if variation is None:
         variation = 0.0 if is_hair_material(mat) else 0.15
+    if highlight_tint is None:
+        highlight_tint = highlight_tint_of(mat)
     nt = mat.node_tree
     hair = next((n for n in nt.nodes if n.bl_idname == "ShaderNodeBsdfHairPrincipled"), None)
     if hair is None:
@@ -3523,6 +3540,12 @@ def eevee_branch(mat, translucency=0.2, variation=None):
     L(vary.outputs["Result"], _in(col, "B"))
     pb = node("ShaderNodeBsdfPrincipled", "Surface")
     L(_out(col, "Result"), pb.inputs["Base Color"])
+    tint = node("ShaderNodeMix", "Highlight Tint")
+    tint.data_type, tint.blend_type = "RGBA", "MIX"
+    _in(tint, "Factor").default_value = highlight_tint
+    _in(tint, "A").default_value = (1.0, 1.0, 1.0, 1.0)
+    L(_out(col, "Result"), _in(tint, "B"))
+    L(_out(tint, "Result"), pb.inputs["Specular Tint"])
     tr = node("ShaderNodeBsdfTranslucent", "Through")
     L(_out(col, "Result"), tr.inputs["Color"])
     mix = node("ShaderNodeMixShader", "Mix")
