@@ -86,10 +86,12 @@ LOOKS = {
                  thin_bias=1.8, clump_lengths=0.03, fade=0.1, volume=0.0),
     # Pointed Fringe (hair2's swept bangs, 2026-12-10, 1.2.28): the fringe stays whole and its last 30% gathers into a
     # few big points (30 mm clumps nearly all the way in), cut short only a little so the points keep their length.
-    # Fringe's 6 mm clumps gave a blunt hem; 14 mm with the old clump curve opened slits from the part down
+    # Fringe's 6 mm clumps gave a blunt hem; 14 mm with the old clump curve opened slits from the part down. Volume 1
+    # (1.2.34): drawn on a reference, with Volume 0 every strand lay in the shape's outer skin and from the side a
+    # dark hollow showed between the fringe and the brow; from the front it looks the same either way
     "POINTED": dict(_LOOK_BASE, layer1=12, wander1=0.0025, layer2=24, wander2=0.0012, wave=0.06, density=4, points=28,
                     trim=0.0, clump_size=0.03, clumping=0.95, clump_shape=0.85, frizz=0.0003, noise=0.0008, thin=0.05,
-                    thin_bias=1.8, clump_lengths=0.03, fade=0.1, volume=0.0),
+                    thin_bias=1.8, clump_lengths=0.03, fade=0.1, volume=1.0),
 }
 
 

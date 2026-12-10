@@ -443,12 +443,15 @@ only adds the root of each converted lock and the strands.
     Density gives every wall the same number of guides, so a wall between strokes drawn far apart (a
     front hairline 6 cm wide beside walls of 2 cm) got its guides 7 mm apart and showed as stripes with
     the scalp between them. With it the stroke spacing no longer sets how thick the hair is.
-  - **Volume** (Combed 1, Fringe 0.5, Hanging and Curled Lock 0) spreads the strands through the hair's thickness:
+  - **Volume** (Combed and Pointed Fringe 1, Fringe 0.5, Hanging and Curled Lock 0) spreads the strands through the hair's thickness:
     each streak of strands goes toward the head by its own share of the gap, most of them near the shape,
     some down to the scalp. A section drawn on the outside of the hair (on a reference) needs it: without
     it the hair is a hollow shell, the scalp shows in lines between the streaks, and from the side the
     sheet floats off the head. Only hair within 4 cm of the head fills down to it, so a lock hanging
     free is left alone.
+    A swept fringe drawn on the reference with Pointed Fringe at Volume 0 (before 1.2.34) looked right
+    from the front, but from the side a dark hollow showed between it and the brow and its points hung
+    as a separate curtain. Check a fringe from the side as well as from the front.
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Distance from Head** lifts the curve off the head. **Root Rise** starts it on the head instead
     and lifts it to the full distance over that length, so the roots sit on the scalp with no gap
