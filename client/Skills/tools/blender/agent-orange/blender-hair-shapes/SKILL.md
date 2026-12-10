@@ -425,6 +425,9 @@ only adds the root of each converted lock and the strands.
     clumps pulled 0.95 of the way in over the last 30%). Pick the group, then
     its Look; change single settings after that if needed. Every Look gives each guide 12 x 24
     copies: with 6 x 14 the scalp showed between the streaks of sides combed into a bun (Cycles).
+    Combed spreads each copy's strands 5 mm (Wander 2) and gathers its clumps only near the ends (shape
+    0.8): with 1.2 mm and clumps from the root (0.5, before 1.2.29) sides combed into a bun, seen at a
+    grazing angle (the 45 and side views), split into cords with skin between them.
   - **Clump shape** says where along the strands the clumps gather. Up to 0.5 the pull starts at the
     root (grooves down the hair; 0.5 grows evenly). Over 0.5 the hair stays whole and only its last part
     gathers: 0.8 the last 40%, 0.85 the last 30%. Before 1.2.28 the values over 0.5 still pulled a fifth
@@ -661,8 +664,9 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
     `shape` says where they gather. At 0.8 (the default) they gather near the tips: a blunt fringe's
     hem breaks into points and stays whole above. At 0.3 they gather from high up: grooves all the way
     down, and on a fringe, see-through slits from the hem to the crown. Straight bangs and side locks
-    6 mm × 0.7, shape 0.8. Hair combed back into buns 9 mm × 0.45, shape 0.5: at 0.3 the nape hair
-    that rises to a bun, with nothing behind it, opened pinholes that read as sparkles under the ear.
+    6 mm × 0.7, shape 0.8. Hair combed back into buns 9 mm × 0.45, shape 0.8 (gathered only where the
+    ends hide in the bun): at 0.3 the nape hair that rises to a bun, with nothing behind it, opened
+    pinholes that read as sparkles under the ear, and at 0.5 sides seen at a grazing angle showed cords.
     A fringe at 0.65 with shape 0.3 reads as comb teeth. Frizz and noise come after the clumps and fill
     their gaps: keep frizz under about 1 mm and noise under about 1.5 mm on hanging hair, and about
     half that on hair combed tight to a bun, or its sheen breaks up into a dark fuzz.

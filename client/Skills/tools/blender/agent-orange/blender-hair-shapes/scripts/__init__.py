@@ -64,11 +64,13 @@ def _thin(amount, bias, clump_amount):
 # a lock that hangs free; Curled Lock; Pointed Fringe: big points at the hem. Picking one fills the settings, which can
 # then be changed one by one.
 # Combed had 6 x 14 copies a guide: on sides combed into a bun (hair2, 2026-12-10) the scalp showed between the
-# streaks in Cycles, 10 x 20 still let it through in places, 12 x 24 (the Fringe's) covers it.
+# streaks in Cycles, 10 x 20 still let it through in places, 12 x 24 (the Fringe's) covers it. Its strands kept 1.2 mm
+# around each copy and its clumps pulled from the root (shape 0.5): seen at a grazing angle (45, side views) the sides
+# split into cords with skin between them; 5 mm and clumps only near the hidden ends (0.8) read as one smooth sheet.
 _LOOK_BASE = dict(root_fade=0.012, root_share=0.6, tip_spread=0.0004, strand_radius=0.00005, smoothness=0, taper=0.1)
 LOOKS = {
-    "COMBED": dict(_LOOK_BASE, layer1=12, wander1=0.003, layer2=24, wander2=0.0012, wave=0.06, density=3, points=28,
-                   trim=0.0, clump_size=0.009, clumping=0.45, clump_shape=0.5, frizz=0.0004, noise=0.0008, thin=0.0,
+    "COMBED": dict(_LOOK_BASE, layer1=12, wander1=0.004, layer2=24, wander2=0.005, wave=0.06, density=3, points=28,
+                   trim=0.0, clump_size=0.009, clumping=0.45, clump_shape=0.8, frizz=0.0004, noise=0.0008, thin=0.0,
                    thin_bias=1.8, clump_lengths=0.0, fade=0.0, volume=1.0),
     "FRINGE": dict(_LOOK_BASE, layer1=12, wander1=0.0025, layer2=24, wander2=0.0012, wave=0.06, density=4, points=28,
                    trim=0.002, clump_size=0.006, clumping=0.7, clump_shape=0.8, frizz=0.0008, noise=0.0015, thin=0.1,
