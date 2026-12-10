@@ -486,6 +486,13 @@ only adds the root of each converted lock and the strands.
     - Draw each section on the reference, about 1 % deep (3.6 mm on a life-size head), and give its strands
       Volume (Combed has it): they fill the hair's thickness down to the head. Draw a layer under it on the
       Head only where the hair underneath flows another way.
+    - A generated reference is often smoother and lower than the hair in its pictures. Render it from the
+      pictures' cameras and compare the outlines before you draw. Where the pictures stand higher, set the
+      Depth below 0 (1.2.35): the curve then lies that far over the reference. On hair2 the pictures' top
+      stood 3-8 mm over the reference from the hairline to the crown. With the Sides' strokes there at
+      Depth 0 to -0.8 % instead of 1 %, the top outline came within 1-3 px of the pictures from the side
+      and from behind; from the front it went from 17 to 10 px off on average. On the head or on a
+      surface (no reference), a Depth below 0 counts as 0.
     - Give strokes on the reference and strokes on the head their own groups. In one group the wall
       between the two layers folds into a fin (the sides' top drawn on the reference from above and the
       temples on the head from the side: a bald strip at the temple). Give the layer on the head the

@@ -17,7 +17,8 @@ normals averaged over the stroke around it, in a window that grows with the lift
 stroke's first point, so the root of the drawn hair sits on the head and the hair rises off it.
 
 Project On Reference (ours, Hair from Shapes 1.2.17): the stroke lands on a reference mesh of the hairstyle (a sculpt, a
-generated model) and goes the Distance UNDER its surface (the hits give the normal turned into the hair). Each point
+generated model) and goes the Distance UNDER its surface (the hits give the normal turned into the hair); a negative
+Distance (1.2.35) puts it that far OVER the surface, where the pictures show more hair than the mesh has. Each point
 also knows how far the head lies under it (`gap_of`, Stroke.gaps): Root Rise then starts the curve on the head and eases it
 up to that depth, and no point goes deeper than the head's surface where the reference's hair is thinner than the
 Distance (a hairline, a part).
@@ -198,7 +199,7 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
     else:
         if stroke.last is None:
             base = pivot
-        elif stroke.lift > 0 and stroke.lastN is not None:
+        elif stroke.lift != 0 and stroke.lastN is not None:
             base = lifted(stroke.last, stroke.lastN, stroke.lift * riseShare(stroke.lastS, stroke.rise))
         else:
             base = stroke.last
@@ -311,7 +312,7 @@ def liftedAnchors(pts, normals, fit, lift, rise=0.0, gaps=None):
     head): the move along the normal starts at the head with Root Rise (the gap at the first point) and eases to `lift`
     under the reference, and never passes the head (a point over thin hair stops on the skin)"""
     ref = gaps is not None and len(gaps) == len(pts)
-    ns = filledNormals(normals) if (lift > 0 or (ref and rise > 0)) and normals else None
+    ns = filledNormals(normals) if (lift != 0 or (ref and rise > 0)) and normals else None
     if ns is None:
         return [p for p, _corner in fit]
     along = [0.0]
@@ -330,7 +331,7 @@ def liftedAnchors(pts, normals, fit, lift, rise=0.0, gaps=None):
             if rise > 0:
                 amount = g + (lift - g) * riseShare(along[i], rise)  # (from the head under the root up to the depth)
             amount = min(amount, g)                                 # (no deeper than the head's surface)
-        out.append(lifted(p, smoothNormal(pts, ns, along, i, max(lift, 1e-9) * NORMAL_SPAN), amount))
+        out.append(lifted(p, smoothNormal(pts, ns, along, i, max(abs(lift), 1e-9) * NORMAL_SPAN), amount))
     return out
 
 
@@ -378,7 +379,7 @@ def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=N
         fit = [(pts[i * k], False) for i in range(count)]
     else:
         fit = fitPolyline(pts, False, simplifyTol(simplify))
-        if rise > 0 and normals and (lift > 0 or gaps is not None):
+        if rise > 0 and normals and (lift != 0 or gaps is not None):
             fit = riseAnchor(pts, fit, rise)
     state = edit.DrawState()
     for q, (_p, corner) in zip(liftedAnchors(pts, normals, fit, lift, rise, gaps), fit):

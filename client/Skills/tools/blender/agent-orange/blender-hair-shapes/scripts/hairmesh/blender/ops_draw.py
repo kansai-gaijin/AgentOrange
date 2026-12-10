@@ -349,7 +349,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         self.root_name = self.root.name
         self.parent = target_group(context, self.P)
         self.world = []                                             # what the overlay shows, in world space
-        self.lift = self.P.S.scale * (f32(hm.draw_distance) / 100)
+        self.lift = stroke_lift(hm, self.P)
         self.rise = self.P.S.scale * (f32(hm.draw_rise) / 100)       # (Root Rise, ours 1.2.14: freehand.liftedAnchors)
         self.stroke = freehand.Stroke(lift=self.lift, rise=self.rise)   # (in the air at the lifted height: freehand.strokePoint)
         self.jump = self.P.S.scale * (freehand.JUMP / 100)            # (a stroke in the air stays there: freehand.strokePoint)
@@ -488,7 +488,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         if self.stroke_json:
             d = json.loads(self.stroke_json)
             self.parent = self.group if self.group >= 0 else target_group(context, self.P)
-            self.lift = self.P.S.scale * (f32(context.scene.hairmesh.draw_distance) / 100)
+            self.lift = stroke_lift(context.scene.hairmesh, self.P, d.get('gaps') is not None)
             self.rise = self.P.S.scale * (f32(context.scene.hairmesh.draw_rise) / 100)
             return self._stroke_curve(context, [V3(*p) for p in d['pts']], [V3(*n) if n is not None else None for n in d['normals']], d.get('gaps'))
         self.state = edit.DrawState()
@@ -684,6 +684,17 @@ def stroke_hits(hm, root, P):
 
 
 CEILING_REACH = 0.5                                                 # Max Height looks this far past the reference's surface (model sizes): through a bun
+
+
+def stroke_lift(hm, P, reference=None):
+    """Distance from Head / Depth in model units. Below 0 only with Project On Reference (ours, 1.2.35): the curve then
+    lies that far over the reference, where the pictures show more hair than the mesh has; on the head or a surface a
+    negative value counts as 0 (the curve never goes into the head). `reference`: whether the stroke landed on the
+    reference (a script's stroke_json: its gaps), else the Draw page's mode"""
+    d = f32(hm.draw_distance)
+    if d < 0 and not (reference if reference is not None else reference_of(hm) is not None):
+        d = 0.0
+    return P.S.scale * (d / 100)
 
 
 def ceiling_of(hm, P):
