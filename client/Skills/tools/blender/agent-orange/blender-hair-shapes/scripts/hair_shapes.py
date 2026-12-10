@@ -94,7 +94,7 @@ CORE = "AO Shapes to Hair"
 CORE_VERSION = 5  # 2: mesh shapes rooted by crease or UV seam, smoothed and made denser; 3: one whole strand per root;
 #                   4: each guide's hs_streak (its index), which children made from it keep; 5: Even Roots
 EVEN = "AO Even Roots"
-EVEN_VERSION = 1
+EVEN_VERSION = 2
 STREAK_ATTR = "hs_streak"  # strands made together (a guide and its children, or a Strand Layers first-layer copy and its
 #                            copies): the hair material's Streaks give them one colour
 ASSETS = ("Duplicate Hair Curves", "Clump Hair Curves", "Trim Hair Curves", "Frizz Hair Curves", "Hair Curves Noise",
@@ -1276,14 +1276,24 @@ def even_roots_group():
     last = math("SUBTRACT", count, 1)
     width = math("MAXIMUM", math("MAXIMUM", gap(point(ia, 0), point(ib, 0)), gap(point(ia, half), point(ib, half))),
                  gap(point(ia, last), point(ib, last)))
+    # a pair whose guides end far apart in length (one root to tip under half the other's) is no pair: one strand
+    # died early where the wall pinched shut (two curves touching, welded into triangles), and guides blended between
+    # it and its full-length neighbour fanned out of the hair as a comb of ever shorter teeth (Bang5, oni Hime
+    # 2026-12-11). Such a pair gets no guides and stays out of the average.
+    la, lb = gap(point(ia, 0), point(ia, last)), gap(point(ib, 0), point(ib, last))
+    alike = N("FunctionNodeCompare")
+    alike.data_type, alike.operation = "FLOAT", "GREATER_EQUAL"
+    L(math("DIVIDE", math("MINIMUM", la, lb), math("MAXIMUM", math("MAXIMUM", la, lb), 1e-9)), _in(alike, "A"))
+    _in(alike, "B").default_value = 0.5
     stat = N("GeometryNodeAttributeStatistic")
     stat.data_type, stat.domain = "FLOAT", "POINT"
     L(pairs.outputs[0], _in(stat, "Geometry"))
+    L(alike.outputs[0], _in(stat, "Selection"))
     L(width, _in(stat, "Attribute"))
     # new guides: as many as make the pair about as wide as the average one (a pair under 1.5 x the average gets none)
     extra = math("MAXIMUM", math("SUBTRACT", math("ROUND", math("DIVIDE", width, math("MAXIMUM", _out(stat, "Mean"),
                                                                                          1e-9))), 1), 0)
-    extra = math("MULTIPLY", math("MINIMUM", extra, 16), _out(gin, "Even"))
+    extra = math("MULTIPLY", math("MULTIPLY", math("MINIMUM", extra, 16), _out(gin, "Even")), alike.outputs[0])
     keep = N("GeometryNodeCaptureAttribute")
     keep.domain = "POINT"
     keep.capture_items.new("INT", "iA")
@@ -1342,6 +1352,10 @@ def core_group():
     every root gets one whole strand where Mesh to Curve cut the strands into pieces where columns meet."""
     ng = bpy.data.node_groups.get(CORE)
     if ng is not None and ng.get("hs_version", 1) >= CORE_VERSION:
+        fill = next((n for n in ng.nodes if n.bl_idname == "GeometryNodeGroup" and n.node_tree
+                     and n.node_tree.name.startswith(EVEN)), None)
+        if fill is not None:  # a newer Even Roots goes into the existing guides group
+            fill.node_tree = even_roots_group()
         return _drop_previews(ng)
     if ng is not None:  # an older one in this file: keep it for the modifiers that use it, build the new one
         ng.name = f"{CORE} (v{ng.get('hs_version', 1)})"
