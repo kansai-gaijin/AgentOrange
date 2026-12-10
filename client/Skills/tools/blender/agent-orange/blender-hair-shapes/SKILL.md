@@ -510,8 +510,9 @@ only adds the root of each converted lock and the strands.
   - A side lock is one stroke and a Profile. Draw it from the side, a little behind and below (Numpad 3,
     then orbit with the middle mouse about 25° towards the back and 9° down): the part drawn with Alt
     hangs on the plane facing that view, which brings the lock's end in towards the chin; from the plain
-    side it hangs straight down past the chin. Start at the bangs' outer corner, beside the bangs (a
-    root higher up shows as a band over the crown), and draw down the lock's middle, with Alt from the
+    side it hangs straight down past the chin. Start where the pictures' lock starts: beside the bangs'
+    outer corner, or on the top of the head beside the part when the pictures show it as a band from
+    there (hair2), and draw down the lock's middle, with Alt from the
     cheekbone (Distance from Head 2.2 %, Root Rise 28 %: 8 mm and 10 cm on a life-size head). Then
     D > Modifiers > Profile > Quad > Apply. Set the Radius to 8 mm at the Start, 15 in the Middle and 12
     at the End (about 3 cm wide and 1 cm thick), untick Collapse the Tip, and Convert to Curves & Walls:
@@ -522,6 +523,14 @@ only adds the root of each converted lock and the strands.
     about 3 cm wide from the side and 1 cm from the front; edge-on (90 off) it stands out from the face
     and from the side you see its thin edge, see-through. The preview and Convert to Curves & Walls
     agree since 1.2.23 (before, a tight bend near the root turned the converted lock 20 to 45° more).
+    The turn is counted from the stroke's first point and carried along it, so the same numbers on a
+    stroke that starts somewhere else mean something else: hair2's lock drawn again from the top of the
+    head with the temple lock's 10 / 45 / 85 came out edge-on to the cheek (wide from the front, thin
+    from the side); it took 85 / 120 / 170, and Radius 14 / 13 / 11 mm for the band the pictures show
+    from the top down. After moving a lock's root, set its rotations again.
+    To move part of a lock, drag a box over its anchors, press G and an axis (X, Y and Z are the
+    model's, whatever the view; Y is towards the back) and type the distance in metres: hair2's lock
+    sat 8 mm in front of the pictures' below the cheek, and G Y 0.008 in Look Through Left put it on them.
   - A lock whose end curls (a J, a ringlet), drawn on a reference mesh: Look Through the view that
     faces the curl (a curl rolling forward and in towards the chest faces the Front 45 view), Depth
     2.5 % (9 mm, the middle of a lock 18 mm thick), and Alt from where the lock leaves the shoulder: the
@@ -537,7 +546,8 @@ only adds the root of each converted lock and the strands.
     about its middle and, mirrored twice, swings as the first one does. **G X** moves it back until it
     joins the lock (the header shows how far). Click the line again (its curve now), D > Selection >
     **Its Modifier**, and on the Modifiers tab give the copy its own End rotation: its ribbon carries on
-    from the mirrored part above (hair2: 0, against the first lock's 85). Then Convert to Curves & Walls
+    from the mirrored part above (hair2: 0 against the first lock's 85 for the lock from the temple, -80
+    against 170 for the lock from the top of the head). Then Convert to Curves & Walls
     on each lock's modifier; a click on a lock whose group is not the active one selects its modifier.
   - A stroke lands on the head where it passes over it; a point more than 3 % of the model size behind
     the last one (past an edge, onto the head behind an ear) doesn't count, nor, once in the air, one
