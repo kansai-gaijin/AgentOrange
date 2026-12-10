@@ -180,7 +180,9 @@ ornaments):
   named after it, and each spline becomes a curve with its root first. The root is the end nearer the head.
   Where both ends touch the head, the curve takes its direction from its nearest neighbour. The curves are
   put in order across, and open walls join them (Walls: None, Open or Closed; Segments; Bulge;
-  Anchors). Give each side of a part, and each lock that should not join its neighbour, its own curve
+  Anchors). Loops broken at a triangle, a pole or a small hole are joined back into one curve (Join Gaps,
+  30 mm): pieces sharing a vertex, or a gap that runs straight on from both ends. Where three ends or
+  more meet (a whorl) nothing joins. Give each side of a part, and each lock that should not join its neighbour, its own curve
   object. One object across a part makes one sheet that folds over it.
 
 **Write the reading as a table, one row per section:**

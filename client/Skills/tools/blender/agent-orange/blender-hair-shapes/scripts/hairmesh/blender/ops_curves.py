@@ -2,7 +2,8 @@
 """Curves to Shapes (1.2.39): ordinary Blender curve objects become Hair Shapes curves. Each selected curve object
 becomes a group named after it; each spline becomes one curve, root first (the end nearer the head); with walls, the
 curves are put in order across the lock and walls join neighbours. The way in from a hair reference mesh: pick edge
-loops along its locks, separate them, Object > Convert > Curve, then this.
+loops along its locks, separate them, Object > Convert > Curve, then this. A loop broken at a triangle, a pole or a
+hole comes as several splines: Join Gaps puts pieces that meet and run on the same way back together.
 
 Anchors are the spline's own points (Bezier: its control points); Anchors > 0 resamples each curve to that many,
 evenly along it. The order across is the Fiedler vector of how near the curves lie to each other, so a row of
@@ -43,6 +44,63 @@ def resample(pts, n):
         return P[:1].repeat(n, 0)
     t = np.linspace(0, s[-1], n)
     return np.stack([np.interp(t, s, P[:, k]) for k in range(3)], 1)
+
+
+def _end_dir(l, tail, k=3):
+    """the way the polyline leaves at its end (tail) or its start, over its last k points"""
+    a, b = (l[-1], l[max(len(l) - 1 - k, 0)]) if tail else (l[0], l[min(k, len(l) - 1)])
+    d = a - b
+    return d / d.length if d.length > 1e-9 else d
+
+
+def join_pieces(lines, gap, cosmin=0.7):
+    """edge loops of a real retopo stop at every triangle, pole and hole, so one lock comes as several pieces: two
+    pieces whose ends lie within `gap` of each other and run on the same way become one, the nearest and straightest
+    pair first, until no pair is left. Two pieces that end on the same vertex join unless they turn back (a V of two
+    locks); where three ends or more meet at one point it is a fan (a whorl, a pole's roots), and nothing joins there."""
+    lines = [list(l) for l in lines]
+    touch = min(gap, 0.001) * 0.5
+    while True:
+        ends = [l[k] for l in lines for k in (0, -1)]
+        best = None
+        for i in range(len(lines)):
+            for j in range(i + 1, len(lines)):
+                for ti in (True, False):
+                    for tj in (True, False):
+                        a, b = lines[i][-1 if ti else 0], lines[j][-1 if tj else 0]
+                        d = (a - b).length
+                        if d > gap:
+                            continue
+                        if d <= touch:                              # the same vertex: a loop that stopped at a pole
+                            if sum((e - a).length <= touch for e in ends) > 2:
+                                continue                            # three ends or more: a fan (a whorl, a pole's roots)
+                            c = -_end_dir(lines[i], ti, 1).dot(_end_dir(lines[j], tj, 1))   # the last edges
+                            if c < 0:
+                                continue                            # turning back: a V of two locks, not one
+                            score = 1 - c
+                            if best is None or score < best[0]:
+                                best = (score, i, j, ti, tj)
+                            continue
+                        di, dj = _end_dir(lines[i], ti), _end_dir(lines[j], tj)
+                        c = -di.dot(dj)                             # both leaving outward: opposite
+                        if c < cosmin:
+                            continue
+                        if d > touch:                               # a gap goes on straight from both ends, never sideways
+                            g = (b - a) / d                         # to the next lock's end
+                            if g.dot(di) < cosmin or -g.dot(dj) < cosmin:
+                                continue
+                        score = 1 + d / max(gap, 1e-9) + (1 - c)    # (after every shared vertex)
+                        if best is None or score < best[0]:
+                            best = (score, i, j, ti, tj)
+        if best is None:
+            return lines
+        _s, i, j, ti, tj = best
+        A = lines[i] if ti else lines[i][::-1]                      # A ends at the joint
+        B = lines[j][::-1] if tj else lines[j]                      # B starts at it
+        if (A[-1] - B[0]).length < 1e-6:
+            B = B[1:]
+        lines[i] = A + B
+        del lines[j]
 
 
 SURE = 0.003                                                        # ends this much nearer the head than each other: a clear root
@@ -127,6 +185,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
     segs: IntProperty(name='Segments', default=3, min=1, max=32, description='Quads across each wall')
     bulge: FloatProperty(name='Bulge', default=0.15, min=-1.0, max=1.0, subtype='FACTOR',
                          description='How far a wall bows out, as a share of its width (0 flat)')
+    join: FloatProperty(name='Join Gaps', default=0.03, min=0.0, max=0.1, subtype='DISTANCE', unit='LENGTH',
+                        description='Pieces of one lock whose ends lie this close and run on the same way become one curve (a loop broken at a triangle, a pole or a hole); 0: every spline is a curve')
     anchors: IntProperty(name='Anchors', default=0, min=0, max=200,
                          description="Anchors per curve, evenly along it (0: the spline's own points)")
     hide_source: BoolProperty(name='Hide the Curve Objects', default=True)
@@ -144,6 +204,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
     def draw(self, context):
         lay = self.layout
         lay.use_property_split = True
+        lay.prop(self, 'join')
         lay.prop(self, 'anchors')
         lay.prop(self, 'walls')
         col = lay.column()
@@ -169,11 +230,13 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 if len(pts) < 2:
                     short += 1
                     continue
-                if self.anchors >= 2:
-                    pts = [Vector(p) for p in resample(pts, self.anchors)]
                 lines.append(pts)
             if not lines:
                 continue
+            if self.join > 0:
+                lines = join_pieces(lines, self.join)
+            if self.anchors >= 2:
+                lines = [[Vector(p) for p in resample(l, self.anchors)] for l in lines]
             lines = roots_first(lines, head)
             g = G.createGroup(P, None, ob.name)
             cs = []
