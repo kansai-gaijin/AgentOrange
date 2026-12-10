@@ -463,7 +463,9 @@ only adds the root of each converted lock and the strands.
     - Root Rise starts the curve on the head under the reference and eases it up to that depth. No point goes
       deeper than the head, so where the reference's hair is thin (a hairline, a part) the curve lies on the skin.
       The curve gets an anchor where the rise ends, so it rises over that length and no further (without it,
-      By Tolerance kept no point there and a 1 % rise spread over 3 cm or more).
+      By Tolerance kept no point there and a 1 % rise spread over 3 cm or more). At a part in thick hair keep
+      it about 1 %: the hair then stands at nearly its full thickness right beside the part. With 3 % (1 cm)
+      in hair 3 cm thick, a notch ran along the part and showed in the outline from the front and from behind.
     - Where the surface turns away from the view (the top of the head seen from behind or from the side),
       a few pixels of the stroke cover centimetres of it. The stroke takes extra samples there, so a stroke
       that starts on the outline still rises over Root Rise, not over the 2-3 cm to its next sample (before
@@ -483,7 +485,13 @@ only adds the root of each converted lock and the strands.
       Head only where the hair underneath flows another way.
     - Give strokes on the reference and strokes on the head their own groups. In one group the wall
       between the two layers folds into a fin (the sides' top drawn on the reference from above and the
-      temples on the head from the side: a bald strip at the temple).
+      temples on the head from the side: a bald strip at the temple). Give the layer on the head the
+      Distance where it meets the layer above (hair2's temples: 3 %, against the sides' lowest curves 14 mm
+      off the head; at 2 % the step showed as an edge under the crown).
+    - Where one stroke takes a very different path from the next (one straight to a bun, the next out over
+      the temple first and then back to it), draw one or two strokes in between. The wall between two such
+      strokes twists, and its hair splits into cords that stand off the rest: ridges over the crown, seen
+      from the side. Two groups instead leave a bald strip between them.
     - Drawing the back from behind, start each stroke just inside the outline of the head's hair (3 px
       under its top edge). A stroke that starts lower lands on the back of the crown, its root goes to
       the scalp under that, and the hair climbs out from under the hair above: a crease along the crown.
@@ -725,6 +733,13 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
   `model="HUANG"`, `reflection` sets the white primary highlight; too much washes dark dye grey.
   Radial roughness and coat apply to the default Chiang model. A glossy wig fibre shows one crisp
   pale band across each lock; matte hair shows a broad soft sheen.
+  - **A saturated dye (royal blue) that renders pale:** fix the gloss, not the strand colours. The
+    blue space buns matched the pictures' deep blue with broad soft highlights at Huang, Reflection 0,
+    Roughness 0.45, Transmission 0.75, Secondary 0.75. With Reflection on, AgX rolled the bright blue
+    toward white: pale violet highlights on 11 % of the hair, against 1-2 % in the pictures.
+    Transmission and Secondary 0.5 went too dark. Lighter strand colours, or strands shifted toward
+    the highlights' hue, turned the whole hair teal or steel grey. The BSDF makes a dark blue absorb
+    red far more than green, so light that passes through the strands comes out cyan.
 - **Changing an existing hair's material:** Shapes to Hair sets the material inside the modifier
   stack, over the material slot, so a new slot material changes nothing. Use
   `hs.use_material(hair, mat)`, or the Hair Material panel's field and New.
