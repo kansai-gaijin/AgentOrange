@@ -24,8 +24,8 @@ Hair:
                                      (hair(thin=...) adds it too)
   tip_fade(hair, fade)               each strand eases to a point over the last `fade` share of its length
                                      (hair(fade=...))
-  big_clumps(hair, size, factor, shape)  clumps of many strands about `size` across, gathering near the tips by
-                                     default (thin_tips clump_amount: per-clump lengths)
+  big_clumps(hair, size, factor, shape)  clumps of many strands about `size` across; shape over 0.5 gathers them
+                                     only over the strands' last part (thin_tips clump_amount: per-clump lengths)
   hair_material(name, colours, gradient, by_clump, ...)   Principled Hair: each strand (or clump) takes one of
                                      the strand colours, a root-to-tip gradient lies over it (on a tip_share of
                                      the strands, staggered), plus an EEVEE output; the Hair Material panel edits it
@@ -2308,6 +2308,7 @@ def cards_to_sections(objects, shapes=SHAPES, prefix="Cards "):
 
 THIN = "HS Thin Tips"
 CLUMP_ATTR = "hs_clump"  # which clump a strand is in, written by big_clumps()
+CLUMP_PULL_ATTR = "hs_clump_pull"  # how far each point is pulled into its clump, when big_clumps gathers near the tips
 
 
 def thin_tips_group():
@@ -2741,7 +2742,7 @@ def thin_tips(ob, amount=0.4, bias=1.5, clump_amount=0.0, seed=0):
 
 
 CLUMP_MAP = "HS Clump Map"
-CLUMP_MAP_VERSION = 5
+CLUMP_MAP_VERSION = 6               # 6: Pull and Start, the hs_clump_pull of each point (1.2.28)
 
 
 def clump_map_group():
@@ -2753,7 +2754,9 @@ def clump_map_group():
     every layer of hair over a spot, as real clumps do, instead of a thick sheet clumping in separate layers.
     Its centre is the strand nearest the middle of the clump's strands there; a strand whose root or tip is more
     than twice Size from the centre's stays out of it (strands of different lengths crossing part way down).
-    Writes hs_clump (the centre's index) on each strand, for Clump's Guide Index and thin_tips.
+    Writes hs_clump (the centre's index) on each strand, for Clump's Guide Index and thin_tips, and hs_clump_pull on
+    each point: Pull eased in (smoothstep) from Start along the strand to its tip, which big_clumps feeds to the Clump's
+    Factor when the clumps gather only near the tips (version 6).
     Version 1 (cubes, centred on the lowest-numbered strand) left long straight slits: a cube's first strand
     can sit at its edge, so its clump pulled a whole cube's width sideways, away from the next one. Versions 2
     and 3 put every strand in a clump of its own (see the seed shift below). An older copy in the file is
@@ -2784,6 +2787,14 @@ def clump_map_group():
         s.default_value, s.min_value, s.max_value, s.subtype = 0.25, 0.0, 1.0, "FACTOR"
         s.description = ("How much a strand's height off the Surface counts: 0 clumps every layer over a spot "
                          "together, 1 groups in plain 3D (a thick sheet then clumps in separate layers)")
+    if "Pull" not in have:
+        s = io.new_socket("Pull", in_out="INPUT", socket_type="NodeSocketFloat")
+        s.default_value, s.min_value, s.max_value, s.subtype = 0.7, 0.0, 1.0, "FACTOR"
+        s.description = "How far the strands are pulled into their clump at the tip (hs_clump_pull)"
+    if "Start" not in have:
+        s = io.new_socket("Start", in_out="INPUT", socket_type="NodeSocketFloat")
+        s.default_value, s.min_value, s.max_value, s.subtype = 0.6, 0.0, 0.95, "FACTOR"
+        s.description = "Where along the strands (0 root, 1 tip) the pull starts, easing in to Pull at the tip"
     ng.nodes.clear()
     ng["hs_version"] = CLUMP_MAP_VERSION
     N, L = ng.nodes.new, ng.links.new
@@ -2922,23 +2933,48 @@ def clump_map_group():
     _in(store, "Name").default_value = CLUMP_ATTR
     L(_out(gin, "Geometry"), _in(store, "Geometry"))
     L(pick.outputs[0], _in(store, "Value"))
-    L(store.outputs[0], gout.inputs[0])
+    # how far each point is pulled into its clump: none before Start, eased in (smoothstep) to Pull at the tip. The
+    # bundled Clump's own Shape can't do that: over 0.5 it is 1 - (1 - t)^k, which still pulls a fifth of the way at
+    # mid-length, so a fringe gathered to points at the hem opened slits most of its length (hair2, 2026-12-10)
+    par = N("GeometryNodeSplineParameter")
+    ease = N("ShaderNodeMapRange")
+    ease.interpolation_type = "SMOOTHSTEP"
+    L(_out(par, "Factor"), _in(ease, "Value"))
+    L(_out(gin, "Start"), _in(ease, "From Min"))
+    _in(ease, "From Max").default_value = 1.0
+    pull = N("ShaderNodeMath")
+    pull.operation = "MULTIPLY"
+    L(_out(ease, "Result"), pull.inputs[0])
+    L(_out(gin, "Pull"), pull.inputs[1])
+    store2 = N("GeometryNodeStoreNamedAttribute")
+    store2.data_type, store2.domain = "FLOAT", "POINT"
+    _in(store2, "Name").default_value = CLUMP_PULL_ATTR
+    L(store.outputs[0], _in(store2, "Geometry"))
+    L(pull.outputs[0], _in(store2, "Value"))
+    L(store2.outputs[0], gout.inputs[0])
     return ng
 
 
-def big_clumps(ob, size=0.006, factor=0.7, shape=0.8, along=0.6, seed=0, tip_spread=None, surface=None, depth=0.25):
+def big_clumps(ob, size=0.006, factor=0.7, shape=0.8, along=None, seed=0, tip_spread=None, surface=None, depth=0.25):
     """Clumps of many strands instead of one per guide (for a mesh lock the guides sit a millimetre or two
     apart, so the usual clumps are tiny): a Clump Map modifier groups strands about `size` apart by
-    where they are part way down (see clump_map_group), and the Clump modifier pulls each group to its
-    centre strand (factor: how far, at the tip; shape: 0 the same all along, 0.5 growing evenly from the root,
-    lower grows sooner, higher gathers only near the tips). The groups (hs_clump) also give thin_tips' Clump
-    Amount a length per clump.
+    where they are part way down (`along`; see clump_map_group), and the Clump modifier pulls each group to its
+    centre strand (factor: how far, at the tip). shape: where along the strands they gather. Up to 0.5 the bundled
+    Clump's own curve (0 the same all along, 0.5 growing evenly from the root, lower grows sooner). Over 0.5 the
+    hair stays whole and only its last 2 x (1 - shape) gathers, eased in (0.8: the last 40%, 0.85: the last 30%):
+    the Clump Map writes that pull on each point and the Clump's Factor reads it. The groups are then taken where
+    that stretch begins and ends, half way (`along` None: that, or 0.6 for shape 0.5 or under). The groups
+    (hs_clump) also give thin_tips' Clump Amount a length per clump.
     Measured on a hime fringe (6 mm clumps, frizz 0.8 mm, noise 1.5 mm): shape 0.3 opened see-through gaps all
     the way up (long slits, 3-8% of the width from the hem to 4 cm above it, at factor 0.45); shape 0.8 at factor
     0.7 breaks the hem into points (9% open just above it) and leaves the fringe whole higher up (1-3%), like
     real bangs. Hair combed back into buns: 9 mm, factor 0.45, shape 0.5 (grooves, no scalp). Shape 0.3 there
     opened pinholes where that hair bridges air, such as the nape hair rising to a bun seen from the front:
     the backdrop showed through as bright dots under the ear (shape 0.5 cut them by 80%).
+    Before 1.2.28 shape over 0.5 was the bundled Clump's too, 1 - (1 - t)^k: on hair2's swept fringe (14 mm clumps
+    at factor 0.9, shape 0.86) its pull at mid-length (15-25% of the tip's) opened long slits from 2 cm under the
+    part to the hem. Gathered over the last 30% only (30 mm clumps, factor 0.95, shape 0.85) the fringe stayed whole
+    and its hem broke into a few big points, as in the pictures.
     surface (the hair's parent head by default) and depth: a strand's height off the head counts only `depth`
     of its distance, so each clump takes in every layer of hair over a spot (see clump_map_group).
     Strand Layers hair (layers mode) has no Clump modifier: it gets one, right after the layers. Its own Clumping
@@ -2955,14 +2991,20 @@ def big_clumps(ob, size=0.006, factor=0.7, shape=0.8, along=0.6, seed=0, tip_spr
     cm.node_group = clump_map_group()                               # an older Clump Map is rebuilt
     if surface is None and ob.parent is not None and ob.parent.type == "MESH":
         surface = ob.parent
-    _set_inputs(cm, {"Size": size, "Along": along, "Seed": seed, "Depth": depth, "Surface": surface})
+    tips = shape > 0.5                                              # gathers only near the tips: the eased pull
+    start = min(max(2.0 * shape - 1.0, 0.0), 0.95)
+    if along is None:
+        along = (1.0 + start) / 2.0 if tips else 0.6
+    _set_inputs(cm, {"Size": size, "Along": along, "Seed": seed, "Depth": depth, "Surface": surface,
+                     "Pull": factor, "Start": start})
     names = [m.name for m in ob.modifiers]
     i, j = names.index("Clump Map"), names.index("Clump Hair Curves")
     if i > j:                                                       # the map goes right before the Clump
         ob.modifiers.move(i, j)
     elif i < j - 1:
         ob.modifiers.move(i, j - 1)
-    vals = {"Factor": factor, "Shape": shape, "Existing Guide Map": False}
+    # Shape 0 is the bundled Clump's "the same all along": the pull is then hs_clump_pull's alone
+    vals = {"Factor": factor, "Shape": 0.0 if tips else shape, "Existing Guide Map": False}
     if tip_spread is not None:
         vals["Tip Spread"] = tip_spread
     _set_inputs(md, vals)
@@ -2970,6 +3012,12 @@ def big_clumps(ob, size=0.006, factor=0.7, shape=0.8, along=0.6, seed=0, tip_spr
         if getattr(it, "in_out", "") == "INPUT" and it.name == "Guide Index":
             sock = getattr(md.properties.inputs, it.identifier)
             sock.type, sock.attribute_name = "ATTRIBUTE", CLUMP_ATTR
+        if getattr(it, "in_out", "") == "INPUT" and it.name == "Factor":
+            sock = getattr(md.properties.inputs, it.identifier)
+            if tips:
+                sock.type, sock.attribute_name = "ATTRIBUTE", CLUMP_PULL_ATTR
+            else:
+                sock.type = "VALUE"
         if getattr(it, "in_out", "") == "OUTPUT" and it.name == "Guide Index":
             getattr(md.properties.outputs, it.identifier).attribute_name = ""
     md.show_viewport = md.show_render = cm.show_viewport = cm.show_render = True

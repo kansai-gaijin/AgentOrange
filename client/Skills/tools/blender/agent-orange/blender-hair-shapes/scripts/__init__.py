@@ -61,7 +61,8 @@ def _thin(amount, bias, clump_amount):
 
 # The Strands button's Looks: whole sets of its settings, as a hime wig took them (2026-12-09) on a life-size head.
 # Combed: hair combed smooth to where it's gathered (its ends are hidden there); Fringe: a blunt cut; Hanging Lock:
-# a lock that hangs free. Picking one fills the settings, which can then be changed one by one.
+# a lock that hangs free; Curled Lock; Pointed Fringe: big points at the hem. Picking one fills the settings, which can
+# then be changed one by one.
 # Combed had 6 x 14 copies a guide: on sides combed into a bun (hair2, 2026-12-10) the scalp showed between the
 # streaks in Cycles, 10 x 20 still let it through in places, 12 x 24 (the Fringe's) covers it.
 _LOOK_BASE = dict(root_fade=0.012, root_share=0.6, tip_spread=0.0004, strand_radius=0.00005, smoothness=0, taper=0.1)
@@ -81,6 +82,12 @@ LOOKS = {
     "CURL": dict(_LOOK_BASE, layer1=12, wander1=0.004, layer2=24, wander2=0.0015, wave=0.07, density=3, points=60,
                  trim=0.002, clump_size=0.006, clumping=0.7, clump_shape=0.8, frizz=0.0008, noise=0.0015, thin=0.05,
                  thin_bias=1.8, clump_lengths=0.03, fade=0.1, volume=0.0),
+    # Pointed Fringe (hair2's swept bangs, 2026-12-10, 1.2.28): the fringe stays whole and its last 30% gathers into a
+    # few big points (30 mm clumps nearly all the way in), cut short only a little so the points keep their length.
+    # Fringe's 6 mm clumps gave a blunt hem; 14 mm with the old clump curve opened slits from the part down
+    "POINTED": dict(_LOOK_BASE, layer1=12, wander1=0.0025, layer2=24, wander2=0.0012, wave=0.06, density=4, points=28,
+                    trim=0.0, clump_size=0.03, clumping=0.95, clump_shape=0.85, frizz=0.0003, noise=0.0008, thin=0.05,
+                    thin_bias=1.8, clump_lengths=0.03, fade=0.1, volume=0.0),
 }
 
 
@@ -455,7 +462,7 @@ class HS_OT_shape_strands(bpy.types.Operator):
     """Grow strands on the groups of the Hair Shapes project that have converted meshes (one hair object per group,
     live: it follows every conversion). All groups: the ones without strands get them. One group: its strands are made
     again with these settings, so each section can have its own (a fringe's blunt ends, a lock's soft ones). Look fills
-    the settings for a kind of hair (Combed, Fringe, Hanging Lock)"""
+    the settings for a kind of hair (Combed, Fringe, Hanging Lock, Curled Lock, Pointed Fringe)"""
     bl_idname = "hair_shapes.shape_strands"
     bl_label = "Strands from Hair Shapes"
     bl_options = {"REGISTER", "UNDO"}
@@ -469,7 +476,9 @@ class HS_OT_shape_strands(bpy.types.Operator):
         ("LOCK", "Hanging Lock", "A lock that hangs free (a side lock): long strands, pointed clumps, ends that thin out "
                                  "at different lengths and fade"),
         ("CURL", "Curled Lock", "A lock whose end curls (a ringlet, a J): Hanging Lock with ends that stay full to the "
-                                "tip, so the curl keeps its shape, and more points along each strand for the turn")),
+                                "tip, so the curl keeps its shape, and more points along each strand for the turn"),
+        ("POINTED", "Pointed Fringe", "A fringe that stays whole and breaks into a few big pointed clumps over its "
+                                      "last third (swept or anime bangs): wide clumps that meet in points, full ends")),
         description="Fill the settings below for a kind of hair, then change them one by one if needed")
     smoothness: IntProperty(name="Smoothness", default=0, min=0, max=4,
                             description="Smoothing levels before the guides (converted meshes are smooth already)")
@@ -511,11 +520,13 @@ class HS_OT_shape_strands(bpy.types.Operator):
     clumping: FloatProperty(name="Clumping", default=0.7, min=0.0, max=1.0,
                             description="How far each clump's strands pull together at the tip: 0 keeps them apart "
                                         "(a smooth, combed sheet that reads as plastic); 0.7 pointed tips with small "
-                                        "gaps between them")
+                                        "gaps between them; 1 each clump ends in one point")
     clump_shape: FloatProperty(name="Clump shape", default=0.8, min=0.0, max=1.0,
-                               description="Where along the strands the clumps gather: 0.8 only near the tips (a "
-                                           "fringe's hem breaks into points, the rest stays whole); 0.3 from high up "
-                                           "(grooves down the hair, and gaps that run its whole length)")
+                               description="Where along the strands the clumps gather. Up to 0.5 from the root on "
+                                           "(0.5 growing evenly to the tip, lower sooner): grooves down the hair, and "
+                                           "gaps that can run its whole length. Over 0.5 the hair stays whole and only "
+                                           "its last part gathers: 0.8 the last 40%, 0.85 the last 30% (a fringe's hem "
+                                           "breaks into points)")
     tip_spread: FloatProperty(name="Tip spread", default=0.0, min=0.0, unit="LENGTH", precision=4,
                               description="How far each clump's tips fan apart (a few tenths of a millimetre keeps the "
                                           "points from ending as one needle). 0: off")

@@ -420,9 +420,18 @@ only adds the root of each converted lock and the strands.
     hair combed smooth to where it's gathered (a back, sides into a bun, the layers under the hair),
     **Fringe** for a blunt-cut fringe, **Hanging Lock** for a lock that hangs free, **Curled Lock** for
     one whose end curls (Hanging Lock's cut ends thin a curl in the lock's last third to a few wisps;
-    here they stay full to the tip, with 60 points along each strand for the turn). Pick the group, then
+    here they stay full to the tip, with 60 points along each strand for the turn), **Pointed Fringe** for
+    a fringe that stays whole and breaks into a few big points at the hem (swept or anime bangs: 30 mm
+    clumps pulled 0.95 of the way in over the last 30%). Pick the group, then
     its Look; change single settings after that if needed. Every Look gives each guide 12 x 24
     copies: with 6 x 14 the scalp showed between the streaks of sides combed into a bun (Cycles).
+  - **Clump shape** says where along the strands the clumps gather. Up to 0.5 the pull starts at the
+    root (grooves down the hair; 0.5 grows evenly). Over 0.5 the hair stays whole and only its last part
+    gathers: 0.8 the last 40%, 0.85 the last 30%. Before 1.2.28 the values over 0.5 still pulled a fifth
+    of the way at mid-length, so a fringe gathered into points at the hem showed long slits from near
+    the part down. **Clump size** sets how many points: the hem of a 10 cm wide fringe got ~14 small
+    points at 14 mm, 4-5 big ones at 30 mm. Strong clumping (0.95-1) needs short cuts (Clump lengths
+    0.03): long ones cut off the converged ends and leave blunt brushes.
   - **Even roots** (on by default) adds guides between two neighbouring guides that lie much farther
     apart than the average two, blending their shapes, so the new ones converge where the pair does.
     Density gives every wall the same number of guides, so a wall between strokes drawn far apart (a
