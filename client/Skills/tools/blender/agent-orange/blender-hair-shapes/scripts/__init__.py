@@ -1321,29 +1321,80 @@ class HS_PT_material(bpy.types.Panel):
         col.prop(p, "ior")
 
 
-# The settings a hair keeps live, by modifier node group: (input, label). A group not listed shows all its plain
+# The settings a hair keeps live, by modifier node group: (input, label, mm). A group not listed shows all its plain
 # inputs. Frizz, noise, trim and the rest were only set once, in the operator that made the hair, and then sat in
 # the modifier stack under the bundled assets' own names, so users looked for them and did not find them.
+# mm: a length, shown in millimetres on a slider that runs to that many: the inputs themselves are metres with no
+# range, so a drag moved them by whole metres, and 0.0023 read as small where 2.3 mm of frizz on points 6 mm apart
+# bends every step of a strand by 40 degrees.
 SETTINGS = {
-    "AO Shapes to Hair": (("Guides per Lock", None), ("Points per Guide", None), ("Fill", None),
-                          ("Smoothness", None), ("Density", None), ("Even Roots", None)),
-    "HS Strand Layers": (("Layer 1", None), ("Wander 1", None), ("Layer 2", None), ("Wander 2", None),
-                         ("Wave Length", None), ("Root Fade", None), ("Root Share", None), ("Clumping", None),
-                         ("Seed", None)),
-    "Duplicate Hair Curves": (("Amount", "Children"), ("Radius", "Spread"), ("Seed", None)),
-    "Clump Hair Curves": (("Factor", "Clumping"), ("Shape", None), ("Tip Spread", None),
-                          ("Guide Distance", "Clump Size")),
-    "Trim Hair Curves": (("Random Offset", "Trim"), ("Seed", None)),
-    "Frizz Hair Curves": (("Distance", "Frizz"), ("Shape", None), ("Seed", None)),
-    "Hair Curves Noise": (("Distance", "Noise"), ("Scale", None), ("Seed", None)),
-    "Set Hair Curve Profile": (("Radius", "Strand Radius"), ("Shape", "Taper")),
-    "AO Keep Out Of Head": (("Margin", None),),
+    "AO Shapes to Hair": (("Guides per Lock", None, None), ("Points per Guide", None, None), ("Fill", None, None),
+                          ("Smoothness", None, None), ("Density", None, None), ("Even Roots", None, None)),
+    "HS Strand Layers": (("Layer 1", None, None), ("Wander 1", None, 10), ("Layer 2", None, None),
+                         ("Wander 2", None, 5), ("Wave Length", None, 200), ("Root Fade", None, 30),
+                         ("Root Share", None, None), ("Clumping", None, None), ("Seed", None, None)),
+    "Duplicate Hair Curves": (("Amount", "Children", None), ("Radius", "Spread", 20), ("Seed", None, None)),
+    "Clump Hair Curves": (("Factor", "Clumping", None), ("Shape", None, None), ("Tip Spread", None, None),
+                          ("Guide Distance", "Clump Size", 30)),
+    "Trim Hair Curves": (("Random Offset", "Trim", 20), ("Seed", None, None)),
+    "Frizz Hair Curves": (("Distance", "Frizz", 1), ("Shape", None, None), ("Seed", None, None)),
+    "Hair Curves Noise": (("Distance", "Noise", 3), ("Scale", None, None), ("Seed", None, None)),
+    "Set Hair Curve Profile": (("Radius", "Strand Radius", 0.2), ("Shape", "Taper", None)),
+    "AO Keep Out Of Head": (("Margin", None, 3),),
 }
 PLAIN = {"NodeSocketFloat", "NodeSocketInt", "NodeSocketBool", "NodeSocketVector"}
 
 
 def _hair_modifiers(ob):
     return [m for m in ob.modifiers if m.type == "NODES" and m.node_group] if ob and ob.type == "CURVES" else []
+
+
+def _base(group):
+    return next((k for k in SETTINGS if group.name == k or group.name.startswith(k + ".")), None)
+
+
+def _held(md, name):
+    """the value holder of a node modifier's input by name (Blender 5 keeps them in properties.inputs)"""
+    sock = next((i for i in md.node_group.interface.items_tree
+                 if getattr(i, "in_out", "") == "INPUT" and getattr(i, "name", "") == name), None)
+    return getattr(md.properties.inputs, sock.identifier, None) if sock else None
+
+
+def _mm_prop(base, name):
+    return "hs_mm_" + "".join(c if c.isalnum() else "_" for c in f"{base}_{name}".lower())
+
+
+def _mm_access(base, name):
+    """getter and setter in millimetres for the first `base` modifier's input `name` (Blender's get and set take
+    only the object, so the input is closed over)"""
+    def held(ob):
+        md = next((m for m in _hair_modifiers(ob) if _base(m.node_group) == base), None)
+        return _held(md, name) if md else None
+
+    def get(ob):
+        h = held(ob)
+        return h.value * 1000.0 if h is not None else 0.0
+
+    def set_(ob, v):
+        h = held(ob)
+        if h is not None:
+            h.value = v / 1000.0
+    return get, set_
+
+
+def _mm_props():
+    """Object properties in millimetres over the first modifier of each group's length inputs."""
+    out = {}
+    for base, rows in SETTINGS.items():
+        for name, label, mm in rows:
+            if mm is None:
+                continue
+            get, set_ = _mm_access(base, name)
+            out[_mm_prop(base, name)] = FloatProperty(name=f"{label or name} (mm)", get=get, set=set_, min=0.0,
+                                                      soft_min=0.0, soft_max=mm, precision=3 if mm < 1.5 else 2,
+                                                      step=max(1, min(100, int(mm))),
+                                                      description=f"{label or name} in millimetres")
+    return out
 
 
 class HS_PT_settings(bpy.types.Panel):
@@ -1360,22 +1411,27 @@ class HS_PT_settings(bpy.types.Panel):
     def draw(self, context):
         lay, ob = self.layout, context.active_object
         lay.label(text=ob.name, icon="OUTLINER_OB_CURVES")
+        seen = set()
         for md in _hair_modifiers(ob):
             group = md.node_group
-            sockets = {i.name: i for i in group.interface.items_tree
-                       if getattr(i, "in_out", "") == "INPUT" and i.socket_type in PLAIN}
-            base = next((k for k in SETTINGS if group.name == k or group.name.startswith(k + ".")), None)
-            rows = [(n, lab) for n, lab in SETTINGS[base] if n in sockets] if base else [(n, None) for n in sockets]
+            names = [i.name for i in group.interface.items_tree
+                     if getattr(i, "in_out", "") == "INPUT" and i.socket_type in PLAIN]
+            base = _base(group)
+            rows = [r for r in SETTINGS[base] if r[0] in names] if base else [(n, None, None) for n in names]
             box = lay.box()
             head = box.row(align=True)
             head.label(text=md.name)
             head.prop(md, "show_viewport", text="", emboss=False)
             head.prop(md, "show_render", text="", emboss=False)
             col = box.column(align=True)
-            for name, label in rows:  # Blender 5 keeps a node modifier's inputs in properties.inputs
-                held = getattr(md.properties.inputs, sockets[name].identifier, None)
+            for name, label, mm in rows:
+                if mm is not None and base not in seen:  # the millimetre slider drives the first such modifier
+                    col.prop(ob, _mm_prop(base, name), text=f"{label or name} (mm)", slider=True)
+                    continue
+                held = _held(md, name)
                 if held is not None:
                     col.prop(held, "value", text=label or name)
+            seen.add(base)
 
 
 class HS_PT_panel(bpy.types.Panel):
@@ -1463,6 +1519,8 @@ def register():
     for c in CLASSES:
         bpy.utils.register_class(c)
     bpy.types.Material.hs_hair = PointerProperty(type=HS_HairMaterial)
+    for key, prop in _mm_props().items():
+        setattr(bpy.types.Object, key, prop)
     _shape_tools(True)
 
 
@@ -1496,6 +1554,9 @@ def _shape_tools(on):
 def unregister():
     _shape_tools(False)
     del bpy.types.Material.hs_hair
+    for key in _mm_props():
+        if hasattr(bpy.types.Object, key):
+            delattr(bpy.types.Object, key)
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
     ref_views.unregister()
