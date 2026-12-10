@@ -453,7 +453,10 @@ only adds the root of each converted lock and the strands.
   - **Project On Reference**, with a mesh of the hairstyle placed on the head (a sculpt or a generated
     model): pick it in the Reference field under Project On.
     - Strokes land on it from any view, and the curve goes Depth under its surface, so the shapes keep the
-      reference's volume: a domed fringe, hair rising into a bun, a lock that hangs and curls.
+      reference's volume: a domed fringe, hair rising into a bun, a lock that hangs and curls. Draw the top
+      of the head (the part, the crown) from above (Numpad 7): from the front, the top behind the forehead's
+      curve is out of sight, and a stroke there lands on the curve. (Before 1.2.31 a stroke from a top or
+      other orthographic view could slip through a seam of the reference and put its root on the face.)
     - Root Rise starts the curve on the head under the reference and eases it up to that depth. No point goes
       deeper than the head, so where the reference's hair is thin (a hairline, a part) the curve lies on the skin.
       The curve gets an anchor where the rise ends, so it rises over that length and no further (without it,

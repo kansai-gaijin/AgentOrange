@@ -548,11 +548,22 @@ def tris_bvh(parts):
 _head_sight_bvh = {}                                                # id(head tri_arrays) -> (them, their BVHTree): Sight's head
 
 
+def bvh_lead(bvh, o):
+    """how far a ray from `o` can go before it meets anything of BVHTree `bvh` (its nearest point's distance, less a
+    margin), to start the cast there: a mathutils BVH works in single precision, and from an orthographic view's ray
+    origin (half the clip range away: 500 m) a ray running along the seam of two triangles slipped between them
+    (1.2.31: a stroke drawn from the top view on the reference got its root 21 cm low, on the chin)"""
+    got = bvh.find_nearest(o)
+    if got is None or got[3] is None:
+        return 0.0
+    return max(0.0, got[3] * (1.0 - 1e-5) - 1e-6)
+
+
 def bvh_first(bvh, o, d, front=False):
     """the nearest hit of BVHTree `bvh` on the ray o + t d (mathutils Vectors, d a unit vector): (t, triangle index)
     or None; with `front` only a face turned to the ray (ray_tris' front: the normal against d), the faces turned away
-    passed through"""
-    t0 = 0.0; start = o
+    passed through. The cast starts where the tree's nearest point says nothing lies before (bvh_lead)"""
+    t0 = bvh_lead(bvh, o); start = o + d * t0
     for _ in range(64):
         loc, nor, i, t = bvh.ray_cast(start, d)
         if loc is None or nor is None or i is None or t is None:
@@ -943,7 +954,7 @@ def reference_hit(root, ob, ray):
         return None
     M = ob.matrix_world.inverted() @ root.matrix_world              # (the model's space, in Blender's axes -> the object's)
     o = M @ Vector(to_blender(ray.origin)); d = (M.to_3x3() @ Vector(to_blender(ray.direction))).normalized()
-    loc, _nrm, _i, _dist = tree.ray_cast(o, d)
+    loc, _nrm, _i, _dist = tree.ray_cast(o + d * bvh_lead(tree, o), d)   # (1.2.31: from near the mesh, not 500 m away)
     if loc is None:
         return None
     p = M.inverted() @ loc
