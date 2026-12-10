@@ -474,11 +474,21 @@ only adds the root of each converted lock and the strands.
       Max Height, along the ray under the cursor, so hair drawn into a bun runs down the side of the head to
       its foot instead of ending on the bun's top. Set it to the hair's own thickness over the head (7 %,
       2.5 cm, for hair 2.5 cm thick on top: the curves then lie 2.2 to 2.5 cm out at Depth 1 %); 0 is no
-      limit.
+      limit. Beside a bun keep it near that thickness: a higher one lets a stroke bridge the dip between
+      the head's hair and the bun at that height, a flap that shows from behind (hair 3 cm thick: 12 %
+      bridged it, 10 % passed under).
     - The reference can stay hidden while you draw (its eye off), so the curves show over the picture.
     - Draw each section on the reference, about 1 % deep (3.6 mm on a life-size head), and give its strands
       Volume (Combed has it): they fill the hair's thickness down to the head. Draw a layer under it on the
       Head only where the hair underneath flows another way.
+    - Give strokes on the reference and strokes on the head their own groups. In one group the wall
+      between the two layers folds into a fin (the sides' top drawn on the reference from above and the
+      temples on the head from the side: a bald strip at the temple).
+    - Drawing the back from behind, start each stroke just inside the outline of the head's hair (3 px
+      under its top edge). A stroke that starts lower lands on the back of the crown, its root goes to
+      the scalp under that, and the hair climbs out from under the hair above: a crease along the crown.
+      Strokes started outside the outline fail too: their rays graze the dome and land centimetres
+      forward, or under a bun.
   - Hold **Ctrl** while drawing side by side: otherwise a stroke's ends weld into the curves they touch.
   - Hold **Alt** from where a lock leaves the head (a side lock at the cheekbone): the rest of the
     stroke hangs in the air, on the plane facing the view through the last point on the head, at the
