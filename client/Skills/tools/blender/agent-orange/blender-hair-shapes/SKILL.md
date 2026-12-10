@@ -173,6 +173,15 @@ ornaments):
   it tells you nothing about how the hair meets those. Read every relation to an obstacle from the
   pictures of this head, and move the traced shapes to match them. Don't bend the hair round an
   obstacle just because the mesh's hair passes where the obstacle is.
+- A clean retopo of the hair (quads running along the strands) can give the curves directly. In Edit
+  mode, Alt-click edge loops that run root to tip along one section, Separate them (P > Selection),
+  Object > Convert > Curve, then Object > Convert > **Hair Shapes Curves** (1.2.39; select the
+  project's root as well when the scene has several projects). Each curve object becomes a group
+  named after it, and each spline becomes a curve with its root first. The root is the end nearer the head.
+  Where both ends touch the head, the curve takes its direction from its nearest neighbour. The curves are
+  put in order across, and open walls join them (Walls: None, Open or Closed; Segments; Bulge;
+  Anchors). Give each side of a part, and each lock that should not join its neighbour, its own curve
+  object. One object across a part makes one sheet that folds over it.
 
 **Write the reading as a table, one row per section:**
 

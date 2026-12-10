@@ -4,7 +4,7 @@
 the bridge to Blender objects."""
 import bpy
 
-from . import brush, ops_anchorline, convert_op, deferred, draw, icons, import_project, keymaps, live, migrate_op, ops_draw, ops_edges, ops_extra, ops_fill, ops_gizmo, ops_groups, ops_guides, ops_mergepick, ops_crown, ops_isolate, ops_profile, ops_topology, ops_transform, profile_editor, ops_outliner, ops_rib, ops_scissors, ops_select, ops_split, ops_walls, ops_weld, ops_xjunc, ops_zip, owner, prefs, project_ops, props, session, slow, state, tool, ui
+from . import brush, ops_anchorline, convert_op, ops_curves, deferred, draw, icons, import_project, keymaps, live, migrate_op, ops_draw, ops_edges, ops_extra, ops_fill, ops_gizmo, ops_groups, ops_guides, ops_mergepick, ops_crown, ops_isolate, ops_profile, ops_topology, ops_transform, profile_editor, ops_outliner, ops_rib, ops_scissors, ops_select, ops_split, ops_walls, ops_weld, ops_xjunc, ops_zip, owner, prefs, project_ops, props, session, slow, state, tool, ui
 
 _CLASSES = (import_project.HAIRMESH_OT_import_project, project_ops.HAIRMESH_OT_new_project, project_ops.HAIRMESH_OT_set_head,
             project_ops.HAIRMESH_OT_export_project, project_ops.HAIRMESH_OT_save_project, migrate_op.HAIRMESH_OT_migrate_project, *convert_op.CLASSES)
@@ -36,6 +36,7 @@ def register():
     ops_guides.register()                                           # 4.2: the Guides sub-tool and the guide's panel
     ops_crown.register()                                            # 4.3: the Crown sub-tool, the crown's panel and pies
     ops_edges.register()                                            # 4.9: the Edges sub-tool
+    ops_curves.register()                                           # 1.2.39: Curves to Hair Shapes (Object > Convert)
     ops_topology.register()                                         # 4.4: the Topology page of the Modifiers tab: Cap, Fill holes, Density
     ops_profile.register()                                          # 4.6: its Profile tab and the modifier's sheet
     profile_editor.register()                                       # 4.6b: the profile editor (D4.6)
@@ -77,6 +78,7 @@ def unregister():
     profile_editor.unregister()
     ops_profile.unregister()
     ops_topology.unregister()
+    ops_curves.unregister()
     ops_edges.unregister()
     ops_crown.unregister()
     ops_guides.unregister()
