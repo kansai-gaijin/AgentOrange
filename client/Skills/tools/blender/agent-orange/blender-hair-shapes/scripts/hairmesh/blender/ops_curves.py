@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Curves to Shapes (1.2.39): ordinary Blender curve objects become Hair Shapes curves. Each selected curve object
-becomes a group named after it; each spline becomes one curve, root first (the end nearer the head); with walls, the
+becomes a group named after it; each spline becomes one curve, root first (the higher end, or the end on the head where the other hangs free); with walls, the
 curves are put in order across the lock and walls join neighbours. The way in from a hair reference mesh: pick edge
 loops along its locks, separate them, Object > Convert > Curve, then this. A loop broken at a triangle, a pole or a
 hole comes as several splines: Join Gaps puts pieces that meet and run on the same way back together.
@@ -103,7 +103,7 @@ def join_pieces(lines, gap, cosmin=0.7):
         del lines[j]
 
 
-SURE = 0.003                                                        # ends this much nearer the head than each other: a clear root
+FREE = 0.008                                                        # an end this far off the head hangs free: a tip
 
 
 def head_gap(head, p):
@@ -112,32 +112,40 @@ def head_gap(head, p):
     return (head.matrix_world @ q - p).length if ok else 0.0
 
 
+def root_score(l, head):
+    """> 0: the curve runs root first as it is. Hair falls from its roots, so the higher end is the root (by how much
+    of the curve's length it drops); and where one end stands clearly off the head while the other lies on it (a
+    lock swept up into a bun), that end is the tip. The nearer end alone says nothing: a fringe rests its hem on the
+    forehead while its top stands a few millimetres off the scalp."""
+    n = sum((q - p).length for p, q in zip(l, l[1:])) or 1e-9
+    s = (l[0].z - l[-1].z) / n
+    if head is not None:
+        d0, d1 = head_gap(head, l[0]), head_gap(head, l[-1])
+        if max(d0, d1) > FREE:
+            s += max(-1.0, min(1.0, (d1 - d0) / FREE))
+    return s
+
+
 def roots_first(lines, head):
-    """each curve with its root first: the end nearer the head's surface. Where both ends lie on it (a tip resting on
-    the nape) that says nothing, so such a curve runs the way of its nearest curve whose root is clear; with none
-    clear (or no head), the higher end is the root."""
+    """each curve with its root first, all of one object the same way (a lock or a sheet runs one way): the object's
+    way is the vote of root_score() weighted by length, set on its clearest curve, and every other curve takes the
+    way of the nearest curve already set, its root on that one's root side"""
     lines = [[Vector(p) for p in l] for l in lines]
-    sure = {}
-    for i, l in enumerate(lines):
-        if head is not None:
-            d0, d1 = head_gap(head, l[0]), head_gap(head, l[-1])
-            if abs(d0 - d1) > SURE:
-                sure[i] = d1 < d0                                   # True: tip first
+    n = len(lines)
+    sc = [root_score(l, head) for l in lines]
+    ln = [sum((q - p).length for p, q in zip(l, l[1:])) for l in lines]
+    vote = sum(s * x for s, x in zip(sc, ln))
+    agree = [i for i in range(n) if sc[i] * vote > 0] or list(range(n))
+    ref = max(agree, key=lambda i: abs(sc[i]) * ln[i])
     R = np.stack([resample(l, 12) for l in lines])
-    out = []
-    for i, l in enumerate(lines):
-        if i in sure:
-            flip = sure[i]
-        elif sure:
-            j = min(sure, key=lambda k: min(np.linalg.norm(R[k] - R[i], axis=1).mean(),
-                                            np.linalg.norm(R[k][::-1] - R[i], axis=1).mean()))
-            r, t = (R[j][-1], R[j][0]) if sure[j] else (R[j][0], R[j][-1])   # that curve's root, tip
-            as_is = np.linalg.norm(R[i][0] - r) + np.linalg.norm(R[i][-1] - t)
-            flip = np.linalg.norm(R[i][-1] - r) + np.linalg.norm(R[i][0] - t) < as_is
-        else:
-            flip = l[-1].z > l[0].z
-        out.append(l[::-1] if flip else l)
-    return out
+    flip = {ref: vote < 0 if vote else sc[ref] < 0}
+    D = lambda i, j: min(np.linalg.norm(R[i] - R[j], axis=1).mean(), np.linalg.norm(R[i][::-1] - R[j], axis=1).mean())
+    while len(flip) < n:
+        i, j = min(((i, j) for i in range(n) if i not in flip for j in flip), key=lambda ij: D(*ij))
+        r, t = (R[j][-1], R[j][0]) if flip[j] else (R[j][0], R[j][-1])     # j's root, tip
+        as_is = np.linalg.norm(R[i][0] - r) + np.linalg.norm(R[i][-1] - t)
+        flip[i] = np.linalg.norm(R[i][-1] - r) + np.linalg.norm(R[i][0] - t) < as_is
+    return [l[::-1] if flip[i] else l for i, l in enumerate(lines)]
 
 
 def order_across(lines):
@@ -173,7 +181,7 @@ def order_across(lines):
 
 
 class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
-    """Turn the selected curve objects into Hair Shapes curves: a group per object, a curve per spline, root first (the end nearer the head), with walls between neighbours if asked"""
+    """Turn the selected curve objects into Hair Shapes curves: a group per object, a curve per spline, root first (the higher end, or the end on the head where the other hangs free), with walls between neighbours if asked"""
     bl_idname = 'hairmesh.curves_to_shapes'
     bl_label = 'Curves to Hair Shapes'
     bl_options = {'REGISTER', 'UNDO'}
@@ -191,6 +199,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                          description="Anchors per curve, evenly along it (0: the spline's own points)")
     stubs: FloatProperty(name='Leave Out Stubs', default=0.4, min=0.0, max=1.0, subtype='FACTOR',
                          description="After the joins, a curve shorter than this share of its group's median length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours (0: keep every curve)")
+    merge_roots: FloatProperty(name='Merge Roots', default=0.001, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
+                               description="A curve whose root lies this close to its neighbour's is left out: Convert welds such roots into one point, the wall between them has no root edge and grows no hair (a comb of tufts). Its two walls become one with a real root (0: keep every curve)")
     hide_source: BoolProperty(name='Hide the Curve Objects', default=True)
 
     @classmethod
@@ -208,6 +218,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         lay.use_property_split = True
         lay.prop(self, 'join')
         lay.prop(self, 'stubs')
+        lay.prop(self, 'merge_roots')
         lay.prop(self, 'anchors')
         lay.prop(self, 'walls')
         col = lay.column()
@@ -225,7 +236,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             return {'CANCELLED'}
         head = session.head_object(root)
         inv = root.matrix_world.inverted()
-        made, nwalls, short, stubs = [], 0, 0, 0
+        made, nwalls, short, stubs, merged = [], 0, 0, 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
             lines = []
             for sp in ob.data.splines:
@@ -248,7 +259,16 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             lines = roots_first(lines, head)
             g = G.createGroup(P, None, ob.name)
             cs = []
-            for i in order_across(lines):
+            order = order_across(lines)
+            if self.merge_roots > 0:                                # roots the converter would weld into one point
+                kept = [order[0]]
+                for i in order[1:]:
+                    if (lines[i][0] - lines[kept[-1]][0]).length < self.merge_roots and i != order[-1]:
+                        merged += 1
+                        continue
+                    kept.append(i)
+                order = kept
+            for i in order:
                 c = edit.newCurveLook(edit.makeCurve(P, g.id))
                 for p in lines[i]:
                     q = inv @ Vector(p)
@@ -272,6 +292,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             msg += f' ({short} spline{"s" if short != 1 else ""} of one point left out)'
         if stubs:
             msg += f' ({stubs} stub{"s" if stubs != 1 else ""} left out)'
+        if merged:
+            msg += f' ({merged} merged into a neighbour at a shared root)'
         G.panelsRendered(P, made[-1].id)
         return select.commit(context, root, P, sel=Selection([c.id for c in made], []), report=self.report, msg=msg,
                              full=True, after_save=lambda: ops_groups.sync_collections(context, root, P))

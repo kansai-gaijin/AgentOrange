@@ -177,15 +177,20 @@ ornaments):
   mode, Alt-click edge loops that run root to tip along one section, Separate them (P > Selection),
   Object > Convert > Curve, then Object > Convert > **Hair Shapes Curves** (1.2.39; select the
   project's root as well when the scene has several projects). Each curve object becomes a group
-  named after it, and each spline becomes a curve with its root first. The root is the end nearer the head.
-  Where both ends touch the head, the curve takes its direction from its nearest neighbour. The curves are
+  named after it, and each spline becomes a curve with its root first. The root is the higher end (hair
+  falls from its roots), or the end on the head where the other stands clear of it (a lock swept up into
+  a bun); the curves of one object vote, so they all run the same way. Don't go by the end nearer the
+  head: a fringe rests its hem on the forehead while its top stands off the scalp. The curves are
   put in order across, and open walls join them (Walls: None, Open or Closed; Segments; Bulge;
   Anchors). Loops broken at a triangle, a pole or a small hole are joined back into one curve (Join Gaps,
   30 mm): pieces sharing a vertex, or a gap that runs straight on from both ends. Where three ends or
   more meet (a whorl) nothing joins.
   A loop that ends where a triangle merges its column into the next one can't be joined: curves under
   40 % of their group's median length are left out (Leave Out Stubs), or they fold the walls between
-  their full-length neighbours. Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet. Give each side of a part, and each lock that should not join its neighbour, its own curve
+  their full-length neighbours. Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet.
+  Roots closer than 1 mm (a lock narrowing to a point at the top) are merged (Merge Roots): Convert welds
+  them, the wall between them loses its root edge and grows no hair, and the lock comes out as a comb
+  of tufts. Give each side of a part, and each lock that should not join its neighbour, its own curve
   object. One object across a part makes one sheet that folds over it.
 
 **Write the reading as a table, one row per section:**
