@@ -1321,6 +1321,63 @@ class HS_PT_material(bpy.types.Panel):
         col.prop(p, "ior")
 
 
+# The settings a hair keeps live, by modifier node group: (input, label). A group not listed shows all its plain
+# inputs. Frizz, noise, trim and the rest were only set once, in the operator that made the hair, and then sat in
+# the modifier stack under the bundled assets' own names, so users looked for them and did not find them.
+SETTINGS = {
+    "AO Shapes to Hair": (("Guides per Lock", None), ("Points per Guide", None), ("Fill", None),
+                          ("Smoothness", None), ("Density", None), ("Even Roots", None)),
+    "HS Strand Layers": (("Layer 1", None), ("Wander 1", None), ("Layer 2", None), ("Wander 2", None),
+                         ("Wave Length", None), ("Root Fade", None), ("Root Share", None), ("Clumping", None),
+                         ("Seed", None)),
+    "Duplicate Hair Curves": (("Amount", "Children"), ("Radius", "Spread"), ("Seed", None)),
+    "Clump Hair Curves": (("Factor", "Clumping"), ("Shape", None), ("Tip Spread", None),
+                          ("Guide Distance", "Clump Size")),
+    "Trim Hair Curves": (("Random Offset", "Trim"), ("Seed", None)),
+    "Frizz Hair Curves": (("Distance", "Frizz"), ("Shape", None), ("Seed", None)),
+    "Hair Curves Noise": (("Distance", "Noise"), ("Scale", None), ("Seed", None)),
+    "Set Hair Curve Profile": (("Radius", "Strand Radius"), ("Shape", "Taper")),
+    "AO Keep Out Of Head": (("Margin", None),),
+}
+PLAIN = {"NodeSocketFloat", "NodeSocketInt", "NodeSocketBool", "NodeSocketVector"}
+
+
+def _hair_modifiers(ob):
+    return [m for m in ob.modifiers if m.type == "NODES" and m.node_group] if ob and ob.type == "CURVES" else []
+
+
+class HS_PT_settings(bpy.types.Panel):
+    """The selected hair's live settings, one box per step of its modifier stack, in stack order."""
+    bl_label = "Hair Settings"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Hair"
+
+    @classmethod
+    def poll(cls, context):
+        return any(m.node_group.name.startswith("AO Shapes to Hair") for m in _hair_modifiers(context.active_object))
+
+    def draw(self, context):
+        lay, ob = self.layout, context.active_object
+        lay.label(text=ob.name, icon="OUTLINER_OB_CURVES")
+        for md in _hair_modifiers(ob):
+            group = md.node_group
+            sockets = {i.name: i for i in group.interface.items_tree
+                       if getattr(i, "in_out", "") == "INPUT" and i.socket_type in PLAIN}
+            base = next((k for k in SETTINGS if group.name == k or group.name.startswith(k + ".")), None)
+            rows = [(n, lab) for n, lab in SETTINGS[base] if n in sockets] if base else [(n, None) for n in sockets]
+            box = lay.box()
+            head = box.row(align=True)
+            head.label(text=md.name)
+            head.prop(md, "show_viewport", text="", emboss=False)
+            head.prop(md, "show_render", text="", emboss=False)
+            col = box.column(align=True)
+            for name, label in rows:  # Blender 5 keeps a node modifier's inputs in properties.inputs
+                held = getattr(md.properties.inputs, sockets[name].identifier, None)
+                if held is not None:
+                    col.prop(held, "value", text=label or name)
+
+
 class HS_PT_panel(bpy.types.Panel):
     bl_label = "Hair from Shapes"
     bl_space_type = "VIEW_3D"
@@ -1385,7 +1442,7 @@ class HS_PT_panel(bpy.types.Panel):
 CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_bun, HS_OT_braid,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_panel,
-           HS_PT_material)
+           HS_PT_settings, HS_PT_material)
 
 
 def register():
