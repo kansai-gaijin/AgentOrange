@@ -189,6 +189,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                         description='Pieces of one lock whose ends lie this close and run on the same way become one curve (a loop broken at a triangle, a pole or a hole); 0: every spline is a curve')
     anchors: IntProperty(name='Anchors', default=0, min=0, max=200,
                          description="Anchors per curve, evenly along it (0: the spline's own points)")
+    stubs: FloatProperty(name='Leave Out Stubs', default=0.4, min=0.0, max=1.0, subtype='FACTOR',
+                         description="After the joins, a curve shorter than this share of its group's median length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours (0: keep every curve)")
     hide_source: BoolProperty(name='Hide the Curve Objects', default=True)
 
     @classmethod
@@ -205,6 +207,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         lay = self.layout
         lay.use_property_split = True
         lay.prop(self, 'join')
+        lay.prop(self, 'stubs')
         lay.prop(self, 'anchors')
         lay.prop(self, 'walls')
         col = lay.column()
@@ -222,7 +225,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             return {'CANCELLED'}
         head = session.head_object(root)
         inv = root.matrix_world.inverted()
-        made, nwalls, short = [], 0, 0
+        made, nwalls, short, stubs = [], 0, 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
             lines = []
             for sp in ob.data.splines:
@@ -235,6 +238,11 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 continue
             if self.join > 0:
                 lines = join_pieces(lines, self.join)
+            if self.stubs > 0 and len(lines) > 2:
+                ln = [sum((b - a).length for a, b in zip(l, l[1:])) for l in lines]
+                cut = self.stubs * float(np.median(ln))
+                stubs += sum(x < cut for x in ln)
+                lines = [l for l, x in zip(lines, ln) if x >= cut]
             if self.anchors >= 2:
                 lines = [[Vector(p) for p in resample(l, self.anchors)] for l in lines]
             lines = roots_first(lines, head)
@@ -262,6 +270,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         msg = f'{len(made)} curve{"s" if len(made) != 1 else ""}' + (f', {nwalls} walls' if nwalls else '')
         if short:
             msg += f' ({short} spline{"s" if short != 1 else ""} of one point left out)'
+        if stubs:
+            msg += f' ({stubs} stub{"s" if stubs != 1 else ""} left out)'
         G.panelsRendered(P, made[-1].id)
         return select.commit(context, root, P, sel=Selection([c.id for c in made], []), report=self.report, msg=msg,
                              full=True, after_save=lambda: ops_groups.sync_collections(context, root, P))

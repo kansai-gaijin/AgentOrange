@@ -182,7 +182,10 @@ ornaments):
   put in order across, and open walls join them (Walls: None, Open or Closed; Segments; Bulge;
   Anchors). Loops broken at a triangle, a pole or a small hole are joined back into one curve (Join Gaps,
   30 mm): pieces sharing a vertex, or a gap that runs straight on from both ends. Where three ends or
-  more meet (a whorl) nothing joins. Give each side of a part, and each lock that should not join its neighbour, its own curve
+  more meet (a whorl) nothing joins.
+  A loop that ends where a triangle merges its column into the next one can't be joined: curves under
+  40 % of their group's median length are left out (Leave Out Stubs), or they fold the walls between
+  their full-length neighbours. Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet. Give each side of a part, and each lock that should not join its neighbour, its own curve
   object. One object across a part makes one sheet that folds over it.
 
 **Write the reading as a table, one row per section:**
