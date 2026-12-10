@@ -170,13 +170,28 @@ def head_gap(head, p):
     return (head.matrix_world @ q - p).length if ok else 0.0
 
 
-def root_score(l, head):
+def _surface_gap(ob, p):
+    """distance from world point p to the nearest point on mesh object ob's surface"""
+    mw = ob.matrix_world
+    ok, q, _n, _i = ob.closest_point_on_mesh(mw.inverted() @ Vector(p))
+    return (mw @ q - Vector(p)).length if ok else (mw.translation - Vector(p)).length
+
+
+def root_score(l, head, end='AUTO', tips_at=None):
     """> 0: the curve runs root first as it is. Hair falls from its roots, so the higher end is the root (by how much
     of the curve's length it drops); and where one end stands clearly off the head while the other lies on it (a
     lock swept up into a bun), that end is the tip. The nearer end alone says nothing: a fringe rests its hem on the
-    forehead while its top stands a few millimetres off the scalp."""
+    forehead while its top stands a few millimetres off the scalp. `end` HIGHER or LOWER: only the heights count,
+    the higher or the lower end the root. TIPS_AT: the end nearer `tips_at` (a mesh: the bun or ponytail the hair
+    is gathered into) is the tip. Hair combed from the hairline into a bun lies on the head at both ends, and its
+    roots run along the hairline above the bun at the parting and below it at the ear, so neither height says.
+    """
     n = sum((q - p).length for p, q in zip(l, l[1:])) or 1e-9
+    if end == 'TIPS_AT' and tips_at is not None:
+        return (_surface_gap(tips_at, l[0]) - _surface_gap(tips_at, l[-1])) / n
     s = (l[0].z - l[-1].z) / n
+    if end in ('HIGHER', 'LOWER'):
+        return s if end == 'HIGHER' else -s
     if head is not None:
         d0, d1 = head_gap(head, l[0]), head_gap(head, l[-1])
         if max(d0, d1) > FREE:
@@ -184,13 +199,13 @@ def root_score(l, head):
     return s
 
 
-def roots_first(lines, head):
+def roots_first(lines, head, end='AUTO', tips_at=None):
     """each curve with its root first, all of one object the same way (a lock or a sheet runs one way): the object's
     way is the vote of root_score() weighted by length, set on its clearest curve, and every other curve takes the
     way of the nearest curve already set, its root on that one's root side"""
     lines = [[Vector(p) for p in l] for l in lines]
     n = len(lines)
-    sc = [root_score(l, head) for l in lines]
+    sc = [root_score(l, head, end, tips_at) for l in lines]
     ln = [sum((q - p).length for p, q in zip(l, l[1:])) for l in lines]
     vote = sum(s * x for s, x in zip(sc, ln))
     agree = [i for i in range(n) if sc[i] * vote > 0] or list(range(n))
@@ -239,7 +254,7 @@ def order_across(lines):
 
 
 class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
-    """Turn the selected curve objects into Hair Shapes curves: a group per object, a curve per spline, root first (the higher end, or the end on the head where the other hangs free), with walls between neighbours if asked"""
+    """Turn the selected curve objects into Hair Shapes curves: a group per object, a curve per spline, root first (the higher end, or the end on the head where the other hangs free; Root End can set it), with walls between neighbours if asked"""
     bl_idname = 'hairmesh.curves_to_shapes'
     bl_label = 'Curves to Hair Shapes'
     bl_options = {'REGISTER', 'UNDO'}
@@ -261,6 +276,14 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                                description="A curve whose root lies this close to its neighbour's is left out: Convert welds such roots into one point, the wall between them has no root edge and grows no hair (a comb of tufts). Its two walls become one with a real root (0: keep every curve)")
     fit_from: StringProperty(name='Fit From Head', default='',
                              description="The head the curves were made on (a hair mesh's own bust): each point moves onto the project's head at the same height over the skin. Empty: the points stay where they are")
+    root_end: EnumProperty(name='Root End', default='AUTO',
+                           items=(('AUTO', 'Auto', 'The higher end, or the end on the head where the other hangs free'),
+                                  ('HIGHER', 'Higher', 'The higher end: hair that falls from its roots'),
+                                  ('LOWER', 'Lower', 'The lower end: hair combed up from the nape'),
+                                  ('TIPS_AT', 'Tips At', 'The end farther from an object: hair gathered into a bun or ponytail, its tips at that object')),
+                           description="Which end of each curve is the root; one way for all of an object's curves, by the vote of its curves")
+    tips_at: StringProperty(name='Tips At', default='',
+                            description='Root End Tips At: the mesh the hair is gathered into (a bun, a ponytail); each curve ends at its end nearer it')
     hide_source: BoolProperty(name='Hide the Curve Objects', default=True)
 
     @classmethod
@@ -280,6 +303,9 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         lay.prop(self, 'stubs')
         lay.prop(self, 'merge_roots')
         lay.prop(self, 'anchors')
+        lay.prop(self, 'root_end')
+        if self.root_end == 'TIPS_AT':
+            lay.prop_search(self, 'tips_at', bpy.data, 'objects')
         lay.prop(self, 'walls')
         col = lay.column()
         col.active = self.walls != 'NONE'
@@ -325,7 +351,11 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             lines = [l for l in (dedupe(l) for l in lines) if len(l) >= 2]
             if not lines:
                 continue
-            lines = roots_first(lines, head)
+            target = bpy.data.objects.get(self.tips_at) if self.root_end == 'TIPS_AT' else None
+            if self.root_end == 'TIPS_AT' and (target is None or target.type != 'MESH'):
+                self.report({'WARNING'}, 'Root End Tips At needs a mesh in Tips At')
+                return {'CANCELLED'}
+            lines = roots_first(lines, head, self.root_end, target)
             g = G.createGroup(P, None, ob.name)
             cs = []
             order = order_across(lines)

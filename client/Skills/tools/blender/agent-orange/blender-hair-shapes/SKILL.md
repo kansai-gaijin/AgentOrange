@@ -180,7 +180,12 @@ ornaments):
   named after it, and each spline becomes a curve with its root first. The root is the higher end (hair
   falls from its roots), or the end on the head where the other stands clear of it (a lock swept up into
   a bun); the curves of one object vote, so they all run the same way. Don't go by the end nearer the
-  head: a fringe rests its hem on the forehead while its top stands off the scalp. The curves are
+  head: a fringe rests its hem on the forehead while its top stands off the scalp. **Root End** sets it
+  when the rule can't: Higher, Lower, or **Tips At** a mesh (the bun or ponytail the hair is gathered
+  into: each curve ends at its end nearer it). Hair combed from the hairline into a bun lies on the head
+  at both ends, its roots above the bun at the parting and below it by the ear, so neither height says
+  (the hime pullbacks). On a fan-shaped retopo piece pick the loops of one grid direction only, the
+  one that runs into the bun; loops along the piece's long axis take both. The curves are
   put in order across, and open walls join them (Walls: None, Open or Closed; Segments; Bulge;
   Anchors). Loops broken at a triangle, a pole or a small hole are joined back into one curve (Join Gaps,
   30 mm): pieces sharing a vertex, or a gap that runs straight on from both ends. Where three ends or
