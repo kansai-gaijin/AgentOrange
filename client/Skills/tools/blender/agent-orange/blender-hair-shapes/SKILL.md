@@ -380,6 +380,9 @@ Build all of this in one collection, `HairShapes`.
     Click: Its base instead clicks the scalp where it sits. Stands out: From the scalp, Towards you (for a bun
     the picture shows face-on) or Along the 3D cursor's Z. Both sides adds its mirror image, as its own section.
     From a script it goes to the 3D cursor. Turns 0 means as many as fit.
+  - To place a bun again later, **Delete Section** (the Shapes box) lists the sections: pick Bun, then Bun
+    mirror. Each goes with its shapes and its hair (`Hair Bun`, which sits under the head in the Outliner, not
+    in the section). A group's strands go with the group instead (Hair Shapes Outliner, then D > Delete).
 - `hs.scalp_ring(cap, centre, radius, lift, start, sweep)` and `hs.scalp_spiral(cap, centre, r0, r1,
   turns, lift)`: paths over the scalp round a centre, with distances measured along the scalp. Use
   them for a braid that wraps a crown, a bun's base or a halo.
@@ -860,7 +863,7 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
 - **For a person, the add-on:** `scripts/` is also a Blender extension, "Hair from Shapes".
   - Build it with `blender --command extension build --source-dir <this skill>/scripts --output-dir <dir>`.
   - Install the .zip from Preferences > Get Extensions > Install from Disk.
-  - The sidebar (N) gets a Hair tab with tubes on and off, Hide (the shapes), Stack Sections, Convert Section (with its
+  - The sidebar (N) gets a Hair tab with tubes on and off, Hide (the shapes), Stack Sections, Delete Section, Convert Section (with its
     settings in the redo panel), Bake Guides, Bake Strands, Unbake, Follow Head and Export Groom.
   - Its **Hair Material** panel edits the active hair's material (with no hair active, the one new hair gets):
     the strand colours (a colour ramp: each strand picks a stop, the gap after a stop is its share), Streaks,

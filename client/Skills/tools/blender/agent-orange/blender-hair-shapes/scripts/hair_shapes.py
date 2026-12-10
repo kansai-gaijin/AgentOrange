@@ -1936,6 +1936,24 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     return ob
 
 
+def grown_from(collection):
+    """The live hair objects that grow from a section: their Shapes to Hair (hair()) reads the collection as its
+    Shapes; strays too. A bake is a copy with that modifier applied: not one of them."""
+    coll = bpy.data.collections[collection] if isinstance(collection, str) else collection
+    out = []
+    for ob in bpy.data.objects:
+        if ob.type != "CURVES":
+            continue
+        for md in ob.modifiers:
+            ng = md.node_group if md.type == "NODES" else None
+            it = ng and next((i for i in ng.interface.items_tree if getattr(i, "in_out", "") == "INPUT"
+                              and i.name == "Shapes" and getattr(i, "socket_type", "") == "NodeSocketCollection"), None)
+            if it is not None and getattr(md.properties.inputs, it.identifier).value == coll:
+                out.append(ob)
+                break
+    return out
+
+
 KEEP = "HS Keep Share"
 
 

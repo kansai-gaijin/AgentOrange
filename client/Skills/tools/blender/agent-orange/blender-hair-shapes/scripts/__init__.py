@@ -227,6 +227,62 @@ class HS_OT_stack(bpy.types.Operator):
         return {"FINISHED"}
 
 
+_SECTION_ITEMS = []  # as _GROUP_ITEMS: the strings must outlive the callback
+
+
+def _section_choices(_self, context):
+    """Delete Section's choices: the sections under the shapes collection, in the Outliner's order."""
+    shapes = _shapes(context)
+    _SECTION_ITEMS[:] = [(c.name, c.name, f"{c.name}: its shapes and the hair that grows from them")
+                         for c in (shapes.children if shapes is not None else ())] or [
+        ("NONE", "No sections", "Nothing under the shapes collection")]
+    return _SECTION_ITEMS
+
+
+class HS_OT_delete_section(bpy.types.Operator):
+    """Delete a section with its shapes and the hair that grows from it (Hair and Strays): a bun or a braid to make
+    again, without finding its collection and its hair in the Outliner. A bake of its hair stays. A group's strands
+    go with the group instead (the Hair Shapes Outliner, then D > Delete)"""
+    bl_idname = "hair_shapes.delete_section"
+    bl_label = "Delete Section"
+    bl_options = {"UNDO"}  # no redo panel: its Section list would offer the sections left
+    section: EnumProperty(name="Section", items=_section_choices)
+
+    def _section(self, context):
+        shapes = _shapes(context)
+        coll = bpy.data.collections.get(self.section)
+        if shapes is None or coll is None or coll.name not in shapes.children:
+            self.report({"ERROR"}, "No such section under the shapes collection")
+            return None
+        return coll
+
+    def invoke(self, context, event):
+        coll = self._section(context)
+        if coll is None:
+            return {"CANCELLED"}
+        n = len(coll.all_objects)
+        hair = [o.name for c in (coll, *coll.children_recursive) for o in hs.grown_from(c)]
+        return context.window_manager.invoke_confirm(
+            self, event, title=f'Delete the section "{coll.name}"?', confirm_text="Delete", icon="WARNING",
+            message=f"Its {n} shape{'' if n == 1 else 's'}" + (f" and {', '.join(hair)}" if hair else "") + " go too")
+
+    def execute(self, context):
+        coll = self._section(context)
+        if coll is None:
+            return {"CANCELLED"}
+        name = coll.name
+        colls = [coll, *coll.children_recursive]
+        hair = list(dict.fromkeys(o for c in colls for o in hs.grown_from(c)))
+        own = [o for o in coll.all_objects if all(u in colls for u in o.users_collection)]  # not linked elsewhere
+        data = list(dict.fromkeys(o.data for o in hair + own if o.data is not None))
+        gone = [o.name for o in hair]
+        bpy.data.batch_remove(list(dict.fromkeys(hair + own)))
+        bpy.data.batch_remove(colls)
+        bpy.data.batch_remove([d for d in data if d.users == 0])
+        self.report({"INFO"}, f"{name} deleted" + (f", with {', '.join(gone)}" if gone else ""))
+        return {"FINISHED"}
+
+
 class HS_OT_convert(bpy.types.Operator):
     """Turn the active section collection (pick it in the Outliner) into live strand hair. Edit the locks
     afterwards and the hair follows; tune it in the redo panel or on its modifiers"""
@@ -1302,7 +1358,9 @@ class HS_PT_panel(bpy.types.Panel):
         row.operator("hair_shapes.tubes", text="Tubes On").on = True
         row.operator("hair_shapes.tubes", text="Tubes Off").on = False
         row.operator("hair_shapes.hide_shapes", text="Hide")
-        box.operator("hair_shapes.stack")
+        row = box.row(align=True)
+        row.operator("hair_shapes.stack")
+        row.operator_menu_enum("hair_shapes.delete_section", "section", text="Delete Section", icon="TRASH")
         box.label(text="Sections stack in collection order, first nearest the scalp", icon="INFO")
         box = lay.box()
         box.label(text="Convert")
@@ -1322,7 +1380,7 @@ class HS_PT_panel(bpy.types.Panel):
         box.operator("hair_shapes.export_groom")
 
 
-CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
+CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_bun, HS_OT_braid,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_panel,
            HS_PT_material)
