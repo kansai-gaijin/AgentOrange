@@ -111,6 +111,8 @@ def sync_collections(context, root, P):
     for gid, col in cols.items():                                   # a name a collection gone above (or renamed since) still held: taken now
         if gid is not None and col.name != names[gid] and bpy.data.collections.get(names[gid]) is None:   # (held by something not ours: left)
             col.name = names[gid]
+    from . import roots
+    roots.drop_sections(root, P)                                    # (1.2.30: a group gone takes its strands along, as its meshes)
     return cols
 
 
@@ -239,7 +241,7 @@ class HAIRMESH_OT_select_group(bpy.types.Operator):
 
 
 class HAIRMESH_OT_delete_group(bpy.types.Operator):
-    """Delete the selected group with everything inside it (curves, walls, sub-groups); its parent group is selected afterwards"""
+    """Delete the selected group with everything inside it (curves, walls, sub-groups) and the strands grown on it; its parent group is selected afterwards"""
     bl_idname = 'hairmesh.delete_group'
     bl_label = 'Delete Hair Shapes Group'
     bl_options = {'REGISTER', 'UNDO'}
@@ -253,7 +255,10 @@ class HAIRMESH_OT_delete_group(bpy.types.Operator):
         if g is None:
             self.report({'INFO'}, NO_GROUP)
             return {'CANCELLED'}
-        return context.window_manager.invoke_confirm(self, event, title=f'Delete "{g.name}" and the {len(G.curvesIn(P, g))} curves inside it?')
+        from . import roots
+        hair = roots.strands_of(root, [g.id, *G.descendantIds(P, g)])
+        return context.window_manager.invoke_confirm(self, event, title=f'Delete "{g.name}" and the {len(G.curvesIn(P, g))} curves inside it'
+                                                     + (', with its strands?' if hair else '?'))
 
     def execute(self, context):
         root, P, g = _active(context)

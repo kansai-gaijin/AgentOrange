@@ -548,6 +548,9 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
 - **Live:** each group's strands read its section `Strands <group>` (a collection outside the scene,
   kept filled by the tool as it converts). Edit curves or walls, Convert and Confirm again, and the
   strands follow. The converted meshes can stay hidden (Live view): the strands still read them.
+  Deleting a group (Delete Group, X in the Outliner) takes its section and strands along with its
+  meshes (before 1.2.30 they stayed behind, empty), so a group drawn again under the same name gets
+  the same names for its hair.
 - Its project lives in the .blend (a text block) and saves as `.hairmesh` (File > Export), the
   format HairMesh and the original app read. The separate HairMesh add-on must be off: with it on,
   Hair Shapes stays off (their operators share names), and the sidebar says so.

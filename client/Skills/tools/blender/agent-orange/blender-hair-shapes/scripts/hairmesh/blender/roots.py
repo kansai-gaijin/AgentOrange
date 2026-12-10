@@ -158,3 +158,71 @@ def link_section(ob, root, gid):
             coll.objects.link(ob)
         elif tag != key and ob.name in coll.objects:
             coll.objects.unlink(ob)
+
+
+def _section_gid(tag, root):
+    """the group id in a strands section's tag "<root name>/<group id>" when it is this root's, else None"""
+    pre = root.name + '/'
+    if not isinstance(tag, str) or not tag.startswith(pre):
+        return None
+    try:
+        return int(tag[len(pre):])
+    except ValueError:
+        return None
+
+
+def section_hair(coll):
+    """the live hair objects that grow from a strands section: a modifier of theirs (hair_shapes.hair()'s Shapes to
+    Hair) reads the collection as its Shapes. A bake is a copy with that modifier applied: not one of them"""
+    import bpy
+    out = []
+    for ob in bpy.data.objects:
+        if ob.type != 'CURVES':
+            continue
+        for md in ob.modifiers:
+            ng = md.node_group if md.type == 'NODES' else None
+            if ng is None:
+                continue
+            it = next((i for i in ng.interface.items_tree if getattr(i, 'in_out', '') == 'INPUT' and i.name == 'Shapes'
+                       and getattr(i, 'socket_type', '') == 'NodeSocketCollection'), None)
+            if it is not None and getattr(md.properties.inputs, it.identifier).value == coll:
+                out.append(ob)
+                break
+    return out
+
+
+def strands_of(root, gids):
+    """the hair objects that grow from the strands sections of these groups"""
+    import bpy
+    gids = set(gids)
+    return [ob for coll in bpy.data.collections if _section_gid(coll.get(SECTION_KEY), root) in gids
+            for ob in section_hair(coll)]
+
+
+def drop_sections(root, P):
+    """the strands sections of groups the model no longer has (Delete Group, X in the Outliner) go, with the hair that
+    grows from them: their meshes went with the group and left the hair empty (hair2, 2026-12-10: "Hair Fringe" and
+    "Strays Fringe" with no strands, and an empty "Strands Fringe" in the way of a new Fringe group's own). A hair
+    object a bake was made from stays (unbake() brings it back), and so does a section with anything in it besides the
+    group's converted meshes (they go with the group). Returns the names of the hair objects removed."""
+    import bpy
+    gone = []
+    for coll in list(bpy.data.collections):
+        gid = _section_gid(coll.get(SECTION_KEY), root)
+        if gid is None or gid == -1:
+            continue
+        g = P.items.get(gid)
+        if g is not None and g.type == 'group':
+            continue
+        baked_from = {o.get('hs_source') for o in bpy.data.objects if o.get('hs_source')}
+        for ob in section_hair(coll):
+            if ob.name in baked_from:
+                continue
+            data = ob.data
+            gone.append(ob.name)
+            bpy.data.objects.remove(ob)
+            if data is not None and data.users == 0:
+                bpy.data.hair_curves.remove(data)
+        if not coll.children and all(o.get('hairmesh_type') == 'mesh' for o in coll.objects):
+            bpy.data.collections.remove(coll)
+    return gone
