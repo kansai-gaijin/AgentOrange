@@ -45,6 +45,15 @@ NORMAL_SPAN = 2.5                                                   # the window
 # sticks out toward the view under its ends. A stroke that only slips off the edge of the head for a sample or two comes
 # back onto it, nearer than this.
 JUMP = 3.0
+# ours (Hair from Shapes 1.2.32): where the surface runs away from the view (the top of the head seen from behind or from
+# the side, near the reference's outline), MIN_PX of screen covers centimetres of it, and the stroke's samples lay that
+# far apart: the fit had no point in between, and Root Rise's anchor fell on the second sample, so the Back drawn from
+# behind climbed from the scalp over 3 cm, under the Sides' rear edge (a crease along the crown from behind). Samples go
+# in between (fillIn), halving the screen step, until the hits lie no farther apart than FILL_RATIO times the step seen
+# face on (as on a surface facing the view), FILL_DEPTH halvings at most: a surface up to 48 degrees off the view gets
+# none, one 80 degrees off it three more per step.
+FILL_RATIO = 1.5
+FILL_DEPTH = 6
 
 
 @dataclass(eq=False)
@@ -132,6 +141,45 @@ def underCeiling(ray, t0, ceiling, height, reach):
     return None
 
 
+def strokeHit(stroke, ray, cam_dir, hits, jump=0.0, hang=False):
+    """what the ray lands on for the stroke (strokePoint): the nearest of `hits`, (point, normal), or None: no hit with
+    `hang`, and with `jump` none past an edge (see strokePoint)"""
+    h = None if hang else landing(ray, hits)
+    if h is not None and jump > 0 and stroke.last is not None:
+        q = edit.planeHit(ray, stroke.last, cam_dir)
+        if q is not None:
+            gap = h[0].distanceTo(ray.origin) - q.distanceTo(ray.origin)
+            if gap > jump or (stroke.air and gap < -jump):
+                h = None
+    return h
+
+
+def fillIn(stroke, a, b, ray_at, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None, depth=FILL_DEPTH, room=None):
+    """samples between the last one that counted (screen point `a`) and the next one (`b`), appended in order by
+    strokePoint, where the surface runs away from the view (FILL_RATIO): the hit under `b` lies farther from the stroke's
+    last point than `room`, FILL_RATIO times the step from `a` to `b` seen face on (on the plane facing the view through
+    the last point). The screen step is halved, `depth` times at most. Nothing in the air: the last point and the hit
+    under `b` are both on the surface. `ray_at(x, y)`: the ray through a screen point. Before b's own sample"""
+    if depth <= 0 or hang or stroke.air or stroke.last is None or not stroke.pts or a is None:
+        return
+    rb = ray_at(*b)
+    h = strokeHit(stroke, rb, cam_dir, hits, jump)
+    if h is None:
+        return
+    last = stroke.pts[len(stroke.pts) - 1]
+    if room is None:
+        q = edit.planeHit(rb, last, cam_dir)
+        if q is None:
+            return
+        room = FILL_RATIO * q.distanceTo(last)
+    if h[0].distanceTo(last) <= room:
+        return
+    m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    fillIn(stroke, a, m, ray_at, cam_dir, pivot, hits, jump, hang, gap_of, depth - 1, room)
+    strokePoint(stroke, ray_at(*m), cam_dir, pivot, hits, jump, hang, gap_of)
+    fillIn(stroke, m, b, ray_at, cam_dir, pivot, hits, jump, hang, gap_of, depth - 1, room)
+
+
 def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None):
     """where the ray lands: the nearest of `hits`, and that is the last hit, with its normal, or back along the ray where
     the surface gives none (the meshes); else in the air, with no normal: the plane facing the view through the last hit
@@ -143,13 +191,7 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
     surface behind it (the neck, a shoulder) would otherwise catch.
     `gap_of` (ours, Project On Reference): gap_of(point, normal) -> how far the head lies under a point that landed, or None;
     kept in stroke.gaps (None in the air)."""
-    h = None if hang else landing(ray, hits)
-    if h is not None and jump > 0 and stroke.last is not None:
-        q = edit.planeHit(ray, stroke.last, cam_dir)
-        if q is not None:
-            gap = h[0].distanceTo(ray.origin) - q.distanceTo(ray.origin)
-            if gap > jump or (stroke.air and gap < -jump):
-                h = None
+    h = strokeHit(stroke, ray, cam_dir, hits, jump, hang)
     if h is not None:
         p = h[0].clone()
         n = h[1] if h[1] is not None else ray.direction.clone().multiplyScalar(-1)

@@ -461,6 +461,11 @@ only adds the root of each converted lock and the strands.
       deeper than the head, so where the reference's hair is thin (a hairline, a part) the curve lies on the skin.
       The curve gets an anchor where the rise ends, so it rises over that length and no further (without it,
       By Tolerance kept no point there and a 1 % rise spread over 3 cm or more).
+    - Where the surface turns away from the view (the top of the head seen from behind or from the side),
+      a few pixels of the stroke cover centimetres of it. The stroke takes extra samples there, so a stroke
+      that starts on the outline still rises over Root Rise, not over the 2-3 cm to its next sample (before
+      1.2.32 the Back drawn from behind climbed from the scalp that far, under the Sides' edge: from behind,
+      a crease along the crown).
     - **Max Height** keeps the curve from climbing onto what stands out of the hair: a bun, a bow, a
       ponytail. Where the reference stands higher over the head than that, the stroke passes under it at
       Max Height, along the ray under the cursor, so hair drawn into a bun runs down the side of the head to

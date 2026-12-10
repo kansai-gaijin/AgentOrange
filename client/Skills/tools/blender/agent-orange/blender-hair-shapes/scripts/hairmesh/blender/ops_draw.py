@@ -375,11 +375,19 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
     def _sample(self, context, event):
         """a point of the stroke, when the filter takes this sample; nothing here touches the model"""
         x, y = event.mouse_region_x, event.mouse_region_y
+        before = self.stroke.screen
         if not freehand.farEnough(self.stroke, x, y, self.min_px):
             return
         t0 = time.perf_counter()
         ray, cam, piv = self._ray(context, event)
-        p = freehand.strokePoint(self.stroke, ray, cam, piv, self.hits, self.jump, hang=event.alt, gap_of=getattr(self, 'gap', None))
+        gap = getattr(self, 'gap', None)
+        n = len(self.stroke.pts)
+        region, rv3d = context.region, context.region_data           # (samples in between where the surface runs away from the view: 1.2.32)
+        freehand.fillIn(self.stroke, before, (x, y), lambda u, v: model_ray(self.root, region, rv3d, (u, v)), cam, piv, self.hits, self.jump,
+                        hang=event.alt, gap_of=gap)
+        for q in self.stroke.pts[n:]:
+            self.world.append(tuple(self.root.matrix_world @ Vector(to_blender(q))))
+        p = freehand.strokePoint(self.stroke, ray, cam, piv, self.hits, self.jump, hang=event.alt, gap_of=gap)
         if p is not None:
             self.world.append(tuple(self.root.matrix_world @ Vector(to_blender(p))))
             if len(self.world) > 1:
