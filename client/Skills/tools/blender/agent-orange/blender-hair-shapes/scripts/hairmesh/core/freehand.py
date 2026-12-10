@@ -7,7 +7,8 @@ surface. Pure Python; the viewport only supplies the rays and the hit functions.
 The search for a point follows the steps of surfacePoint (hair-modeler.clean.html:9493) without its pickCurve: the nearest
 of the `hits` (Project On: the head and the meshes, or the head alone), then the plane. A point that hits nothing keeps the
 depth of the last point that hit, as lifted (the plane facing the view through it); before the first hit, the plane
-through the pivot, as planeHit(m, pivot, camDir()). A surface far behind that plane is no hit (an edge the stroke went
+through the pivot, as planeHit(m, pivot, camDir()). A stroke pressed off the surface that comes onto it starts where it
+meets it instead (ours, 1.2.36: enterSurface), unless Alt holds it in the air. A surface far behind that plane is no hit (an edge the stroke went
 past), and once in the air one far in front of it neither (JUMP: a side lock drawn from the side hangs past the jaw and
 the shoulder instead of falling onto them).
 
@@ -55,6 +56,11 @@ JUMP = 3.0
 # none, one 80 degrees off it three more per step.
 FILL_RATIO = 1.5
 FILL_DEPTH = 6
+# ours (Hair from Shapes 1.2.36): a stroke pressed just past an outline (the top of the head seen from behind) had its
+# first points in the air, on the plane facing the view through the pivot, which has nothing to do with the hair: the
+# Back drawn from the dome's top edge put a root 5 cm forward of the hair, over the head, and its wall tore. Such a stroke
+# now starts where it comes onto the surface (enterSurface): the screen step is halved toward the edge this many times
+EDGE_BISECT = 12
 
 
 @dataclass(eq=False)
@@ -153,6 +159,29 @@ def strokeHit(stroke, ray, cam_dir, hits, jump=0.0, hang=False):
             if gap > jump or (stroke.air and gap < -jump):
                 h = None
     return h
+
+
+def enterSurface(stroke, a, b, ray_at, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None):
+    """a stroke that started off the surface and comes onto it with the sample at screen point `b` (the last one that
+    counted was `a`) starts where it meets the surface (ours, Hair from Shapes 1.2.36: see EDGE_BISECT): while it has hit
+    nothing, without `hang` (Alt: in the air on purpose), the step from `a` to `b` is halved toward the edge, the points
+    in the air are dropped, and the first hit is the stroke's first point. Returns the edge's screen point (the stroke
+    goes on from there), or None when nothing changed. Before b's own sample (fillIn, strokePoint)"""
+    if hang or a is None or not stroke.pts or stroke.last is not None:
+        return None
+    if strokeHit(stroke, ray_at(*b), cam_dir, hits, jump) is None:
+        return None
+    lo, hi = a, b
+    for _ in range(EDGE_BISECT):
+        m = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2)
+        if strokeHit(stroke, ray_at(*m), cam_dir, hits, jump) is None:
+            lo = m
+        else:
+            hi = m
+    stroke.pts.clear(); stroke.normals.clear(); stroke.gaps.clear()
+    stroke.length = 0.0; stroke.air = False
+    strokePoint(stroke, ray_at(*hi), cam_dir, pivot, hits, jump, False, gap_of)   # (hi always hits: it only moves to hits)
+    return hi
 
 
 def fillIn(stroke, a, b, ray_at, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None, depth=FILL_DEPTH, room=None):

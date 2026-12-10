@@ -383,8 +383,12 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         gap = getattr(self, 'gap', None)
         n = len(self.stroke.pts)
         region, rv3d = context.region, context.region_data           # (samples in between where the surface runs away from the view: 1.2.32)
-        freehand.fillIn(self.stroke, before, (x, y), lambda u, v: model_ray(self.root, region, rv3d, (u, v)), cam, piv, self.hits, self.jump,
-                        hang=event.alt, gap_of=gap)
+        ray_at = lambda u, v: model_ray(self.root, region, rv3d, (u, v))   # noqa: E731
+        edge = freehand.enterSurface(self.stroke, before, (x, y), ray_at, cam, piv, self.hits, self.jump, hang=event.alt, gap_of=gap)
+        if edge is not None:                                        # (pressed off the surface: it starts where it meets it, 1.2.36)
+            before, n, self.world = edge, 0, []
+            self._first_again(context)
+        freehand.fillIn(self.stroke, before, (x, y), ray_at, cam, piv, self.hits, self.jump, hang=event.alt, gap_of=gap)
         for q in self.stroke.pts[n:]:
             self.world.append(tuple(self.root.matrix_world @ Vector(to_blender(q))))
         p = freehand.strokePoint(self.stroke, ray, cam, piv, self.hits, self.jump, hang=event.alt, gap_of=gap)
@@ -396,6 +400,15 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
                     context.area.tag_redraw()
         TIMES['move'].append(time.perf_counter() - t0)
         del TIMES['move'][:-2000]
+
+    def _first_again(self, context):
+        """the stroke's first point moved (freehand.enterSurface): what it falls on, again (_stroke_start)"""
+        if not hasattr(self, 'first_ctrl'):
+            return                                                  # (the press itself: _stroke_start looks after it)
+        from ..core import model as M
+        pts = self.stroke.pts
+        self.first = end_pick(context, self.P, M.Anchor(id=-1, pos=pts[0].clone()), None, self.first_ctrl) if pts else None
+        end_clear()
 
     def _stroke_on(self, context):
         """the sub-tool, the mode's tool or the root gone (a script, another window): the stroke ends with them"""

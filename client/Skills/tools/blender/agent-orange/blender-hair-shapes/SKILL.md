@@ -502,11 +502,14 @@ only adds the root of each converted lock and the strands.
       the temple first and then back to it), draw one or two strokes in between. The wall between two such
       strokes twists, and its hair splits into cords that stand off the rest: ridges over the crown, seen
       from the side. Two groups instead leave a bald strip between them.
-    - Drawing the back from behind, start each stroke just inside the outline of the head's hair (3 px
-      under its top edge). A stroke that starts lower lands on the back of the crown, its root goes to
-      the scalp under that, and the hair climbs out from under the hair above: a crease along the crown.
-      Strokes started outside the outline fail too: their rays graze the dome and land centimetres
-      forward, or under a bun.
+    - Drawing the back from behind, press each stroke on the top edge of the dome (the outline of the
+      head's hair) and drag down. Since 1.2.36 a stroke pressed just off the surface starts where it
+      meets it. Its root goes to the scalp under the top hair's last stroke, so the back's hair is at full
+      height about where the top hair ends. A stroke that starts lower lands on the back of the crown,
+      its root goes to the scalp under that, and the hair climbs out behind the top hair's edge: from
+      behind, a band of the top hair shows over the back's (hair2: 22 px tall with the strokes 3 px
+      under the edge, 10 px with them on it). Before 1.2.36 a stroke pressed off the outline began in the
+      air, on a plane through the view's pivot: a root 5 cm forward, over the head, and a torn wall.
   - Hold **Ctrl** while drawing side by side: otherwise a stroke's ends weld into the curves they touch.
   - Hold **Alt** from where a lock leaves the head (a side lock at the cheekbone): the rest of the
     stroke hangs in the air, on the plane facing the view through the last point on the head, at the
