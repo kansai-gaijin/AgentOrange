@@ -10,7 +10,7 @@ evenly along it. The order across is the Fiedler vector of how near the curves l
 curves that bends around the head (a fringe, a back) keeps its order where a straight axis would fold it."""
 import bpy
 import numpy as np
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 from mathutils import Vector
 
 from ..core import curves as CU, edit, groups as G, walls as W
@@ -25,6 +25,64 @@ NO_PROJECT = ('No Hair Shapes project to add to: make one (New Project), or with
 
 def curve_objects(context):
     return [o for o in context.selected_objects if o.type == 'CURVE' and o.data.splines]
+
+
+def _surface(ob, p):
+    """the point of mesh object ob's surface nearest world point p, and its normal there (world)"""
+    ok, q, n, _i = ob.closest_point_on_mesh(ob.matrix_world.inverted() @ p)
+    if not ok:
+        return None, None
+    return ob.matrix_world @ q, (ob.matrix_world.inverted().transposed().to_3x3() @ n).normalized()
+
+
+def _hit(ob, origin, d):
+    """where the line through world point origin along d meets ob's surface nearest to origin (either way), or None"""
+    inv = ob.matrix_world.inverted()
+    o, dl = inv @ origin, (inv.to_3x3() @ d).normalized()
+    best = None
+    for s in (dl, -dl):
+        ok, q, _n, _i = ob.ray_cast(o, s)
+        if ok and (best is None or (q - o).length < (best - o).length):
+            best = q
+    return None if best is None else ob.matrix_world @ best
+
+
+FIT_JUMP = 0.02                                                     # a line hit this far from the nearest point is the far side
+
+
+def fit_points(pts, src, dst):
+    """each point moved from head src onto head dst at the same height over the skin: a hair mesh modelled on
+    another head (a generated bust, a base mesh) keeps how far each of its points stands off the scalp, so its roots
+    neither float over a smaller head nor sink into a larger one"""
+    out = []
+    for p in pts:
+        q, n = _surface(src, p)
+        if q is None:
+            out.append(p)
+            continue
+        h = (p - q).dot(n)
+        c, nc = _surface(dst, q)
+        t = _hit(dst, q, n)
+        if t is None or c is None or (t - c).length > FIT_JUMP:     # the line met the head's far side: the nearest point
+            t, nt = c, nc
+        else:
+            _q, nt = _surface(dst, t)
+        out.append(p if t is None else t + nt * h)
+    return out
+
+
+DUP = 0.0001                                                        # anchors closer than this along a curve are one
+
+
+def dedupe(pts):
+    """a curve without anchors on top of each other: a zero-length step makes the curve's smoothing divide by zero,
+    and one curve of NaN cut every wall of its lock down to a single row (doubled vertices in a mesh, or two points
+    a fit put in the same place)"""
+    out = [pts[0]]
+    for p in pts[1:]:
+        if (p - out[-1]).length > DUP:
+            out.append(p)
+    return out
 
 
 def spline_points(ob, sp):
@@ -201,6 +259,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                          description="After the joins, a curve shorter than this share of its group's median length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours (0: keep every curve)")
     merge_roots: FloatProperty(name='Merge Roots', default=0.001, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
                                description="A curve whose root lies this close to its neighbour's is left out: Convert welds such roots into one point, the wall between them has no root edge and grows no hair (a comb of tufts). Its two walls become one with a real root (0: keep every curve)")
+    fit_from: StringProperty(name='Fit From Head', default='',
+                             description="The head the curves were made on (a hair mesh's own bust): each point moves onto the project's head at the same height over the skin. Empty: the points stay where they are")
     hide_source: BoolProperty(name='Hide the Curve Objects', default=True)
 
     @classmethod
@@ -225,6 +285,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         col.active = self.walls != 'NONE'
         col.prop(self, 'segs')
         col.prop(self, 'bulge')
+        lay.prop_search(self, 'fit_from', bpy.data, 'objects')
         lay.prop(self, 'hide_source')
 
     def execute(self, context):
@@ -235,6 +296,9 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             self.report({'WARNING'}, NO_PROJECT)
             return {'CANCELLED'}
         head = session.head_object(root)
+        src = bpy.data.objects.get(self.fit_from) if self.fit_from else None
+        if src is not None and (src.type != 'MESH' or head is None or src == head):
+            src = None
         inv = root.matrix_world.inverted()
         made, nwalls, short, stubs, merged = [], 0, 0, 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
@@ -254,8 +318,13 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 cut = self.stubs * float(np.median(ln))
                 stubs += sum(x < cut for x in ln)
                 lines = [l for l, x in zip(lines, ln) if x >= cut]
+            if src is not None:                                     # after the joins: a fit can bring apart ends together
+                lines = [fit_points(l, src, head) for l in lines]
             if self.anchors >= 2:
                 lines = [[Vector(p) for p in resample(l, self.anchors)] for l in lines]
+            lines = [l for l in (dedupe(l) for l in lines) if len(l) >= 2]
+            if not lines:
+                continue
             lines = roots_first(lines, head)
             g = G.createGroup(P, None, ob.name)
             cs = []

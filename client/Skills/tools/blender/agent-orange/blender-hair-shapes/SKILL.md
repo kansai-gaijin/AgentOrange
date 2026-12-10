@@ -190,7 +190,11 @@ ornaments):
   their full-length neighbours. Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet.
   Roots closer than 1 mm (a lock narrowing to a point at the top) are merged (Merge Roots): Convert welds
   them, the wall between them loses its root edge and grows no hair, and the lock comes out as a comb
-  of tufts. Give each side of a part, and each lock that should not join its neighbour, its own curve
+  of tufts.
+  A hair mesh modelled on another head (a generated bust, a base mesh) doesn't sit on yours: name that
+  head in **Fit From Head** and each point moves onto the project's head at the same height over the
+  skin. The hime bangs made on a Hunyuan bust floated 15 mm over Hime_Head at the roots and sank 3.6 mm
+  into the forehead at the hem; fitted, the roots lie down and the hem rests 4 mm over the brow. Give each side of a part, and each lock that should not join its neighbour, its own curve
   object. One object across a part makes one sheet that folds over it.
 
 **Write the reading as a table, one row per section:**
