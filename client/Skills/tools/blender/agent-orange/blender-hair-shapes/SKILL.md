@@ -493,6 +493,15 @@ only adds the root of each converted lock and the strands.
       Depth 0 to -0.8 % instead of 1 %, the top outline came within 1-3 px of the pictures from the side
       and from behind; from the front it went from 17 to 10 px off on average. On the head or on a
       surface (no reference), a Depth below 0 counts as 0.
+    - A section from the crown down to the nape often has to stand fuller at the top than lower down.
+      **Deeper at Tip** (1.2.38, under Depth) changes the depth evenly along each stroke: the curve lies at
+      Depth where the stroke starts and at Depth + Deeper at Tip where it ends. Near the tips the head
+      still stops a point from going deeper than the skin. On hair2 the Back at Depth 1 % lay level with
+      the Sides' rearmost strokes at the crown. From behind, their ends showed as a light band across the
+      top of the Back, and from the side the Back stood up to 13 px out under the buns. At Depth 0 %,
+      Deeper at Tip 2.5 % the Back lies over the Sides' ends: the band is gone apart from a thin rim, and
+      the side outline is within 5 px on average. Draw a section that starts under another one's ends a
+      little higher than those ends, so it covers them.
     - Give strokes on the reference and strokes on the head their own groups. In one group the wall
       between the two layers folds into a fin (the sides' top drawn on the reference from above and the
       temples on the head from the side: a bald strip at the temple). Give the layer on the head the

@@ -332,21 +332,25 @@ def riseAnchor(pts, fit, rise):
     return fit[:n] + [(pts[j].clone(), False)] + fit[n:]
 
 
-def liftedAnchors(pts, normals, fit, lift, rise=0.0, gaps=None):
+def liftedAnchors(pts, normals, fit, lift, rise=0.0, gaps=None, deeper=0.0):
     """the points of `fit` (clones of `pts`, in order), `lift` off the surface along the smoothed normals; as they are with
     no lift or no hit, and in the air (strokePoint put those at the lifted height already). `rise` (Root Rise, model
     units): the lift grows from nothing at the stroke's first point to all of it that far along the stroke, so its root
     sits on the head as a hair's does.
     `gaps` (Project On Reference: how far the head lies under each point, along its normal into the hair; None off the
     head): the move along the normal starts at the head with Root Rise (the gap at the first point) and eases to `lift`
-    under the reference, and never passes the head (a point over thin hair stops on the skin)"""
+    under the reference, and never passes the head (a point over thin hair stops on the skin).
+    `deeper` (Deeper at Tip, ours 1.2.38, model units): the lift changes evenly along the stroke, from `lift` at its first
+    point to `lift + deeper` at its last (hair full at the crown, close at the nape)"""
     ref = gaps is not None and len(gaps) == len(pts)
-    ns = filledNormals(normals) if (lift != 0 or (ref and rise > 0)) and normals else None
+    ns = filledNormals(normals) if (lift != 0 or deeper != 0 or (ref and rise > 0)) and normals else None
     if ns is None:
         return [p for p, _corner in fit]
     along = [0.0]
     for k in range(1, len(pts)):
         along.append(along[k - 1] + pts[k].distanceTo(pts[k - 1]))
+    total = along[-1]
+    span = max(abs(lift), abs(lift + deeper), 1e-9) * NORMAL_SPAN
     out = []; i = 0
     for p, _corner in fit:
         while pts[i].x != p.x or pts[i].y != p.y or pts[i].z != p.z:
@@ -354,13 +358,14 @@ def liftedAnchors(pts, normals, fit, lift, rise=0.0, gaps=None):
         if normals[i] is None:
             out.append(p)
             continue
-        amount = lift * riseShare(along[i], rise)
+        here = lift + deeper * (along[i] / total) if deeper != 0 and total > 0 else lift
+        amount = here * riseShare(along[i], rise)
         g = gaps[i] if ref else None
         if g is not None:
             if rise > 0:
-                amount = g + (lift - g) * riseShare(along[i], rise)  # (from the head under the root up to the depth)
+                amount = g + (here - g) * riseShare(along[i], rise)  # (from the head under the root up to the depth)
             amount = min(amount, g)                                 # (no deeper than the head's surface)
-        out.append(lifted(p, smoothNormal(pts, ns, along, i, max(abs(lift), 1e-9) * NORMAL_SPAN), amount))
+        out.append(lifted(p, smoothNormal(pts, ns, along, i, span), amount))
     return out
 
 
@@ -395,12 +400,12 @@ def evenStroke(pts, normals, n, gaps=None):
 
 
 def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=None, lift: float = 0, count: int = 0,
-                rise: float = 0, gaps=None):
+                rise: float = 0, gaps=None, deeper: float = 0):
     """the stroke as one open curve in `parent`, the way a drawing ends (addDrawPointAt, finishDrawing), or None with
     nothing touched: the fit over the points on the surface, then the lift; a corner of the fit is smoothness 0, and every
     anchor with `sharp` (New Anchors). `count` (Simplify By Count, ours): 2 or more, that many anchors spread evenly
-    along the stroke, no corner kept apart; 0, By Tolerance (`simplify`). `rise` (Root Rise, ours) and `gaps` (Project On
-    Reference, ours): see liftedAnchors"""
+    along the stroke, no corner kept apart; 0, By Tolerance (`simplify`). `rise` (Root Rise, ours), `gaps` (Project On
+    Reference, ours) and `deeper` (Deeper at Tip, ours): see liftedAnchors"""
     if not pts or not isLine(pts):
         return None
     if count >= 2:
@@ -408,10 +413,10 @@ def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=N
         fit = [(pts[i * k], False) for i in range(count)]
     else:
         fit = fitPolyline(pts, False, simplifyTol(simplify))
-        if rise > 0 and normals and (lift != 0 or gaps is not None):
+        if rise > 0 and normals and (lift != 0 or deeper != 0 or gaps is not None):
             fit = riseAnchor(pts, fit, rise)
     state = edit.DrawState()
-    for q, (_p, corner) in zip(liftedAnchors(pts, normals, fit, lift, rise, gaps), fit):
+    for q, (_p, corner) in zip(liftedAnchors(pts, normals, fit, lift, rise, gaps, deeper), fit):
         a = edit.addDrawPointAt(P, state, q, parent)
         if corner or sharp:
             a.smooth = 0

@@ -351,6 +351,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         self.world = []                                             # what the overlay shows, in world space
         self.lift = stroke_lift(hm, self.P)
         self.rise = self.P.S.scale * (f32(hm.draw_rise) / 100)       # (Root Rise, ours 1.2.14: freehand.liftedAnchors)
+        self.deeper = stroke_deeper(hm, self.P)                      # (Deeper at Tip, ours 1.2.38: freehand.liftedAnchors)
         self.stroke = freehand.Stroke(lift=self.lift, rise=self.rise)   # (in the air at the lifted height: freehand.strokePoint)
         self.jump = self.P.S.scale * (freehand.JUMP / 100)            # (a stroke in the air stays there: freehand.strokePoint)
         self.min_px = freehand.MIN_PX * context.preferences.system.ui_scale
@@ -369,7 +370,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         if ceiling_of(hm, self.P) > 0:
             rise = f', Max Height: {hm.draw_max_height:.1f}%{rise}'
         on, dist = project_text(hm, self.root, self.P)
-        live.header(context.area, f'Hair Shapes Freehand (Project On: {on}, {dist}: {hm.draw_distance:.2f}%{rise}, {simplify_text(hm)})', STROKE_KEYS)
+        tip = f' to {hm.draw_distance + hm.draw_deeper:.2f}% at the tip' if self.deeper != 0 else ''
+        live.header(context.area, f'Hair Shapes Freehand (Project On: {on}, {dist}: {hm.draw_distance:.2f}%{tip}{rise}, {simplify_text(hm)})', STROKE_KEYS)
         return {'RUNNING_MODAL'}
 
     def _sample(self, context, event):
@@ -475,7 +477,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         with slow.part('the stroke made a curve'):
             edit.touchGroup(self.P, self.parent)
             c = freehand.strokeCurve(self.P, pts, self.parent, f32(hm.draw_simplify), hm.draw_anchors == 'SHARP', normals, self.lift,
-                                     count=hm.draw_count if hm.draw_simplify_mode == 'COUNT' else 0, rise=getattr(self, 'rise', 0.0), gaps=gaps)
+                                     count=hm.draw_count if hm.draw_simplify_mode == 'COUNT' else 0, rise=getattr(self, 'rise', 0.0), gaps=gaps,
+                                     deeper=getattr(self, 'deeper', 0.0))
             said = ()
             if c is not None and len(c.anchors) >= 2 and getattr(self, 'first', 0) != 0:   # (the modal stroke: its ends)
                 last = end_pick(context, self.P, c.anchors[len(c.anchors) - 1], c.id, getattr(self, 'last_ctrl', False), at=pts[len(pts) - 1])   # (the stroke's own last point: on the release's ray, as the highlight)
@@ -503,6 +506,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             self.parent = self.group if self.group >= 0 else target_group(context, self.P)
             self.lift = stroke_lift(context.scene.hairmesh, self.P, d.get('gaps') is not None)
             self.rise = self.P.S.scale * (f32(context.scene.hairmesh.draw_rise) / 100)
+            self.deeper = stroke_deeper(context.scene.hairmesh, self.P, d.get('gaps') is not None)
             return self._stroke_curve(context, [V3(*p) for p in d['pts']], [V3(*n) if n is not None else None for n in d['normals']], d.get('gaps'))
         self.state = edit.DrawState()
         parent = self.group if self.group >= 0 else target_group(context, self.P)
@@ -710,6 +714,15 @@ def stroke_lift(hm, P, reference=None):
     return P.S.scale * (d / 100)
 
 
+def stroke_deeper(hm, P, reference=None):
+    """Deeper at Tip (ours, 1.2.38) in model units: how much deeper the curve lies at the stroke's end than at its start,
+    the depth changing evenly along it. Project On Reference only (there the head stops a point from going deeper than
+    the skin); 0 in the other modes. `reference`: as stroke_lift's"""
+    if not (reference if reference is not None else reference_of(hm) is not None):
+        return 0.0
+    return P.S.scale * (f32(hm.draw_deeper) / 100)
+
+
 def ceiling_of(hm, P):
     """Max Height (ours, 1.2.21) as the height of the surface the stroke lands on, in model units: the curve goes Depth
     under it, so it lies Max Height over the head at most. 0: no limit"""
@@ -803,7 +816,8 @@ def draw_tool_rows(context, P, room):
             rows += [[field('Reference', ('prop', 'draw_reference', ''))]]
         rows += [[field('Depth' if ref else 'Distance from Head', ('prop', 'draw_distance', ''))]]
         if ref:
-            rows += [[field('Max Height', ('prop', 'draw_max_height', ''))]]
+            rows += [[field('Deeper at Tip', ('prop', 'draw_deeper', ''))],   # (ours, 1.2.38: stroke_deeper)
+                     [field('Max Height', ('prop', 'draw_max_height', ''))]]
         rows += [[field('Root Rise', ('prop', 'draw_rise', ''))], [GAP],
                  [fitted(context, 'Simplify', simp, width=max(2 * per, item_need(context, simp)))],
                  [field('Anchors', ('prop', 'draw_count', ''))] if context.scene.hairmesh.draw_simplify_mode == 'COUNT'
