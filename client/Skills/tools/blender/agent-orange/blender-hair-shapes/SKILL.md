@@ -402,10 +402,13 @@ Build all of this in one collection, `HairShapes`.
       small segments. The default widths (2.2 to 1.65 cm) with about two turns matched.
     - Its hair is what makes it messy. Clumps children (even at spread 2 mm, clump 0.3) left the rope's strands
       as neat combed cords. Layers children (wander 6 mm, clumps 7 mm at 0.5) with frizz 0.8 mm gave the
-      reference's soft, wavy loops.
+      reference's soft, wavy loops in a Cycles render, but on the head the user found them "wayyy too frizzy".
+      Wander 3 mm with frizz 0.2 mm keeps the loops and reads as combed hair.
   - Place a bun from the pictures by its middle, not its base. The reference's bun sat where the skull curves
     away, so the scalp's normal under it tilted it 22° back and it stuck out 1.5 cm too far in the back view.
     It faced the side camera: its swirl's middle was near the middle of the bun in the side picture.
+    Aiming it from the scalp under a retopo's middle tilted it 20° back the same way ("rotated wrong"): give it
+    the side camera's way (axis ±X) with Stands out: Towards you.
   - Its size from the pictures: the side picture (face-on) gives its height and width: radius + the rope's
     width = half of it. The front and back pictures give how far out it reaches: radius x depth + the end width
     past its centre. Its centre's distance from the scalp is lift + radius x depth: raise the lift as you lower

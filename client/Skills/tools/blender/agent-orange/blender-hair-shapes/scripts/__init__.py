@@ -768,7 +768,8 @@ class _BraidProps:
     frizz: FloatProperty(name="Frizz", default=0.0003, min=0.0, soft_max=0.003, unit="LENGTH", precision=4,
                          description="How far each strand strays from its neighbours, and the noise along it twice "
                                      "that: more for a soft, messy look")
-    # a soft, messy twisted bun matched to a reference's (Cycles): Layers, wander 6 mm, clumps 7 mm at 0.5, frizz 0.8 mm.
+    # a soft, messy twisted bun matched to a reference's (Cycles): Layers, wander 6 mm, clumps 7 mm at 0.5, frizz 0.8 mm;
+    # on the head that read as far too frizzy (user, 2026-12-11): wander 3 mm, frizz 0.2 mm.
     # With Clumps (spread 2 mm, clump 0.3) its rope read as neat combed cords
     children_by: EnumProperty(name="Children", default="CLUMPS", items=(
         ("CLUMPS", "Clumps", "Children spread round each guide and clumped to it: crisp plaits, neat hair"),
