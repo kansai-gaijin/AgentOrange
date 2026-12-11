@@ -358,7 +358,7 @@ Build all of this in one collection, `HairShapes`.
     16 guides with clump 0.6 came out stringy, like yarn. Clump 0.3 with a 2 mm spread blurred the
     creases between the plaits. 45 children left each plait's rim see-through in Cycles (the backdrop
     showed between the strands, so a bun lit from behind read as glass).
-- `hs.bun(name, base, axis, radius, turns, width=(top, end), lift, start, squash, clockwise, root=cap, rope)`:
+- `hs.bun(name, base, axis, radius, turns, width=(top, end), lift, start, squash, clockwise, root=cap, rope, low, gather)`:
   a braided bun, a braid wound into a ball with its plaits facing out all the way round; with `rope`, a twisted
   bun (below).
   - `base` is the middle of the bun's footprint on the scalp. `axis` is the way the bun stands out.
@@ -366,6 +366,12 @@ Build all of this in one collection, `HairShapes`.
     axis as a share of its radius: buns are wider than deep.
   - The braid starts in the middle of the footprint, runs out under the ball and spirals up to the top.
     Its roots are hidden under the coils, never beside the ball.
+  - `low` (Underside in the panel, default 160 degrees): the coil winds that far under the ball, and with
+    `root` the coils against the head are pressed onto it, so the bun sits flush. The old 125 left the side
+    against the head open: a bun standing out sideways showed its hollow inside from the front.
+  - `gather` (Gathered hair in the panel: a distance and a side, as Start): locks lying on the scalp from that
+    spot in under the ball, so the bun's hair visibly grows from the scalp beside it (the hime's buns took the
+    hair above the ears and covered the ears' tops).
   - Measure a reference bun's outside: how far it reaches sideways and how far out its top is. Rays
     down the bun's axis at a few distances off it give its profile. A measured sculpted bun was a
     squat dome, not a ball.

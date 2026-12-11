@@ -890,6 +890,19 @@ class HS_OT_bun(_BraidProps, bpy.types.Operator):
         ("CURSOR", "Along the cursor", "Along the 3D cursor's Z (rotate the cursor to tilt the bun)")))
     start: FloatProperty(name="Start", default=0.0, min=-180.0, max=180.0,
                          description="Where the braid starts round the ball, in degrees from its lowest side")
+    under: FloatProperty(name="Underside", default=160.0, min=90.0, max=175.0,
+                         description="How far the coil winds round under the ball, in degrees off the way it stands "
+                                     "out (180: right under it). The coils against the head are pressed onto it, so "
+                                     "the bun sits flush; less leaves its inside open to see from the side")
+    gather_reach: FloatProperty(name="Gathered hair", default=0.0, min=0.0, unit="LENGTH", precision=3,
+                                description="Hair gathered into the bun, growing from the scalp this far from the "
+                                            "bun's base (towards Gathered from) and lying on it up under the ball; 0: "
+                                            "none (comb another section's hair to the bun instead)")
+    gather_angle: FloatProperty(name="Gathered from", default=0.0, min=-180.0, max=180.0,
+                                description="Which side the gathered hair comes from, in degrees round the bun from "
+                                            "its lowest side (as Start)")
+    gather_width: FloatProperty(name="Gathered width", default=0.0, min=0.0, unit="LENGTH", precision=3,
+                                description="How wide the gathered hair is where it grows; 0: the rope's width")
     flip: BoolProperty(name="Wind the other way", default=False,
                        description="Buns on the head's left and right wind opposite ways (mirror images); this swaps it")
     pair: BoolProperty(name="Both sides", default=False,
@@ -951,7 +964,12 @@ class HS_OT_bun(_BraidProps, bpy.types.Operator):
         for name in ("radius", "squash", "lift", "turns"):
             lay.prop(self, name)
         lay.prop(self, "plait", text="Twist length" if self.style == "TWIST" else "Plait length")
-        for name in ("width_top", "width_end", "start", "flip", "pair", "guides", "children_by"):
+        for name in ("width_top", "width_end", "start", "under", "gather_reach"):
+            lay.prop(self, name)
+        if self.gather_reach > 0:
+            lay.prop(self, "gather_angle")
+            lay.prop(self, "gather_width")
+        for name in ("flip", "pair", "guides", "children_by"):
             lay.prop(self, name)
         for name in (("wander", "clump_size", "clump") if self.children_by == "LAYERS" else ("children", "spread", "clump")):
             lay.prop(self, name)
@@ -960,10 +978,21 @@ class HS_OT_bun(_BraidProps, bpy.types.Operator):
     def _one(self, context, name, base, axis, clockwise):
         sc = context.scene
         coll = _section_collection(context, name)
+        gather = None
+        if self.gather_reach > 0:  # round the axis as bun_path() measures Start, so a pair's comes from mirrored sides
+            import math
+            from mathutils import Vector
+            a = axis.normalized()
+            u = Vector((0.0, 0.0, -1.0)) - a * -a.z
+            u = u.normalized() if u.length > 1e-4 else a.orthogonal().normalized()
+            v = a.cross(u).normalized() * (-1 if clockwise else 1)
+            t = math.radians(self.gather_angle)
+            gather = base + (u * math.cos(t) + v * math.sin(t)) * self.gather_reach
         obs = hs.bun(coll.name, base, axis, radius=self.radius, turns=self.turns or None,
                      width=(self.width_top, self.width_end), lift=self.lift, start=self.start, squash=self.squash,
-                     clockwise=clockwise, collection=coll.name, root=sc.hs_cap,
-                     rope=self.strands if self.style == "TWIST" else 0, plait=self.plait or None)
+                     low=self.under, clockwise=clockwise, collection=coll.name, root=sc.hs_cap,
+                     rope=self.strands if self.style == "TWIST" else 0, plait=self.plait or None,
+                     gather=gather, gather_width=self.gather_width or None)
         ob = _braid_hair(context, coll, obs, self)
         _shapes_visible(context, coll, False)
         return ob

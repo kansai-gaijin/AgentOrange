@@ -295,7 +295,7 @@ def braid(name, points, width=0.012, turns=4.0, strand_radius=0.40, tail=None, t
     return obs
 
 
-def bun_path(base, axis, radius=0.0285, turns=2.4, lift=0.0085, start=0.0, low=125.0, high=10.0, squash=0.79,
+def bun_path(base, axis, radius=0.0285, turns=2.4, lift=0.0085, start=0.0, low=160.0, high=10.0, squash=0.79,
              points_per_turn=40, clockwise=False, tuck=0.0):
     """The path of a braid wound into a round bun: a spiral over a ball standing on the head, from round its base
     up to its top. base: the middle of the bun's footprint on the scalp; axis: the way the bun stands out from the
@@ -337,8 +337,9 @@ def bun_path(base, axis, radius=0.0285, turns=2.4, lift=0.0085, start=0.0, low=1
 
 
 def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave=None, lift=0.0085, start=0.0,
-        low=125.0, high=15.0, squash=0.75, strand_radius=None, depth=None, plait=None, clockwise=False,
-        collection=SHAPES, root=None, seed=0, tuck=None, press=None, rope=0):
+        low=160.0, high=15.0, squash=0.75, strand_radius=None, depth=None, plait=None, clockwise=False,
+        collection=SHAPES, root=None, seed=0, tuck=None, press=None, rope=0, gather=None, gather_width=None,
+        gather_locks=7):
     """A bun: a three-strand braid wound into a ball (bun_path()), its plaits lying flat on the ball and facing out
     all the way round, or a twisted rope (`rope`). A fat braid wound about twice round reads like a real bun (a sculpted
     reference's plaits were 2.5-3 cm long); a thin one wound many times reads as knitting.
@@ -360,8 +361,14 @@ def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave
     strand_radius 0.5 (pressed into each other, the middle filled), depth 0.5 (round), one twist per 6 widths
     (`plait`; longer, the hair runs more along the coil and the loops flatten), the coils `press` 0.6 of the rope's
     width apart. Round a bun that winds clockwise the rope twists the other way too, so two buns are mirror images.
-    Left as None, a braid's: strand_radius 0.40, depth 0.40, plait 6.5, press 0.75. Returns braid()'s strand
-    objects."""
+    Left as None, a braid's: strand_radius 0.40, depth 0.40, plait 6.5, press 0.75.
+    low: the coil winds from this far round the ball (degrees off the axis) up to `high`. Below about 150 the side
+    against the head is left open: a bun standing out sideways showed its hollow inside from the front, and a gap
+    between it and the head (hime twisted buns, 125, 2026-12-11). With root (the cap) the coils against the head are
+    then pressed onto it: none sinks in, and those facing it are pulled down to it, so the bun sits flush.
+    gather: a point on the scalp beside the bun: the hair gathered into it grows from there, `gather_locks` locks
+    side by side across `gather_width` (default the rope's width, 2 x width), lying on the scalp and running in under
+    the ball (the hime's buns took the hair over the ears). Returns braid()'s strand objects, then those locks."""
     if strand_radius is None:
         strand_radius = 0.5 if rope else 0.40
     if depth is None:
@@ -379,14 +386,54 @@ def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave
         climb = sum(math.dist(p, q) for p, q in zip(mer, mer[1:]))
         turns = max(1.0, climb / (press * (1 + 2 * strand_radius) * (w0 + w1) / 2))
     path, c = bun_path(base, axis, radius, turns, lift, start, low, high, squash=squash, clockwise=clockwise, tuck=tuck)
+    srf = _surface(root) if root is not None else None
+    if srf is not None:  # the coils against the head pressed onto it (the lead under the ball stays: it's the tie)
+        need = w0 * (strand_radius + max(0.5, depth))  # how far the braid reaches off its path
+        for i in range(3, len(path)):
+            p = path[i]
+            q, nrm = _onto(srf, p)
+            gap = (p - q).dot(nrm) - need
+            facing = max(0.0, -(p - c).normalized().dot(nrm))
+            if gap < 0:
+                path[i] = p - nrm * gap
+            elif facing > 0:
+                path[i] = p - nrm * (gap * facing * facing)
     length = sum((q - p).length for p, q in zip(path, path[1:]))
     if weave is None:
         weave = max(2.0, length / (plait * (w0 + w1) / 2))
     if rope and clockwise:  # the mirror image twists the other way
         weave = -weave
-    return braid(name, path, width=(w0, w1), turns=weave, strand_radius=strand_radius, depth=depth,
-                 resolution=max(96, int(length / 0.002)), collection=collection, up=lambda p: (p - c).normalized(),
-                 seed=seed, root=root, rope=rope)
+    obs = braid(name, path, width=(w0, w1), turns=weave, strand_radius=strand_radius, depth=depth,
+                resolution=max(96, int(length / 0.002)), collection=collection, up=lambda p: (p - c).normalized(),
+                seed=seed, root=root, rope=rope)
+    if gather is not None and srf is not None:
+        obs += _gathered(name, srf, gather, base, axis, gather_width or 2 * w0, max(2, int(gather_locks)), collection)
+    return obs
+
+
+def _gathered(name, srf, at, base, axis, width, count, collection):
+    """Locks of hair lying on the scalp side by side across `width` at `at`, running together to the bun's base
+    (under the ball, so their ends hide): the hair gathered into a bun, combed up to it from where it grows.
+    `at` goes onto the scalp along the bun's axis, as the bun's side view shows it: the nearest point put a hime bun's,
+    tilted 25 degrees off the scalp, 1.7 cm above the ear where it was asked for (2026-12-11)."""
+    bvh, mw, mi, nm = srf
+    a = Vector(axis).normalized()
+    hit = bvh.ray_cast(mi @ (Vector(at) + a * 0.1), (mi.to_3x3() @ -a).normalized())
+    g, gn = (mw @ hit[0], (nm @ hit[1]).normalized()) if hit[0] is not None else _onto(srf, at)
+    end, _en = _onto(srf, base)
+    way = (end - g) - gn * (end - g).dot(gn)
+    side = gn.cross(way).normalized() if way.length > 1e-6 else gn.orthogonal().normalized()
+    r = width / count * 0.65  # neighbours overlap: one sheet, no partings
+    obs = []
+    for k in range(count):
+        s = (k / (count - 1) - 0.5) * width
+        a, b = g + side * s, end + side * (s * 0.3)
+        pts = []
+        for j in range(13):
+            q, n = _onto(srf, a.lerp(b, j / 12))
+            pts.append(q - n * 0.0015 if j == 0 else q + n * r)
+        obs.append(lock(f"{name}_gather{k}", pts, (r * 0.8, r, r * 0.7), resolution=24, collection=collection))
+    return obs
 
 
 def to_cap(cap, locks, tol=0.002, along=SHAPES, far=0.02):
