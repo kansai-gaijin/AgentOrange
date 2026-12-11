@@ -212,9 +212,21 @@ class _Transform:
         self.ps = pixel_size(context, v.root, self.pivot_world)
         self.step = grid_step(self.ps)
         self._start(context, event)
+        # a move whose locks are slow to rebuild (a big sheet: every curve joined by walls is one lock) holds the root:
+        # the curves follow the mouse, the walls follow the confirm (as the mouse drag, ops_select._drag_start)
+        moved = set(tg.anchors)
+        ids = [c.id for c in v.P.curves() if any(a in moved for a in c.anchors)]
+        self.held = live.lock_cost(v.P, ids)[1] > live.EXPENSIVE
+        if self.held:
+            live.hold(v.root.name)
         context.window_manager.modal_handler_add(self)
         self._header(context)
         return {'RUNNING_MODAL'}
+
+    def _unhold(self):
+        if getattr(self, 'held', False):
+            self.held = False
+            live.hold(self.view.root.name, False)                   # (before the confirm's or the cancel's update)
 
     def _start(self, context, event):
         """a drag from the start (again whenever the constraint changes: from the anchors as they were — marked, so the
@@ -434,8 +446,10 @@ class _Transform:
             self._apply(context, event)
             return {'RUNNING_MODAL'}
         if (t in {'RET', 'NUMPAD_ENTER'} and v == 'PRESS') or (t == 'LEFTMOUSE' and v == 'PRESS'):
+            self._unhold()
             return self._finish(context)
         if t in {'ESC', 'RIGHTMOUSE'} and v == 'PRESS':
+            self._unhold()
             return self._cancel(context)
         if t in NAV_EVENTS:
             return {'PASS_THROUGH'}
@@ -535,6 +549,7 @@ class _Transform:
     def cancel(self, context):
         # Blender ends the modal itself (a window closed, a file loaded): the model back in memory only
         modal_keys.clear(context)
+        self._unhold()
         if getattr(self, 'writing', False):                         # (the confirm failed while or after writing)
             try:
                 self._reread(context, self.view.root)

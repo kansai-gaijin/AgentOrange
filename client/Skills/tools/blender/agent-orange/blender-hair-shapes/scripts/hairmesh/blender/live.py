@@ -1511,7 +1511,7 @@ def rebuild(context, root, P=None):
             if ob.name != name and bpy.data.objects.get(name) is None:   # (a name still held: the last loop below, or never when it is not ours)
                 ob.name = name
             naming.rename_data(ob, name)
-            ob.hide_viewport = not (grp is None or edit.isVisible(P, grp))
+            _set_hidden(ob, not (grp is None or edit.isVisible(P, grp)))
             if root.name not in _painting:
                 _paint_clear(ob.data)                               # (colors that came back with an undo, or in a file saved with the brush on)
             out[gid] = ob
@@ -1581,7 +1581,7 @@ def rebuild(context, root, P=None):
             print(f'Hair Shapes live preview: the mesh of group {name!r} failed: {e!r}')
             if ob is not None and ob.data is not None and SHOWN_KEY in ob.data:
                 del ob.data[SHOWN_KEY]
-        ob.hide_viewport = not (grp is None or edit.isVisible(P, grp))
+        _set_hidden(ob, not (grp is None or edit.isVisible(P, grp)))
         if not ob.hide_render:
             ob.hide_render = True                                   # (Hair from Shapes 1.2.18: a view of the walls, never a render's)
         out[gid] = ob
@@ -1599,6 +1599,14 @@ def rebuild(context, root, P=None):
         naming.rename_data(ob, name)                                # (3.8a: the data too, or its old name kept holding the group's)
     purge_wall_materials()
     return out
+
+
+def _set_hidden(ob, hidden):
+    """ob.hide_viewport, set only when it changes: Blender rebuilds the dependency graph at every assignment, the same
+    value too, and evaluates the whole scene again — the hidden hair with its millions of strands among it: 2.8 s after
+    every edit of the hime project, which held 14 hair objects (2026-12-11)"""
+    if ob.hide_viewport != hidden:
+        ob.hide_viewport = hidden
 
 
 def mirrored(pos, axis, plane):
