@@ -95,6 +95,9 @@ last_rebuild = {}                                                   # root name 
 _revs = itertools.count(1)                                          # grid revisions: one counter for every wall of every root, never reused (3.7: a converted mesh's signature names them)
 builds = {}                                                         # root name -> how many row builds rebuilt a lock (4.2c: the stress test's check)
 _held = set()                                                       # root names whose tables wait for a release (hold)
+_lazy = set()                                                       # root names whose walls wait for a pause in the editing (defer_walls)
+_idle = {}                                                          # root name -> the timer that rebuilds them then
+IDLE = 0.6                                                          # seconds without an edit before the walls of a slow lock follow
 PER_CURVE = 0.015                                                   # seconds per curve of a row build before one was measured
 _cost = {'per_curve': PER_CURVE}                                    # the measured mean (estimate)
 EXPENSIVE = 0.3                                                     # a rebuild estimated above this waits for the release of a drag (4.2c, item 2)
@@ -148,11 +151,20 @@ def estimate(root, P):
     (changed_since, the touches, the curves waiting to be resampled) and, for a disc whose ring is among them, the
     curves it pierced and pierces — times the measured mean per curve. From scratch without tables. A guess for the
     warnings and for the drags (no flood through shared anchors, no history): never a result."""
+    ids = _changed_ids(root, P)
+    if ids is None:
+        n = len(P.curves())
+        return n, n * _cost['per_curve']
+    n = sum(1 for i in ids if (c := P.items.get(i)) is not None and c.type == 'curve' and not c.ring)
+    return n, n * _cost['per_curve']
+
+
+def _changed_ids(root, P):
+    """the curves the next row build starts from (estimate), or None without tables to build on"""
     from ..core.guides import guideCurves
     st = session.runtime(root)
     if st is None or st.get('P') is not P or st.get('rows') is None or st.get('built') is None:
-        n = len(P.curves())
-        return n, n * _cost['per_curve']
+        return None
     ids = set(SC.changed_since(P, st['built'], st.get('built_walls') or {}, st.get('built_guides') or {}, st.get('touched') or (), st.get('built_crowns') or {}))
     ids.update(c.id for c in P.curves() if c.dirty)
     bg = st.get('built_guides') or {}
@@ -160,8 +172,7 @@ def estimate(root, P):
     for g in P.guides():
         if g.kind == 'disc' and any(r in ids for r in (g.rings or [])):
             ids.update((bg.get(g.id) or (None, []))[1]); ids.update(guideCurves(P, g))
-    n = sum(1 for i in ids if (c := P.items.get(i)) is not None and c.type == 'curve' and not c.ring)
-    return n, n * _cost['per_curve']
+    return ids
 
 
 def lock_cost(P, curve_ids):
@@ -178,6 +189,70 @@ def lock_cost(P, curve_ids):
             n += len(comp); seen |= comp
     n += len(ids - seen)                                            # (a curve with no wall: a lock of its own)
     return n, n * _cost['per_curve']
+
+
+def defer_walls(context, root):
+    """An edit committed (update) whose row build is slow — a lock is the whole sheet of curves joined by walls, ~15
+    ms a curve: a 41-curve sheet made from a retopo mesh took 0.6-0.9 s after every drag, click-delete or G, and the
+    owner called the editing unbearable (2026-12-11) —: the walls and the live meshes keep what they show and follow
+    once the editing pauses (IDLE), in a look that writes nothing (update(commit=False), as the pause of a slider).
+    Only what draws and picks the walls waits (grids); whoever asks for the tables themselves (Convert, the brushes,
+    Unite) builds them as before, so nothing is made from stale ones. True when the walls wait."""
+    if bpy.app.background or getattr(context, 'window', None) is None or root.get('hairmesh_conv'):
+        return False
+    P = session.get_project(root)
+    ids = _changed_ids(root, P)
+    if not ids or lock_cost(P, ids)[1] <= EXPENSIVE:
+        return False
+    _lazy.add(root.name)
+    _arm_idle(root.name)
+    return True
+
+
+def _arm_idle(root_name):
+    old = _idle.pop(root_name, None)
+    if old is not None and bpy.app.timers.is_registered(old):
+        bpy.app.timers.unregister(old)
+
+    def fire():
+        if _idle.get(root_name) is not fire:
+            return None
+        if root_name in _held:
+            return IDLE                                             # (a drag goes on: again after it)
+        _idle.pop(root_name, None)
+        if root_name not in _lazy:
+            return None                                             # (an update since built them)
+        _lazy.discard(root_name)
+        root = bpy.data.objects.get(root_name)
+        if root is None or not session.is_root(root):
+            return None
+        try:
+            win = next(iter(bpy.context.window_manager.windows), None)
+            area = next((a for a in win.screen.areas if a.type == 'VIEW_3D'), None) if win is not None else None
+            over = {'window': win, 'screen': win.screen} if win is not None else {}
+            if area is not None:
+                over.update(area=area, region=next((r for r in area.regions if r.type == 'WINDOW'), None))
+            with bpy.context.temp_override(**over):
+                with slow.action('the walls after a pause in the editing'):
+                    update(bpy.context, root, commit=False)
+            for w in bpy.context.window_manager.windows:
+                for a in w.screen.areas:
+                    if a.type == 'VIEW_3D':
+                        a.tag_redraw()
+        except Exception as e:                                      # a timer must never raise
+            errorlog.record('timer: walls after a pause')
+            print('Hair Shapes walls:', repr(e))
+        return None
+    _idle[root_name] = fire
+    bpy.app.timers.register(fire, first_interval=IDLE)
+
+
+def _drop_idle():
+    _lazy.clear()
+    for fn in list(_idle.values()):
+        if bpy.app.timers.is_registered(fn):
+            bpy.app.timers.unregister(fn)
+    _idle.clear()
 
 
 def _views(context):
@@ -533,6 +608,9 @@ def update(context, root, commit=True):
     cancel(root.name)
     if commit:
         drop_orphans()                                              # (lot 1.2c, item 7: inside this operator's undo step)
+    _lazy.discard(root.name)
+    if commit:
+        defer_walls(context, root)
     _ui[root.name] = context                                        # (4.2c, item 4: a heavy row build below says so first: _announce)
     st = session.runtime(root)
     full = st is None or (st.get('rows') is None and not (st.get('prev') or {}).get('rows'))
@@ -790,7 +868,8 @@ def grids(root, P):
     failed), cached per root and recomputed only for the walls whose lock was rebuilt or that are dirty
     (rebuildSurfaces, 2950-2960). Returns (grids by wall id, the ids whose grid changed or went)."""
     st = session.state(root, P)
-    if root.name in _held:
+    if root.name in _held or root.name in _lazy:
+        # (lazy: the walls as they are until the editing pauses, defer_walls)
         # (held: the walls as they are until the release — also with no tables yet: the forced draw of the warning of a
         # build from scratch must never start that build again inside it, the review of 4.2c)
         return st.setdefault('grids', {}), set()
@@ -1610,6 +1689,7 @@ def _reset_caches():
     draw.invalidate()
     _reported.clear()
     _held.clear()                                                   # (4.4, the review: an error mid-drag must not keep a root held for good)
+    _drop_idle()
 
 
 @persistent
@@ -1708,4 +1788,4 @@ def unregister():
     cancel()
     _reported.clear()
     _painting.clear(); _paint_stale.clear()
-    last_rebuild.clear(); builds.clear(); _held.clear()
+    last_rebuild.clear(); builds.clear(); _held.clear(); _drop_idle()
