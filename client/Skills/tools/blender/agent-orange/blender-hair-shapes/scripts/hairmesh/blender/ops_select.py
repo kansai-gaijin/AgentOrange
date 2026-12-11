@@ -199,9 +199,10 @@ class _AnchorDragMixin:
         self.weld_pool = None                                       # (S.anchorList for findWeldCandidate, kept through the drag: _find_weld)
         self.sync0 = CT.syncSnapshot(P)                             # (4.3: what the crown's frame step moves during the drag — the pairs, the attached anchors)
         self.occluded = v.occluder()
-        # the "Drag on Head" option (ours): only with a head that is shown, as the Draw tool's placePoint sees it
-        self.on_head = bool(context.scene.hairmesh.drag_on_head and P.head is not None and P.head.visible and head_visible(v.root)
-                            and edit.head_trimesh(P) is not None)
+        # the "Drag on Head" option (ours): the anchors slide over the head, each at its own distance from it — the Alt
+        # of the drag held for good (1.2.57: it put the lead anchor 1.2 % off the head under the cursor, the others at
+        # their offsets to it — hair standing off the scalp flattened onto it, or nothing seemed to happen)
+        self.on_head = bool(context.scene.hairmesh.drag_on_head and P.head is not None and P.head.visible and head_visible(v.root))
         self.nearest = None                                         # (lot 4.7b item 6: the head's BVH at the first Alt)
         self.head_ok = P.head is not None and P.head.visible and head_visible(v.root)
         # a drag whose locks are slow to rebuild (a big sheet: every curve joined by walls is one lock) holds the root:
@@ -216,7 +217,7 @@ class _AnchorDragMixin:
 
     def _drag_move(self, context, event, alt=None):
         v = self.view; P = v.P; d = self.drag; ray = v.ray(event)
-        alt = event.alt if alt is None else alt
+        alt = (event.alt if alt is None else alt) or getattr(self, 'on_head', False)
         if alt and getattr(self, 'nearest', None) is None and getattr(self, 'head_ok', False):
             self.nearest = pick.head_nearest(P)
         if event.shift and len(d.list) == 1:
@@ -245,18 +246,10 @@ class _AnchorDragMixin:
         elif alt and getattr(self, 'nearest', None) is None:
             live.header(context.area, NO_HEAD_HEADER)
         if follow:
-            if d.on_head:
-                edit.dragRebase(d, ray)                             # ("Drag on Head" gives way while Alt is down)
             edit.dragAnchors(P, d, ray)
             edit.followSurface(P, d.list, d.follow, self.nearest)
             self._after_move(context)
             return
-        if self.on_head:
-            if edit.dragOnHead(P, d, ray):                          # over the head: the anchors sit on it
-                self._after_move(context)
-                return
-            if d.on_head:                                           # off the head: back to the view plane from where they are, no jump
-                edit.dragRebase(d, ray)
         edit.dragAnchors(P, d, ray)
         self._after_move(context)
 

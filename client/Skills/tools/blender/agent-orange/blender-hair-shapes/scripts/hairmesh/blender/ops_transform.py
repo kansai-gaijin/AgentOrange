@@ -200,6 +200,7 @@ class _Transform:
         hd = v.P.head
         self.surface_ok = hd is not None and hd.visible and head_visible(v.root) and not tg.meshes   # (lot 4.7b item 6: Alt follows the head — not with converted meshes, moved whole by the matrix)
         self.surface = None; self.surface_d0 = None                # (the head's BVH at the first Alt)
+        self.on_head = bool(context.scene.hairmesh.drag_on_head and self.surface_ok)   # (Drag on Head: G as with Alt held, unless an axis or a typed value)
         from .ops_gizmo import frame
         self.gz_q = frame(v.P, tg, context.scene.hairmesh.gizmo_space)[1]   # (the gizmo's own axes, when it is on: not the constraint's)
         self.cons = None                                             # (axis, local, plane) or None
@@ -354,7 +355,7 @@ class _Transform:
         edit.gizmoStep(P, st, self.M)
         # lot 4.7b item 6 (ours): G with Alt held slides the anchors over the head, each at the distance it had when Alt
         # went down (as Blender's own snapping keys: let go, the free move again)
-        alt = event.alt if alt is None else alt
+        alt = (event.alt if alt is None else alt) or (getattr(self, 'on_head', False) and self.cons is None and not self.typed)
         if alt and self.mode == 'translate' and getattr(self, 'surface', None) is None and getattr(self, 'surface_ok', False):
             from . import pick
             self.surface = pick.head_nearest(P)
