@@ -993,7 +993,7 @@ class HS_OT_bun(_BraidProps, bpy.types.Operator):
                      width=(self.width_top, self.width_end), lift=self.lift, start=self.start, squash=self.squash,
                      low=self.under, clockwise=clockwise, collection=coll.name, root=sc.hs_cap,
                      rope=self.strands if self.style == "TWIST" else 0, plait=self.plait or None,
-                     gather=gather, gather_width=self.gather_width or None)
+                     gather=gather, gather_width=self.gather_width or None, head=sc.hs_surface)
         ob = _braid_hair(context, coll, obs, self)
         _shapes_visible(context, coll, False)
         return ob

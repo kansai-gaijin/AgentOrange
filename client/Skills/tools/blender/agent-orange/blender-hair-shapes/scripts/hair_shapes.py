@@ -339,7 +339,7 @@ def bun_path(base, axis, radius=0.0285, turns=2.4, lift=0.0085, start=0.0, low=1
 def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave=None, lift=0.0085, start=0.0,
         low=160.0, high=15.0, squash=0.75, strand_radius=None, depth=None, plait=None, clockwise=False,
         collection=SHAPES, root=None, seed=0, tuck=None, press=None, rope=0, gather=None, gather_width=None,
-        gather_locks=7):
+        gather_locks=7, head=None):
     """A bun: a three-strand braid wound into a ball (bun_path()), its plaits lying flat on the ball and facing out
     all the way round, or a twisted rope (`rope`). A fat braid wound about twice round reads like a real bun (a sculpted
     reference's plaits were 2.5-3 cm long); a thin one wound many times reads as knitting.
@@ -368,7 +368,10 @@ def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave
     then pressed onto it: none sinks in, and those facing it are pulled down to it, so the bun sits flush.
     gather: a point on the scalp beside the bun: the hair gathered into it grows from there, `gather_locks` locks
     side by side across `gather_width` (default the rope's width, 2 x width), lying on the scalp and running in under
-    the ball (the hime's buns took the hair over the ears). Returns braid()'s strand objects, then those locks."""
+    the ball (the hime's buns took the hair over the ears).
+    head: the head mesh, ears and all: no coil or gathered lock comes nearer it than the hair's reach, so a bun over an
+    ear lies on it. The cap has no ears, and a bun pressed onto the cap alone ran through the hime's (2026-12-11).
+    Returns braid()'s strand objects, then those locks."""
     if strand_radius is None:
         strand_radius = 0.5 if rope else 0.40
     if depth is None:
@@ -398,6 +401,14 @@ def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave
                 path[i] = p - nrm * gap
             elif facing > 0:
                 path[i] = p - nrm * (gap * facing * facing)
+        if head is not None:  # then off the head where it stands out of the cap (the ears)
+            hsrf = _surface(head)
+            for _k in range(3):  # an ear's two sides: a step out can land nearer the other
+                for i in range(3, len(path)):
+                    q, nrm = _onto(hsrf, path[i])
+                    gap = (path[i] - q).dot(nrm) - need
+                    if gap < 0:
+                        path[i] = path[i] - nrm * gap
     length = sum((q - p).length for p, q in zip(path, path[1:]))
     if weave is None:
         weave = max(2.0, length / (plait * (w0 + w1) / 2))
@@ -407,11 +418,12 @@ def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave
                 resolution=max(96, int(length / 0.002)), collection=collection, up=lambda p: (p - c).normalized(),
                 seed=seed, root=root, rope=rope)
     if gather is not None and srf is not None:
-        obs += _gathered(name, srf, gather, base, axis, gather_width or 2 * w0, max(2, int(gather_locks)), collection)
+        obs += _gathered(name, srf, gather, base, axis, gather_width or 2 * w0, max(2, int(gather_locks)), collection,
+                         _surface(head) if head is not None else None)
     return obs
 
 
-def _gathered(name, srf, at, base, axis, width, count, collection):
+def _gathered(name, srf, at, base, axis, width, count, collection, hsrf=None):
     """Locks of hair lying on the scalp side by side across `width` at `at`, running together to the bun's base
     (under the ball, so their ends hide): the hair gathered into a bun, combed up to it from where it grows.
     `at` goes onto the scalp along the bun's axis, as the bun's side view shows it: the nearest point put a hime bun's,
@@ -431,7 +443,12 @@ def _gathered(name, srf, at, base, axis, width, count, collection):
         pts = []
         for j in range(13):
             q, n = _onto(srf, a.lerp(b, j / 12))
-            pts.append(q - n * 0.0015 if j == 0 else q + n * r)
+            p = q - n * 0.0015 if j == 0 else q + n * r
+            if hsrf is not None and j > 0:  # over an ear, on it
+                hq, hn = _onto(hsrf, p)
+                if (p - hq).dot(hn) < r:
+                    p = hq + hn * r
+            pts.append(p)
         obs.append(lock(f"{name}_gather{k}", pts, (r * 0.8, r, r * 0.7), resolution=24, collection=collection))
     return obs
 
