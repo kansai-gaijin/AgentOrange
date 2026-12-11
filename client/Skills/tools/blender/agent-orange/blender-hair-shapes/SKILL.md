@@ -370,8 +370,9 @@ Build all of this in one collection, `HairShapes`.
     `root` the coils against the head are pressed onto it, so the bun sits flush. The old 125 left the side
     against the head open: a bun standing out sideways showed its hollow inside from the front.
   - `gather` (Gathered hair in the panel: a distance and a side, as Start): locks lying on the scalp from that
-    spot in under the ball, so the bun's hair visibly grows from the scalp beside it (the hime's buns took the
-    hair above the ears and covered the ears' tops).
+    spot in under the ball, so the bun's hair visibly grows from the scalp beside it. Only where no section of
+    the user's carries that hair: on the hime a section already ran from above the ear to the bun, and the
+    gathered locks lay over it and over the ear ("the blue area is there for a reason").
   - Measure a reference bun's outside: how far it reaches sideways and how far out its top is. Rays
     down the bun's axis at a few distances off it give its profile. A measured sculpted bun was a
     squat dome, not a ball.
