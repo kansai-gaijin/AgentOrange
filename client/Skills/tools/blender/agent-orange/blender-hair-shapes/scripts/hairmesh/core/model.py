@@ -349,6 +349,7 @@ class Project:
     _memo: dict = field(default_factory=dict, repr=False)        # per-project caches (usedStep), keyed on gen
     merged_into: dict = field(default_factory=dict, repr=False)  # MERGED_INTO (7481): a piece merged into an identical one by splitAtAnchor, id -> id; cutCurves clears and reads it (never in the file, nor in a snapshot)
     iso: dict | None = field(default=None, repr=False)           # S.iso (lot 1.3b, core/isolate.py): the isolation, a state of the view — never in the file nor in a snapshot
+    colHidden: frozenset = field(default=frozenset(), repr=False)  # ours (1.2.58): the groups (None: the top level) whose collection Blender hides in the view layer — a state of the view, set by blender/draw.sync_col_hidden; isVisible reads it
     conv: dict | None = None                                     # S.conv (10024): {entries, hidden} of a pending conversion (+ ours, not in the file: replaced, shown)
 
     # ---- the original's scene helpers (hair-modeler.clean.html:714-726) ----

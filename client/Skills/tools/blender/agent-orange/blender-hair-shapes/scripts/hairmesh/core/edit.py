@@ -113,11 +113,23 @@ def isoKept(P, it):
     return False
 
 
-def isVisible(P, it):
-    # port of isVisible (hair-modeler.clean.html:855 of 1.0.3): the isolation, then the eyes up the tree
+def isVisible(P, it, outside=True):
+    # port of isVisible (hair-modeler.clean.html:855 of 1.0.3): the isolation, then the eyes up the tree. Ours (1.2.58):
+    # a group whose collection Blender hides (P.colHidden) hides its content too, drawn and picked; `outside` False
+    # leaves that out (the live objects' own hide flags, which must not stick once the collection shows again)
     if P.iso is not None and not isoKept(P, it):
         return False
+    if outside and P.colHidden and groupKey(P, it) in P.colHidden:
+        return False
     return eyesOpen(P, it)
+
+
+def groupKey(P, it):
+    """the id of the group `it` is (a group) or lies in, None at the top level"""
+    p = it
+    while p is not None and p.type != 'group':
+        p = P.parentOf(p)
+    return p.id if p is not None else None
 
 
 def headShown(P):

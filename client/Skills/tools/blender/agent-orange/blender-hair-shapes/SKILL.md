@@ -644,6 +644,8 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   would take over 0.3 s (some 20 curves or more) every edit lands at once: a drag moves the curves with the
   cursor, and the walls catch up once the editing pauses for 0.6 s. Convert always builds from fresh tables.
   Hide the hair while editing, or it regrows with the walls.
+  Hiding a group's collection in the Outliner hides that group from the tool too: its curves, anchors and walls
+  are neither drawn nor clickable until the collection shows again.
   Deleting a group (Delete Group, X in the Outliner) takes its section and strands along with its
   meshes (before 1.2.30 they stayed behind, empty), so a group drawn again under the same name gets
   the same names for its hair.

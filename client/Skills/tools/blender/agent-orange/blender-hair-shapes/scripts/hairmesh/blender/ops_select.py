@@ -111,6 +111,7 @@ class View:
         self.context = context
         self.root = root
         self.P = session.get_project(root)
+        drawmod.sync_col_hidden(getattr(context, 'view_layer', None), root, self.P)   # (1.2.58: a hidden collection's groups are not picked)
         self.region = context.region
         self.rv3d = context.region_data
         self.project = pick.region_projector(self.region, self.rv3d, root.matrix_world)

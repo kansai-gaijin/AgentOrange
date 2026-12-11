@@ -1021,6 +1021,34 @@ def _col_shown(vl, col):
     return True
 
 
+def sync_col_hidden(vl, root, P):
+    """Ours (1.2.58): P.colHidden follows Blender — the groups whose collection (sync_collections: one per group, under
+    the project's) is hidden, excluded or disabled in the view layer `vl`, a parent's hiding its children's; None when
+    the project's own collection is. What they hold is then neither drawn nor picked (edit.isVisible), as their live
+    walls. Asked by the overlay at every draw and by the tool's View: a toggle in the Outliner redraws the viewport.
+    A change bumps P.rev (the overlay's caches key on it). Returns the set."""
+    hid = set()
+    root_col = _root_collection(root)
+    if vl is not None and root_col is not None:
+        stack = [(vl.layer_collection, False, False)]
+        while stack:
+            lc, out, inside = stack.pop()
+            c = lc.collection
+            out = out or lc.exclude or lc.hide_viewport or c.hide_viewport
+            if c == root_col:
+                inside = True
+                if out:
+                    hid.add(None)
+            if inside and out and (gid := c.get('hairmesh_id')) is not None:
+                hid.add(int(gid))
+            stack.extend((k, out, inside) for k in lc.children)
+    hid = frozenset(hid)
+    if hid != P.colHidden:
+        P.colHidden = hid
+        P.rev += 1
+    return hid
+
+
 def rib_shown_in(vl, root, P, sel_items, sel_anchors, drawing_id=None):
     """rib_shown of a project, less the ribbons whose group's collection (collection_of_group: where its live walls
     are linked) is hidden or excluded in the view layer `vl`: the ribbons go with their group's walls (the root's
@@ -1319,6 +1347,10 @@ def _draw():
         errorlog.record('draw: the project of the overlay')
         return
     import gpu
+    try:
+        sync_col_hidden(getattr(ctx, 'view_layer', None), root, P)
+    except Exception:
+        errorlog.record('draw: the hidden collections')
     g, b = _batches(root, P, root.matrix_world, sel_now, snap_curve, weld_cand, None, drawing)
     edge_lines = None
     if ctx.scene.hairmesh.subtool == 'EDGES':                       # 4.9: the selected edges and the one under the cursor

@@ -1511,7 +1511,7 @@ def rebuild(context, root, P=None):
             if ob.name != name and bpy.data.objects.get(name) is None:   # (a name still held: the last loop below, or never when it is not ours)
                 ob.name = name
             naming.rename_data(ob, name)
-            _set_hidden(ob, not (grp is None or edit.isVisible(P, grp)))
+            _set_hidden(ob, not (grp is None or edit.isVisible(P, grp, outside=False)))
             if root.name not in _painting:
                 _paint_clear(ob.data)                               # (colors that came back with an undo, or in a file saved with the brush on)
             out[gid] = ob
@@ -1581,7 +1581,7 @@ def rebuild(context, root, P=None):
             print(f'Hair Shapes live preview: the mesh of group {name!r} failed: {e!r}')
             if ob is not None and ob.data is not None and SHOWN_KEY in ob.data:
                 del ob.data[SHOWN_KEY]
-        _set_hidden(ob, not (grp is None or edit.isVisible(P, grp)))
+        _set_hidden(ob, not (grp is None or edit.isVisible(P, grp, outside=False)))
         if not ob.hide_render:
             ob.hide_render = True                                   # (Hair from Shapes 1.2.18: a view of the walls, never a render's)
         out[gid] = ob
