@@ -52,6 +52,17 @@ FIT_JUMP = 0.02                                                     # a line hit
 
 FIT_RADIUS = 0.02                                                   # how far round a point the head's moves blend
 FIT_SAMPLES = 6000                                                  # head vertices that carry them, at most
+FIT_FLOOR = 0.0003                                                  # the least a fitted point stands over the skin
+
+
+def _height(ob, p):
+    """how far world point p stands over mesh object ob's skin: the distance to its nearest point, negative inside
+    (on a low-poly bust the nearest point is often an edge, where the face's normal alone would make p sit lower)"""
+    c, n = _surface(ob, p)
+    if c is None:
+        return None, None, None
+    d = p - c
+    return (d.length if d.dot(n) >= 0 else -d.length), c, n
 
 
 class HeadFit:
@@ -62,9 +73,13 @@ class HeadFit:
     over a smaller head nor sink into a larger one; and neighbouring curves move alike, so they stay in order.
     Moving each point on its own along the normal under it (1.2.43) multiplied the facets of a low-poly bust by how
     far the hair hangs off it: the hime back hair, 1-4 cm off the nape, came out as columns crossing each other and
-    grew bald strips (2026-12-11)."""
+    grew bald strips (2026-12-11). The blend alone let points sink up to 7 mm into the scalp where the heads' moves
+    differ within FIT_RADIUS (the nape, behind the ears) and the hair grown there hid inside it; so each point then
+    goes back along dst's normal to the height it had over src (at least FIT_FLOOR). Neighbours have like heights, so
+    this small step keeps their order."""
 
     def __init__(self, src, dst):
+        self.src, self.dst = src, dst
         me = src.data
         mw = src.matrix_world
         nm = mw.inverted().transposed().to_3x3()
@@ -92,7 +107,15 @@ class HeadFit:
         d2 = ((P[:, None, :] - self.V[None]) ** 2).sum(2)
         w = np.exp(-(d2 - d2.min(1, keepdims=True)) / FIT_RADIUS ** 2)
         move = (w @ self.D) / w.sum(1, keepdims=True)
-        return [Vector(tuple(p)) for p in P + move]
+        out = []
+        for p, q in zip(pts, P + move):
+            q = Vector(tuple(q))
+            h0 = _height(self.src, Vector(p))[0]
+            h1, _c, n = _height(self.dst, q)
+            if h0 is not None and h1 is not None:
+                q = q + n * (max(h0, FIT_FLOOR) - h1)
+            out.append(q)
+        return out
 
 
 DUP = 0.0001                                                        # anchors closer than this along a curve are one

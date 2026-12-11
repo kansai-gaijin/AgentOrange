@@ -200,7 +200,7 @@ ornaments):
   head in **Fit From Head**. The add-on measures how far each spot of that head's skin is from yours and
   moves every point by a smooth blend of the nearby offsets (2 cm radius), so neighbouring curves move
   alike and keep their order. Moving each point on its own crossed the curves of the long back pieces
-  where the two heads differ most, and the sheet folded into bald strips. The hime bangs made on a
+  where the two heads differ most, and the sheet folded into bald strips. After the blend each point goes back along the skin's normal to the height it had over the old head, so nothing sinks into the scalp (the blend alone hid hair up to 7 mm inside at the nape). The hime bangs made on a
   Hunyuan bust floated 15 mm over Hime_Head at the roots and sank 3.6 mm into the forehead at the hem;
   fitted, they lie down on the scalp. Give each side of a part, and each lock that should not join its neighbour, its own curve
   object. One object across a part makes one sheet that folds over it.
