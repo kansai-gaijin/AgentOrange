@@ -2088,6 +2088,7 @@ def options_rows(context):
                                    None if walls else 'No walls yet: the live preview shows them as they are made.')],
                          [with_why(buttons(context, ('prop', 'drag_on_head', 'Drag on Head', *dim(head_ok))), head_says)],
                          [with_why(buttons(context, ('prop', 'attach_ends', 'Attach Ends')), None)],
+                         [with_why(buttons(context, ('prop', 'weld_ends', 'Weld Ends')), None)],
                          [GAP],
                          [field('X-Ray', ('prop', 'settings_xray', '', *dim(curves)), (1.0, [why_or_slot(xray_says)]))],
                          *[[field(label, ('prop', op, '', *dim(curves and shown)), (1.0, [('toggle', flag, '', 'HIDE_OFF' if shown else 'HIDE_ON')]),

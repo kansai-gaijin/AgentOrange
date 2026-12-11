@@ -604,7 +604,9 @@ ATTACH_TO = 'The curve the release attached the end to (Adjust Last Operation at
 
 def find_weld(view, P, a, pool):
     """the weld candidate of the dragged anchor `a` among `pool` (findWeldCandidate), within WELD_PX at the interface's
-    Resolution Scale (as picking an anchor or a curve, View.px)"""
+    Resolution Scale (as picking an anchor or a curve, View.px); none with Weld Ends off"""
+    if not bpy.context.scene.hairmesh.weld_ends:
+        return None
     return W.findWeldCandidate(P, a, pool, view.project, view.px(W.WELD_PX))
 
 
@@ -613,6 +615,9 @@ def check_weld(view, P, sel, a):
     is close — one of the curve under it too (drop_choice); released over the body of a curve, the end was attached
     already (attach_on_release, before the save). Returns whether the pie was asked for."""
     from . import ops_weld
+    if not bpy.context.scene.hairmesh.weld_ends:                   # (Weld Ends off: released where it is, nothing asked)
+        ops_weld.pending = None
+        return False
     if a.att is None:
         ch = drop_choice(view, P, sel, a)
     else:                                                           # (attached: it may weld, it attaches nowhere else)
