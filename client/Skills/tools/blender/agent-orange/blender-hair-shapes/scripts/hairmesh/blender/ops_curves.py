@@ -162,9 +162,20 @@ def join_pieces(lines, gap, cosmin=0.7):
     """edge loops of a real retopo stop at every triangle, pole and hole, so one lock comes as several pieces: two
     pieces whose ends lie within `gap` of each other and run on the same way become one, the nearest and straightest
     pair first, until no pair is left. Two pieces that end on the same vertex join unless they turn back (a V of two
-    locks); where three ends or more meet at one point it is a fan (a whorl, a pole's roots), and nothing joins there."""
+    locks); where three ends or more meet at one point it is a fan (a whorl, a pole's roots), and nothing joins there.
+    Nor do two pieces whose far ends lie on the same side of the joint (each run from its far end to the joint, then on
+    to the other's far end, goes back the way it came): the two sides of a lock pinched shut at its tip meet there
+    almost sideways, so their last edges alone did not show the turn, and a root-tip-root curve folded its walls into a
+    ladder (oni Hime side bang, 2026-12-11)."""
     lines = [list(l) for l in lines]
     touch = min(gap, 0.001) * 0.5
+
+    def doubles_back(i, ti, j, tj):
+        joint = lines[i][-1 if ti else 0]
+        u = joint - lines[i][0 if ti else -1]                        # piece i, its far end to the joint
+        v = lines[j][0 if tj else -1] - lines[j][-1 if tj else 0]    # piece j, the joint to its far end
+        return u.length > 1e-9 and v.length > 1e-9 and u.normalized().dot(v.normalized()) < 0
+
     while True:
         ends = [l[k] for l in lines for k in (0, -1)]
         best = None
@@ -174,7 +185,7 @@ def join_pieces(lines, gap, cosmin=0.7):
                     for tj in (True, False):
                         a, b = lines[i][-1 if ti else 0], lines[j][-1 if tj else 0]
                         d = (a - b).length
-                        if d > gap:
+                        if d > gap or doubles_back(i, ti, j, tj):
                             continue
                         if d <= touch:                              # the same vertex: a loop that stopped at a pole
                             if sum((e - a).length <= touch for e in ends) > 2:
