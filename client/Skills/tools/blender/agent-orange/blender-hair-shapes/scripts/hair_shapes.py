@@ -2179,6 +2179,8 @@ def baby_hair(name, surface, hairline_points, band=0.008, length=0.012, density=
     rnd = random.Random(seed)
     down = Vector(flow).normalized()
     on_cap = _ob(cap) if cap is not None else None
+    bvh = BVHTree.FromObject(surf, bpy.context.evaluated_depsgraph_get())
+    mwi = mw.inverted()
     curves = []
     for tri in me.loop_triangles:
         a, b, c = (vco[i] for i in tri.vertices)
@@ -2209,8 +2211,10 @@ def baby_hair(name, surface, hairline_points, band=0.008, length=0.012, density=
             L = length * rnd.uniform(0.6, 1.2)
             h = rise * rnd.uniform(0.6, 1.2)
             # 6 points: out of the skin at a low angle, over a low arch, the tip back near the skin
-            curves.append([root - n * 0.0003 + t * (L * s) + n * (L * h * math.sin(math.pi * min(1.0, s * 1.4)) * (1 - 0.6 * s))
-                           for s in (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)])
+            pts = [root - n * 0.0003 + t * (L * s) + n * (L * h * math.sin(math.pi * min(1.0, s * 1.4)) * (1 - 0.6 * s))
+                   for s in (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)]
+            if not _through(bvh, mwi, pts, n, slack=2.0 * min(0.06 * length if frizz is None else frizz, 0.1 * length)):
+                curves.append(pts)
     ob = _curves_object(name, parent=surf)
     if curves:
         ob.data.add_curves([6] * len(curves))
@@ -2228,6 +2232,48 @@ def baby_hair(name, surface, hairline_points, band=0.008, length=0.012, density=
     if material:
         ob.data.materials.append(material)
     return ob
+
+
+def _through(bvh, mwi, pts, normal=None, slack=0.0):
+    """Whether a baby hair would show through the surface (bvh in its object's space, mwi: world to it): lying down
+    along the skin, hairs at the hairline round an ear ran into the ear (hime, 2026-12-11). Keep Out Of Head lifts the
+    points that end up under the skin, but not the segments between them, so this lifts them the same way first and
+    then looks for a segment still crossing: in a fold such as an ear's front it does, on the open scalp it does not.
+    slack: the frizz to come, which moves each point up to that far: the path is tried again with every point that much
+    nearer the skin (5 hairs still crossed the hime's ears without it). Also out: a hair rooted under an overhang, and
+    one lying on a face turned well away from its root's (over the ear, it read as hair growing on the ear)."""
+    loc = [mwi @ p for p in pts]
+    loc[0] = loc[0].lerp(loc[1], 0.5)  # the root starts just under the skin
+
+    def kept_out(path):  # as Keep Out Of Head leaves them: a point under the skin onto its nearest skin
+        out = [path[0]]
+        for q in path[1:]:
+            co, no, _i, _d = bvh.find_nearest(q)
+            out.append(co + no.normalized() * 0.0005 if co is not None and (q - co).dot(no) < 0.0005 else q)
+        return out
+
+    paths = [kept_out(loc)]
+    if slack > 0:  # the frizz first (it runs before Keep Out): every point that much nearer the skin, or into it
+        low = [loc[0]]
+        for q in loc[1:]:
+            co, no, _i, _d = bvh.find_nearest(q)
+            low.append(q if co is None else q - no.normalized() * slack)
+        paths.append(kept_out(low))
+    loc = paths[0]
+    for path in paths:
+        for a, b in zip(path, path[1:]):
+            d = b - a
+            if d.length > 1e-9 and bvh.ray_cast(a, d.normalized(), d.length)[0] is not None:
+                return True
+    if normal is not None:
+        nl = (mwi.to_3x3() @ Vector(normal)).normalized()
+        if bvh.ray_cast(loc[0] + nl * 0.0003, nl, 0.006)[0] is not None:
+            return True
+        for q in loc[2:]:  # lying on another face of the head, turned well away from the root's: on the ear
+            co, no, _i, d = bvh.find_nearest(q)
+            if co is not None and d < 0.004 and no.normalized().dot(nl) < 0.8:
+                return True
+    return False
 
 
 def scalp_hairline(scalp):
