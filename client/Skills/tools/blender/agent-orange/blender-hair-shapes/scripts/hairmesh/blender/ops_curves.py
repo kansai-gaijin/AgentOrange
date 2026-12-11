@@ -50,25 +50,49 @@ def _hit(ob, origin, d):
 FIT_JUMP = 0.02                                                     # a line hit this far from the nearest point is the far side
 
 
-def fit_points(pts, src, dst):
-    """each point moved from head src onto head dst at the same height over the skin: a hair mesh modelled on
-    another head (a generated bust, a base mesh) keeps how far each of its points stands off the scalp, so its roots
-    neither float over a smaller head nor sink into a larger one"""
-    out = []
-    for p in pts:
-        q, n = _surface(src, p)
-        if q is None:
-            out.append(p)
-            continue
-        h = (p - q).dot(n)
-        c, nc = _surface(dst, q)
-        t = _hit(dst, q, n)
-        if t is None or c is None or (t - c).length > FIT_JUMP:     # the line met the head's far side: the nearest point
-            t, nt = c, nc
-        else:
-            _q, nt = _surface(dst, t)
-        out.append(p if t is None else t + nt * h)
-    return out
+FIT_RADIUS = 0.02                                                   # how far round a point the head's moves blend
+FIT_SAMPLES = 6000                                                  # head vertices that carry them, at most
+
+
+class HeadFit:
+    """head src moved onto head dst as one smooth move: each of src's vertices (its own smoothed normal) goes to
+    where that normal meets dst (or dst's nearest point, where it meets the far side), and a point anywhere takes
+    the blend of the moves of the vertices near it (Gaussian, FIT_RADIUS). A hair mesh modelled on another head (a
+    generated bust, a base mesh) keeps how far each of its points stands off the scalp, so its roots neither float
+    over a smaller head nor sink into a larger one; and neighbouring curves move alike, so they stay in order.
+    Moving each point on its own along the normal under it (1.2.43) multiplied the facets of a low-poly bust by how
+    far the hair hangs off it: the hime back hair, 1-4 cm off the nape, came out as columns crossing each other and
+    grew bald strips (2026-12-11)."""
+
+    def __init__(self, src, dst):
+        me = src.data
+        mw = src.matrix_world
+        nm = mw.inverted().transposed().to_3x3()
+        idx = range(len(me.vertices))
+        if len(me.vertices) > FIT_SAMPLES:
+            idx = np.random.default_rng(0).choice(len(me.vertices), FIT_SAMPLES, replace=False)
+        V, D = [], []
+        for i in idx:
+            v = me.vertices[int(i)]
+            q, n = mw @ v.co, (nm @ v.normal).normalized()
+            c, _nc = _surface(dst, q)
+            t = _hit(dst, q, n)
+            if t is None or c is None or (t - c).length > FIT_JUMP:  # the line met the head's far side: the nearest point
+                t = c
+            if t is None:
+                continue
+            V.append(tuple(q))
+            D.append(tuple(t - q))
+        self.V, self.D = np.array(V), np.array(D)
+
+    def __call__(self, pts):
+        if not len(self.V):
+            return pts
+        P = np.array([tuple(p) for p in pts])
+        d2 = ((P[:, None, :] - self.V[None]) ** 2).sum(2)
+        w = np.exp(-(d2 - d2.min(1, keepdims=True)) / FIT_RADIUS ** 2)
+        move = (w @ self.D) / w.sum(1, keepdims=True)
+        return [Vector(tuple(p)) for p in P + move]
 
 
 DUP = 0.0001                                                        # anchors closer than this along a curve are one
@@ -325,6 +349,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         src = bpy.data.objects.get(self.fit_from) if self.fit_from else None
         if src is not None and (src.type != 'MESH' or head is None or src == head):
             src = None
+        fit = HeadFit(src, head) if src is not None else None
         inv = root.matrix_world.inverted()
         made, nwalls, short, stubs, merged = [], 0, 0, 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
@@ -344,8 +369,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 cut = self.stubs * float(np.median(ln))
                 stubs += sum(x < cut for x in ln)
                 lines = [l for l, x in zip(lines, ln) if x >= cut]
-            if src is not None:                                     # after the joins: a fit can bring apart ends together
-                lines = [fit_points(l, src, head) for l in lines]
+            if fit is not None:                                     # after the joins: a fit can bring apart ends together
+                lines = [fit(l) for l in lines]
             if self.anchors >= 2:
                 lines = [[Vector(p) for p in resample(l, self.anchors)] for l in lines]
             lines = [l for l in (dedupe(l) for l in lines) if len(l) >= 2]
