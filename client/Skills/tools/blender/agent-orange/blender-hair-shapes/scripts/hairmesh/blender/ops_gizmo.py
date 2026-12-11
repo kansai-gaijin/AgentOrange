@@ -354,6 +354,10 @@ def attach_preview(view, P, anchors):
     from mathutils import Vector
     from ..core.geom import pointOnCurve
     from . import modal_keys
+    if not bpy.context.scene.hairmesh.attach_ends:                 # (Attach Ends off: no dot, no curve lit, nothing said)
+        drawmod.connectors_on = False; drawmod.attach_curve = None; drawmod.attach_dot = None
+        modal_keys.hint(bpy.context, None)
+        return
     cand = drag_targets(P, anchors, view)
     drawmod.connectors_on = any(c.conn for c in cand)
     modal_keys.hint(bpy.context, ATTACH_HINT if cand else None)
@@ -458,6 +462,9 @@ def slide_held(view, P, anchors):
     from .ops_select import PICK_CURVE_PX
     if len(anchors) != 1 or anchors[0].att is None:
         return False
+    if not bpy.context.scene.hairmesh.attach_ends:                 # (Attach Ends off: the end comes off and moves freely)
+        anchors[0].att = None; anchors[0].attPos = None
+        return False
     a = anchors[0]; h = P.items.get(a.att.c)
     if h is None or h.type != 'curve' or len(h.samples) < 2:
         return False
@@ -538,7 +545,7 @@ def attach_on_release(view, P, sel, anchors, report=None):
     there, in memory, before the release's save — one undo step. Returns the ids of the curves through the end (to be
     touched), or None when it did not attach."""
     from ..core import attach as AT
-    if len(anchors) != 1:
+    if len(anchors) != 1 or not bpy.context.scene.hairmesh.attach_ends:
         return None
     a = anchors[0]
     ch = drop_choice(view, P, sel, a)

@@ -689,6 +689,7 @@ class HairMeshSceneProps(PropertyGroup):
     item_name: StringProperty(name='Name', description='The name of the selected item (the last one selected: a group, a curve, a wall...): type here to rename it', get=_get_item_name, set=_set_item_name)
     live_preview: BoolProperty(name='Live Preview', description='Show the walls between the curves as meshes (one "<group> live" object per group), rebuilt after every edit', default=True, update=_toggle_live)
     # an addition of this port (docs/features-adicionadas.md): the original always drags on the plane facing the camera
+    attach_ends: BoolProperty(name='Attach Ends', description='A curve end dragged over another curve attaches to it on the release (the green dot shows where) and slides along it after; off: ends move freely, never attach, and an attached end comes off when moved', default=True)
     drag_on_head: BoolProperty(name='Drag on Head', description='Dragged anchors follow the head surface under the cursor, lifted off it as the Draw tool places them (1.2 % of the model size); off the head they move on the plane facing the view. Shift still slides along a curve', default=False)
     # 3.8b: the anchor gizmo (the original's tools E / R / T, W, X / Y / Z: 4404-4708); the axes named as Blender shows them
     gizmo_mode: EnumProperty(name='Gizmo', description='The gizmo on the selected anchors (Select sub-tool)', items=(
