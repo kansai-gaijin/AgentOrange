@@ -164,6 +164,22 @@ def estimate(root, P):
     return n, n * _cost['per_curve']
 
 
+def lock_cost(P, curve_ids):
+    """(curves, seconds): a row build after these curves change rebuilds every lock they are in — a lock is a whole
+    sheet of curves joined by walls (rows.surfaceComponents), so one anchor dragged on a 49-curve sheet made from a
+    retopo mesh rebuilds all 49 (0.8 s a step, the hime pullbacks, 2026-12-11). estimate() counts only the curves
+    changed, which said such a drag was cheap."""
+    from ..core.rows import surfaceComponents
+    ids = set(curve_ids)
+    n = 0; seen = set()
+    for comp in surfaceComponents(P):
+        comp = set(comp)
+        if ids & comp:
+            n += len(comp); seen |= comp
+    n += len(ids - seen)                                            # (a curve with no wall: a lock of its own)
+    return n, n * _cost['per_curve']
+
+
 def _views(context):
     screen = getattr(context, 'screen', None)
     return [a for a in (screen.areas if screen is not None else ()) if a.type == 'VIEW_3D']

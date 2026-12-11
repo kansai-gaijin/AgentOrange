@@ -204,6 +204,12 @@ class _AnchorDragMixin:
                             and edit.head_trimesh(P) is not None)
         self.nearest = None                                         # (lot 4.7b item 6: the head's BVH at the first Alt)
         self.head_ok = P.head is not None and P.head.visible and head_visible(v.root)
+        # a drag whose locks are slow to rebuild (a big sheet: every curve joined by walls is one lock) holds the root:
+        # the curves follow the cursor, the walls follow at the release — as the slide and the sliders do (4.2c)
+        moved = set(anchors)
+        ids = [c.id for c in P.curves() if any(a in moved for a in c.anchors)]
+        if live.lock_cost(P, ids)[1] > live.EXPENSIVE:
+            live.hold(v.root.name)
         context.window_manager.modal_handler_add(self)
         live.header(context.area, DRAG_HEADER, DRAG_KEYS if self.head_ok else NO_HEAD_KEYS)
         return {'RUNNING_MODAL'}
@@ -281,6 +287,7 @@ class _AnchorDragMixin:
 
     def _drag_end(self, context, cancel=False):
         d = self.drag; v = self.view; P = v.P
+        live.hold(v.root.name, False)                               # (the update below builds what the drag held back)
         from .ops_gizmo import attach_drag_end
         attach_drag_end()
         drawmod.snap_curve = None; drawmod.weld_cand = None

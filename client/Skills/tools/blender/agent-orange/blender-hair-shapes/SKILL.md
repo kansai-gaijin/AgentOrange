@@ -640,6 +640,9 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
 - **Live:** each group's strands read its section `Strands <group>` (a collection outside the scene,
   kept filled by the tool as it converts). Edit curves or walls, Convert and Confirm again, and the
   strands follow. The converted meshes can stay hidden (Live view): the strands still read them.
+  All the curves joined by walls are one lock and rebuild together, about 15 ms per curve. Dragging an anchor
+  on a sheet that would take over 0.3 s (some 20 curves or more) moves the curves with the cursor and the
+  walls once, on release. Hide the hair while editing, or every release regrows it too.
   Deleting a group (Delete Group, X in the Outliner) takes its section and strands along with its
   meshes (before 1.2.30 they stayed behind, empty), so a group drawn again under the same name gets
   the same names for its hair.
