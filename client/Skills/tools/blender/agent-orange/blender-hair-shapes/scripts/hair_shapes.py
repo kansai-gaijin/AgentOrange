@@ -2109,6 +2109,110 @@ def keep_share_group():
     return ng
 
 
+CLEAR_OF = "HS Clear Of"
+
+
+def clear_of_group():
+    """Geometry Nodes: every strand with a point inside the Object (a closed mesh) or within Margin of it is deleted
+    whole. Inside = a ray straight up first meets a face from behind: exact on thin shells, where the nearest face's
+    normal flips at the edges and gives far points as inside. See clear_of()."""
+    ng = bpy.data.node_groups.get(CLEAR_OF)
+    if ng and any(n.bl_idname == "GeometryNodeRaycast" for n in ng.nodes):
+        return ng
+    if ng:  # 1.2.64's nearest-normal test: rebuild in place, the modifiers keep the group
+        ng.nodes.clear()
+    else:
+        ng = bpy.data.node_groups.new(CLEAR_OF, "GeometryNodeTree")
+        ng.is_modifier = True
+        io = ng.interface
+        io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+        io.new_socket("Object", in_out="INPUT", socket_type="NodeSocketObject")
+        s = io.new_socket("Margin", in_out="INPUT", socket_type="NodeSocketFloat")
+        s.default_value, s.subtype = 0.0005, "DISTANCE"
+        io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes.new, ng.links.new
+    gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+    info = N("GeometryNodeObjectInfo")
+    info.transform_space = "RELATIVE"
+    L(_out(gin, "Object"), info.inputs["Object"])
+    pos = N("GeometryNodeInputPosition").outputs[0]
+    prox = N("GeometryNodeProximity")
+    prox.target_element = "FACES"
+    L(info.outputs["Geometry"], prox.inputs[0])
+    L(pos, prox.inputs["Sample Position"])
+    near = N("FunctionNodeCompare")
+    near.data_type, near.operation = "FLOAT", "LESS_THAN"
+    L(prox.outputs["Distance"], near.inputs["A"])
+    L(_out(gin, "Margin"), near.inputs["B"])
+    ray = N("GeometryNodeRaycast")
+    L(info.outputs["Geometry"], ray.inputs["Target Geometry"])
+    L(pos, ray.inputs["Source Position"])
+    ray.inputs["Ray Direction"].default_value = (0.0, 0.0, 1.0)
+    ray.inputs["Ray Length"].default_value = 100.0
+    up = N("ShaderNodeSeparateXYZ")
+    L(ray.outputs["Hit Normal"], up.inputs[0])
+    back = N("FunctionNodeCompare")
+    back.data_type, back.operation = "FLOAT", "GREATER_THAN"
+    L(up.outputs["Z"], back.inputs["A"])
+    back.inputs["B"].default_value = 0.0
+    inside = N("FunctionNodeBooleanMath")
+    inside.operation = "AND"
+    L(ray.outputs["Is Hit"], inside.inputs[0])
+    L(back.outputs["Result"], inside.inputs[1])
+    hit = N("FunctionNodeBooleanMath")
+    hit.operation = "OR"
+    L(inside.outputs[0], hit.inputs[0])
+    L(near.outputs["Result"], hit.inputs[1])
+    per = N("GeometryNodeFieldOnDomain")  # per POINT; the CURVE delete then means it: > 0 = any point in
+    per.domain, per.data_type = "POINT", "FLOAT"
+    L(hit.outputs[0], per.inputs[0])
+    anyp = N("FunctionNodeCompare")
+    anyp.data_type, anyp.operation = "FLOAT", "GREATER_THAN"
+    L(per.outputs[0], anyp.inputs["A"])
+    anyp.inputs["B"].default_value = 0.0
+    dele = N("GeometryNodeDeleteGeometry")
+    dele.domain = "CURVE"
+    L(_out(gin, "Geometry"), _in(dele, "Geometry"))
+    L(anyp.outputs["Result"], _in(dele, "Selection"))
+    L(dele.outputs[0], gout.inputs[0])
+    return ng
+
+
+def clear_of(ob, target, margin=0.004):
+    """Deletes every strand of `ob` that has a point inside `target` (a closed mesh object) or within `margin` of it,
+    as a live modifier ("Clear Of") before the profile. For places no hair grows but a strand can drift into, loose
+    hairs and baby hair: wrap each ear in its convex hull and nothing lies in the ear's bowl (hime: "nobody has baby
+    hair in their ears", 2026-12-11). 4 mm keeps wisps out of the notch before the tragus too; 0.5 mm left them
+    running into it. Returns the modifier."""
+    md = _modifier(ob, clear_of_group(), {"Object": _ob(target), "Margin": margin}, name="Clear Of")
+    names = [m.name for m in ob.modifiers]
+    if "Set Hair Curve Profile" in names:
+        ob.modifiers.move(names.index(md.name), names.index("Set Hair Curve Profile"))
+    return md
+
+
+def convex_hull(name, points, collection=None):
+    """A closed convex mesh round world `points`, hidden from renders: a shell for clear_of() (an ear's vertices)."""
+    import bmesh
+    bm = bmesh.new()
+    for p in points:
+        bm.verts.new(Vector(p))
+    res = bmesh.ops.convex_hull(bm, input=bm.verts[:])
+    loose = {g for g in res["geom_interior"] + res["geom_unused"] if isinstance(g, bmesh.types.BMVert)}
+    bmesh.ops.delete(bm, geom=list(loose), context="VERTS")
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    me = bpy.data.meshes.get(name) or bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.get(name) or bpy.data.objects.new(name, me)
+    ob.data = me
+    if not ob.users_collection:
+        (_collection(collection) if collection else bpy.context.scene.collection).objects.link(ob)
+    ob.hide_render = True
+    ob.display_type = "WIRE"
+    return ob
+
+
 def _mesh_guides(collection):
     """Guides the mesh locks in a collection give (one per creased root vertex)."""
     n = 0

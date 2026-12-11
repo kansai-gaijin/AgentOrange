@@ -748,8 +748,15 @@ mat = hs.hair_material("M_Hair", colours=((0.0, rgb_a), (0.55, rgb_b)), by_strea
 main = hs.hair("Hair", material=mat, parent=head, cap=cap)
 loose = hs.strays("Strays", material=mat, parent=head, cap=cap)
 baby = hs.baby_hair("BabyHair", head, hairline, material=mat, cap=cap)
+for ear in ears:                                        # a closed mesh round each ear, e.g. hs.convex_hull(
+    for ob in (loose, baby):                            # "Ear Hull L", its vertices), hidden
+        hs.clear_of(ob, ear)                            # deletes any strand within 4 mm of it or inside
 print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must be 0
 ```
+- **No hair in the ears:** strays and baby hair drift; Keep Out only keeps them out of the skin, so they still lie
+  in the ear's bowl and run into the notch before the tragus. `clear_of` drops each strand that comes within 4 mm
+  of an ear hull (hime, 2026-12-11). Build the hull from the head's vertices standing out past the skull by the
+  ear; check it by eye in a close side view and a 45° view.
 - **How a lock becomes strands:** each lock gives `guides` strands round its edge, two inner rings
   of guides, and its centre line. Each guide then gets `children` copies around it, so a lock is
   a solid bundle.
