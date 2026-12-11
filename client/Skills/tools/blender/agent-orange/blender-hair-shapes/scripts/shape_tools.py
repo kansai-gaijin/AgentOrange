@@ -173,9 +173,11 @@ def convert(groups=None):
     converted mesh objects."""
     _pkg, get = _mods()
     root, P = _current()
+    ticked = None
     if groups is not None:
         GR = get("core.groups")
         ids = [_group_id(P, g) for g in groups]
+        ticked = list(P.settings.convChecked)                       # (put back after: the user's own ticks of the list)
         GR.tickAll(P, False)
         for g in ids:
             GR.tickGroup(P, P.items[g], True)
@@ -185,6 +187,10 @@ def convert(groups=None):
         if r != {"FINISHED"}:
             raise RuntimeError(f"Convert: {r}")
         bpy.ops.hairmesh.confirm_conversion()
+    if ticked is not None:
+        root, P = _current()
+        P.settings.convChecked[:] = [i for i in ticked if i in P.items]
+        _commit(root, P)
     return [o for o in bpy.data.objects if o.get("hairmesh_type") == "mesh" and o.get("hairmesh_root") == root.name]
 
 
