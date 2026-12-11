@@ -3268,7 +3268,28 @@ def big_clumps(ob, size=0.006, factor=0.7, shape=0.8, along=None, seed=0, tip_sp
     of its distance, so each clump takes in every layer of hair over a spot (see clump_map_group).
     Strand Layers hair (layers mode) has no Clump modifier: it gets one, right after the layers. Its own Clumping
     only pulls each copy back to its own guide, which on a converted Hair Shapes mesh (guides 1-2 mm apart) never
-    showed: the hair read as one clean plastic sheet."""
+    showed: the hair read as one clean plastic sheet.
+    factor 0: the groups only, for colour (hair_material's Tip Share and Clumps pick whole groups: pink bands on
+    the hime's side bangs, where 2-strand streaks blended into pale lilac). No Clump modifier then: even at
+    factor 0 its tip spread moved strands up to 7 mm. Returns the Clump Map."""
+    if factor == 0.0:
+        old = ob.modifiers.get("Clump Hair Curves")
+        if old is not None:
+            ob.modifiers.remove(old)
+        cm = ob.modifiers.get("Clump Map")
+        if cm is None:
+            cm = _modifier(ob, clump_map_group(), {}, name="Clump Map")
+            names = [m.name for m in ob.modifiers]
+            after = next((n for n in ("Strand Layers", "Duplicate Hair Curves", "Shapes to Hair") if n in names), None)
+            if after is not None:
+                ob.modifiers.move(names.index("Clump Map"), names.index(after) + 1)
+        cm.node_group = clump_map_group()
+        if surface is None and ob.parent is not None and ob.parent.type == "MESH":
+            surface = ob.parent
+        _set_inputs(cm, {"Size": size, "Along": 0.6 if along is None else along, "Seed": seed, "Depth": depth,
+                         "Surface": surface, "Pull": 0.0, "Start": 0.0})
+        cm.show_viewport = cm.show_render = True
+        return cm
     md = ob.modifiers.get("Clump Hair Curves")
     if md is None:
         md = _modifier(ob, _assets()["Clump Hair Curves"], {}, name="Clump Hair Curves")

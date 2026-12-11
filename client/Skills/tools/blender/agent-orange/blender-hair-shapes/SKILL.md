@@ -811,6 +811,9 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
     tenth of the strand, so the colour changes along a ragged edge, not a line across the lock. The
     blue space buns' side locks: royal blue, pink (sRGB A665B5) covering from 0.65 and fading in from
     0.45, tip_share 0.55, stagger 0.1. A paler pink (B27CC2) rendered greyish white, not pink.
+    Hair without big clumps has only streaks of 2 strands on a converted mesh: the pink then blends into
+    pale lilac. `hs.big_clumps(ob, size=0.01, factor=0)` gives 1 cm groups for colour alone (a Clump Map,
+    no Clump modifier, so no strand moves); hime side bangs, linear pink (0.30, 0.10, 0.32), tip_share 0.6.
   - The older `stops` (one colour, or a root-to-tip gradient) and `alt`/`alt_share` (a second colour
     for a share of the strands) still work and become the same two layers.
   - Direct colours on the hair BSDF come out much lighter than the number: dark brown is about
