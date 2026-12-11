@@ -576,16 +576,28 @@ def find_root(context):
     and the Live Preview toggle hides the live meshes — clicked in the outliner, a live mesh is the active object,
     and the toggle made the project vanish from the viewport and from the pop-up (1a of the manual test of
     15/10/2026, two projects in the scene). The last root found is remembered for the same reason, and so that the
-    project does not change under the user when they click a cube to take the loop step from it."""
+    project does not change under the user when they click a cube to take the loop step from it.
+    A head on the way up ends the search there: several projects share one head, so a head parented to one project's
+    root (and the hair objects parented to the head) is no sign of that project. Through it, a bun's hair left active
+    switched the tool to another project on the same head: its curves showed far from the walls, and the walls of the
+    project the user was editing could not be clicked (hime, 2026-12-11)."""
     scene = context.scene
     vl = getattr(context, 'view_layer', None)
     seen = set()
+    heads = None
     for ob in [context.active_object, vl.objects.active if vl is not None else None, *getattr(context, 'selected_objects', [])]:
+        walked = []
         while ob is not None and ob.name not in seen:
             seen.add(ob.name)
             if is_root(ob) and ob.name in scene.objects:            # (3.8a: a root of another scene is not this scene's project)
+                if walked:
+                    if heads is None:
+                        heads = {h.name for h in (head_object(r) for r in roots_in(scene)) if h is not None}
+                    if any(n in heads for n in walked):
+                        break
                 _current[scene.name] = ob.name
                 return ob
+            walked.append(ob.name)
             ob = ob.parent
     roots = roots_in(scene)
     if len(roots) == 1:
