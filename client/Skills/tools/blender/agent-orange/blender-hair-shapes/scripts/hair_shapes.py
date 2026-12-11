@@ -94,7 +94,8 @@ CORE = "AO Shapes to Hair"
 CORE_VERSION = 5  # 2: mesh shapes rooted by crease or UV seam, smoothed and made denser; 3: one whole strand per root;
 #                   4: each guide's hs_streak (its index), which children made from it keep; 5: Even Roots
 EVEN = "AO Even Roots"
-EVEN_VERSION = 2
+ISLAND_GAP = 10.0  # m: Even Roots looks guides up island by island, each island this far above the last
+EVEN_VERSION = 3  # 3: a root edge pairs only the guides of its own mesh island
 STREAK_ATTR = "hs_streak"  # strands made together (a guide and its children, or a Strand Layers first-layer copy and its
 #                            copies): the hair material's Streaks give them one colour
 ASSETS = ("Duplicate Hair Curves", "Clump Hair Curves", "Trim Hair Curves", "Frizz Hair Curves", "Hair Curves Noise",
@@ -1186,7 +1187,10 @@ def even_roots_group():
     drawn between two strokes far apart got as many guides as a narrow one and its strands showed as stripes with the
     scalp between them (the front hairline of hair combed into a bun, 6 cm wide beside walls of 2 cm, hair2
     2026-12-10). Takes the subdivided mesh and its guides (Points per Guide points each); returns only the new
-    guides."""
+    guides. Version 3: an edge's guides are looked up only among the guides of its own mesh island (a guide's island:
+    the mesh's under its halfway point). A mirrored lock rooted on the mirror plane has its copy's roots on the very
+    same points, and the nearest guide root could be the copy's: blended guides then ran from one side lock to the
+    other, a curtain over the face (oni Hime side bangs, 2026-12-11)."""
     ng = bpy.data.node_groups.get(EVEN)
     if ng is not None and ng.get("hs_version", 1) >= EVEN_VERSION:
         return ng
@@ -1225,12 +1229,49 @@ def even_roots_group():
     guide_pts = _out(gpts, "Points")
     pos = N("GeometryNodeInputPosition").outputs[0]
 
-    def nearest(p):
-        """the index of the guide point at p (a root: distance 0)"""
+    # each mesh island apart: its index captured on the mesh, and every guide point given its guide's island (the
+    # island under the guide's halfway point, which lies on its own island even where two islands' roots coincide)
+    isl = N("GeometryNodeCaptureAttribute")
+    isl.domain = "POINT"
+    isl.capture_items.new("FLOAT", "Island")
+    L(_out(gin, "Mesh"), isl.inputs[0])
+    L(_out(N("GeometryNodeInputMeshIsland"), "Island Index"), _in(isl, "Island"))
+    gidx = N("GeometryNodeInputIndex").outputs[0]
+    mid = N("GeometryNodeSampleIndex")
+    mid.data_type, mid.domain = "FLOAT_VECTOR", "POINT"
+    L(guide_pts, _in(mid, "Geometry"))
+    L(pos, _in(mid, "Value"))
+    L(math("ADD", math("MULTIPLY", math("FLOOR", math("DIVIDE", gidx, count)), count), math("FLOOR", math("DIVIDE", count, 2))),
+      _in(mid, "Index"))
+    under = N("GeometryNodeSampleNearestSurface")
+    under.data_type = "FLOAT"
+    L(isl.outputs[0], _in(under, "Mesh"))
+    L(_out(isl, "Island"), _in(under, "Value"))
+    L(_out(mid, "Value"), _in(under, "Sample Position"))
+
+    def apart(island):
+        """a position moved ISLAND_GAP m up per island, so a nearest lookup never crosses islands"""
+        v = N("ShaderNodeCombineXYZ")
+        L(math("MULTIPLY", math("ROUND", island), ISLAND_GAP), _in(v, "Z"))
+        return v.outputs[0]
+
+    def add(a, b):
+        m = N("ShaderNodeVectorMath")
+        m.operation = "ADD"
+        L(a, m.inputs[0])
+        L(b, m.inputs[1])
+        return _out(m, "Vector")
+
+    lookup = N("GeometryNodeSetPosition")                           # the guide points, island by island
+    L(guide_pts, _in(lookup, "Geometry"))
+    L(add(pos, apart(_out(under, "Value"))), _in(lookup, "Position"))
+
+    def nearest(p, island):
+        """the index of the guide point at p (a root: distance 0) among the guides of the mesh island `island`"""
         sn = N("GeometryNodeSampleNearest")
         sn.domain = "POINT"
-        L(guide_pts, _in(sn, "Geometry"))
-        L(p, _in(sn, "Sample Position"))
+        L(lookup.outputs[0], _in(sn, "Geometry"))
+        L(add(p, apart(island)), _in(sn, "Sample Position"))
         return _out(sn, "Index")
 
     def point(root, off):
@@ -1255,7 +1296,9 @@ def even_roots_group():
     ends.domain = "EDGE"
     ends.capture_items.new("VECTOR", "A")
     ends.capture_items.new("VECTOR", "B")
-    L(_out(gin, "Mesh"), ends.inputs[0])
+    ends.capture_items.new("FLOAT", "Island")
+    L(isl.outputs[0], ends.inputs[0])
+    L(_out(isl, "Island"), _in(ends, "Island"))
     L(_out(ev, "Position 1"), _in(ends, "A"))
     L(_out(ev, "Position 2"), _in(ends, "B"))
     crease = N("GeometryNodeInputNamedAttribute")
@@ -1271,7 +1314,7 @@ def even_roots_group():
     L(is_root.outputs[0], _in(pairs, "Selection"))
 
     # each pair's width: the widest of its gaps at the root, halfway and at the tip
-    ia, ib = nearest(_out(ends, "A")), nearest(_out(ends, "B"))
+    ia, ib = nearest(_out(ends, "A"), _out(ends, "Island")), nearest(_out(ends, "B"), _out(ends, "Island"))
     half = math("FLOOR", math("DIVIDE", count, 2))
     last = math("SUBTRACT", count, 1)
     width = math("MAXIMUM", math("MAXIMUM", gap(point(ia, 0), point(ib, 0)), gap(point(ia, half), point(ib, half))),
