@@ -172,6 +172,33 @@ def test_view_clearance():
     else:
         raise AssertionError("Accepted conflicting height and view constraints")
 
+    # At the head's outline the reference switches to a sheet much farther away.
+    data = bpy.data.meshes.new("Step")
+    data.from_pydata([(x, y, z) for a, b, z in ((0., 1., .9), (1., 2., .4))
+                      for x, y in ((a, -1.), (b, -1.), (b, 1.), (a, 1.))], [],
+                     [(0, 1, 2, 3), (4, 5, 6, 7)])
+    step = bpy.data.objects.new("Step", data)
+    bpy.context.scene.collection.objects.link(step)
+    bpy.context.view_layer.update()
+    rays = [((x, 0., 4.), (0., 0., -1.)) for x in (.8, .99, 1.01, 1.12, 1.8)]
+    raw = shapes.reference_path(step, rays)
+    moved = shapes.reference_path(step, rays, clearance=.03)
+    assert abs(raw[2].z - .4) < 1e-5
+    assert moved[1].z > moved[2].z > 1.0
+    assert moved[2].z > moved[3].z > moved[4].z and moved[-1] == raw[-1]
+    assert all(a.xy == b.xy for a, b in zip(raw, moved))
+
+    # Looking into an opening, the far wall faces away. Stay level with the near lip.
+    from mathutils.bvhtree import BVHTree
+    _, get = shapes._mods()
+    distance = get("blender.ops_draw")._clearance_distance
+    bvh = BVHTree.FromPolygons([(x, y, z) for high, z in ((0., 1.), (1., -1.))
+                                for x, y in ((-1., -1.), (high, -1.), (high, 1.), (-1., 1.))],
+                               [(0, 1, 2, 3), (7, 6, 5, 4)])
+    direction = Vector((0., 0., -1.))
+    assert abs(distance(bvh, Vector((.05, 0., 4.)), direction, 4., .03) - 3.) < 1e-5
+    assert abs(distance(bvh, Vector((.8, 0., 4.)), direction, 4., .03) - 5.) < 1e-5
+
 
 def test_narrow_roots():
     """Retain a fan's closely spaced, distinct columns through conversion."""

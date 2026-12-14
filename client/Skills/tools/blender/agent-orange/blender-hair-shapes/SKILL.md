@@ -567,6 +567,11 @@ only adds the root of each converted lock and the strands.
       Use a view where the lock belongs in front of everything it crosses. Keep this off under a
       tie or on a part. Check from below for strands slipping under an open rim. Keep Out Of Head
       only handles small intrusions and cannot decide which side of a shoulder the lock belongs on.
+      - When the reference disappears behind an open edge, keep tracing the turn past that edge.
+        Since 1.2.76 the transition follows the stroke's distance across the view. A sudden jump in
+        depth no longer uses up the transition while the cursor has barely moved. When the first
+        hit is the inside of an open bust, the tool looks for the near lip within four clearance
+        distances. Check the result from the side and below.
     - **Measure from Cap** (1.2.70, with a Hair cap set) takes Depth, Root Rise and Max Height from
       the scalp. Use it along the sides of a pullback. Measured from the head, strokes behind an ear
       can climb over its rim and bulge sideways. A 7–10 mm Max Height measured from the cap kept

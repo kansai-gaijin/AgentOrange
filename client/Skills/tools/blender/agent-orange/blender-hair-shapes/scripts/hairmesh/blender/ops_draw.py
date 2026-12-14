@@ -701,6 +701,28 @@ def stroke_hits(hm, root, P):
 CEILING_REACH = 0.5                                                 # Max Height looks this far past the reference's surface (model sizes): through a bun
 
 
+def _clearance_distance(bvh, origin, direction, reach, clearance):
+    """The surface facing the viewer, including the lip of a nearby open edge."""
+    _, normal, _, distance = bvh.ray_cast(origin, direction, 2 * reach)
+    if normal is None or normal.dot(direction) <= 0:
+        return distance
+    # The first hit is an exit face. The ray entered through an opening, so the far wall
+    # cannot tell us where to place a lock on this side. Look for the near rim in the view.
+    u = direction.orthogonal().normalized()
+    v = direction.cross(u)
+    diag = (u + v) * .70710678
+    other = (u - v) * .70710678
+    for radius in (clearance, 2 * clearance, 4 * clearance):
+        nearest = None
+        for step in (u, -u, v, -v, diag, -diag, other, -other):
+            _, n, _, t = bvh.ray_cast(origin + step * radius, direction, distance)
+            if n is not None and n.dot(direction) < 0 and (nearest is None or t < nearest):
+                nearest = t
+        if nearest is not None:
+            return nearest
+    return distance
+
+
 def clear_reference(P, points, directions, gaps, clearance):
     """Where the reference runs into a different bust, bring the stroke in front of the visible surface.
     Spread each push along the lock so it turns before the shoulder. Keep all samples on their own rays."""
@@ -710,15 +732,17 @@ def clear_reference(P, points, directions, gaps, clearance):
     reach = 2 * P.S.scale
     offsets = [0.] * len(points)
     along = [0.]
-    for a, b in zip(points, points[1:]):
-        along.append(along[-1] + a.distanceTo(b))
+    for a, b, d in zip(points, points[1:], directions):
+        # Distance in the drawing plane. A jump in depth at an open rim is a short step on screen.
+        delta = b.clone().sub(a)
+        along.append(along[-1] + delta.addScaledVector(d, -delta.dot(d)).length())
     for i, (p, d) in enumerate(zip(points, directions)):
         if gaps[i] is None:
             continue
         direction = Vector((d.x, d.y, d.z))
         origin = Vector((p.x, p.y, p.z)) - reach * direction
-        distance = bvh.ray_cast(origin, direction, reach + clearance)[3]
-        if distance is None:
+        distance = _clearance_distance(bvh, origin, direction, reach, clearance)
+        if distance is None or distance >= reach + clearance:
             continue
         push = reach + clearance - distance
         offsets[i] = max(offsets[i], push)
@@ -728,7 +752,10 @@ def clear_reference(P, points, directions, gaps, clearance):
                 t = abs(along[j] - along[i]) / span
                 if t >= 1 or gaps[j] is None or directions[j].dot(d) < .98:
                     break
-                offsets[j] = max(offsets[j], push * (1 - t * t * (3 - 2 * t)))
+                # Ease towards the cleared surface itself. A neighbour can start much deeper in
+                # the opening, so carrying just this sample's displacement leaves it inside.
+                to_surface = push + points[j].clone().sub(p).dot(d)
+                offsets[j] = max(offsets[j], to_surface * (1 - t * t * (3 - 2 * t)))
     return [p.clone().addScaledVector(d, -s) if s else p for p, d, s in zip(points, directions, offsets)]
 
 
