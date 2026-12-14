@@ -90,9 +90,34 @@ def test_filtered():
     assert after == hs._render_strands(regular) + hs._render_strands(filtered)
 
 
+def test_section_roots():
+    # The second lock starts at the first one's narrow tip. Comparing against the entire
+    # grouping would count the first lock's outer guides as growing backwards.
+    parent = bpy.data.collections.new("Two sections")
+    first = bpy.data.collections.new("First")
+    second = bpy.data.collections.new("Second")
+    parent.children.link(first)
+    parent.children.link(second)
+    bpy.context.scene.collection.children.link(parent)
+    hs.lock("Short", [(0, 0, 0), (0, 0, -.025), (0, 0, -.05)], collection=first.name)
+    hs.lock("Next", [(0, 0, -.05), (0, 0, -.07), (0, 0, -.09)], collection=second.name)
+    ob = hs.hair("Short hair", collection=first.name, guides=4, children=0, trim=0, noise=0, frizz=0, clump=0)
+    first.name = "Renamed"
+    assert hs.grown_from(first) == [ob] and not hs.grown_from(second)
+    assert hs.report([ob], shapes=parent.name)[ob.name]["backwards"] == 0
+    guides = hs.bake_guides(ob)
+    baked = hs.bake(guides)
+    assert hs.report([baked], shapes=parent)[baked.name]["backwards"] == 0
+    # Without a source, the specified collection is authoritative.
+    del baked["hs_source"]
+    assert hs.report([baked], shapes=first.name)[baked.name]["backwards"] == 0
+    assert hs.report([baked], shapes=second.name)[baked.name]["backwards"] > 0
+
+
 hs.lock("Lock", [(0, 0, 0), (0, 0.003, -0.05), (0, 0, -0.1)])
 for kind in ("Duplicate", "Layered", "Switched"):
     test_counts(kind)
 test_mixed()
 test_filtered()
+test_section_roots()
 print("Render-density checks passed")

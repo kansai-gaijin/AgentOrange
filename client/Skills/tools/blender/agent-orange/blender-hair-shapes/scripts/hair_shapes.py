@@ -2058,22 +2058,23 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     return ob
 
 
+def _shape_collections(ob):
+    """Read live collection pointers, which follow a section when it is renamed."""
+    for md in ob.modifiers:
+        ng = md.node_group if md.type == "NODES" else None
+        it = ng and next((i for i in ng.interface.items_tree if getattr(i, "in_out", "") == "INPUT"
+                          and i.name == "Shapes" and getattr(i, "socket_type", "") == "NodeSocketCollection"), None)
+        if it is not None:
+            coll = getattr(md.properties.inputs, it.identifier).value
+            if coll is not None:
+                yield coll
+
+
 def grown_from(collection):
     """The live hair objects that grow from a section: their Shapes to Hair (hair()) reads the collection as its
     Shapes; strays too. A bake is a copy with that modifier applied: not one of them."""
     coll = bpy.data.collections[collection] if isinstance(collection, str) else collection
-    out = []
-    for ob in bpy.data.objects:
-        if ob.type != "CURVES":
-            continue
-        for md in ob.modifiers:
-            ng = md.node_group if md.type == "NODES" else None
-            it = ng and next((i for i in ng.interface.items_tree if getattr(i, "in_out", "") == "INPUT"
-                              and i.name == "Shapes" and getattr(i, "socket_type", "") == "NodeSocketCollection"), None)
-            if it is not None and getattr(md.properties.inputs, it.identifier).value == coll:
-                out.append(ob)
-                break
-    return out
+    return [ob for ob in bpy.data.objects if ob.type == "CURVES" and coll in _shape_collections(ob)]
 
 
 KEEP = "HS Keep Share"
@@ -3875,13 +3876,48 @@ def _solid(ob, dg):
     return bvh, ob.matrix_world.inverted(), rim
 
 
+def _root_index(collection):
+    """Nearest root of this section. A neighbouring section can start right at our tips."""
+    from mathutils.kdtree import KDTree
+    starts = []
+    for s in collection.all_objects:
+        if s.type == "CURVE":
+            for spline in s.data.splines:
+                pts = spline.bezier_points if spline.type == "BEZIER" else spline.points
+                if pts:
+                    starts.append(s.matrix_world @ Vector(pts[0].co[:3]))
+        elif s.type == "MESH" and "crease_edge" in s.data.attributes:
+            cr = s.data.attributes["crease_edge"].data
+            starts += [s.matrix_world @ s.data.vertices[v].co for e in s.data.edges if cr[e.index].value > 0.5 for v in e.vertices]
+    if not starts:
+        return None
+    kd = KDTree(len(starts))
+    for i, p in enumerate(starts):
+        kd.insert(p, i)
+    kd.balance()
+    return kd
+
+
+def _source_section(ob, fallback):
+    """A bake can point to baked guides, which in turn point to live hair."""
+    seen = set()
+    while ob is not None and ob not in seen:
+        seen.add(ob)
+        section = next(_shape_collections(ob), None)
+        if section is not None:
+            return section
+        ob = bpy.data.objects.get(ob.get("hs_source", ""))
+    return fallback
+
+
 def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None):
     """Counts and checks on the evaluated hair: strands, length range, how far roots are from the
     surface, and `backwards`: strands whose tip is nearer a lock's start than their root is (should
     be about 0). With the head as `surface`, `inside`: strands that go into it, or into anything in
     `avoid` (horns...), by more than 0.5 mm (must be 0: no hair through the model). With `cap`,
     `off_cap`: strands whose root is more than 1 mm off the hair cap (must be 0: hair grows only
-    from the cap)."""
+    from the cap). Check direction against each object's own section, using `shapes` as a fallback
+    for hair without a live source."""
     dg = bpy.context.evaluated_depsgraph_get()
     bvh = mi = cap_bvh = cap_mi = None
     rim = None
@@ -3897,24 +3933,15 @@ def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None):
     if cap is not None:
         c = _ob(cap)
         cap_bvh, cap_mi = BVHTree.FromObject(c, dg), c.matrix_world.inverted()
-    from mathutils.kdtree import KDTree
-    starts = []
-    if shapes in bpy.data.collections:
-        for s in bpy.data.collections[shapes].all_objects:
-            if s.type == "CURVE" and s.data.splines:
-                starts.append(s.matrix_world @ Vector(s.data.splines[0].points[0].co[:3]))
-            elif s.type == "MESH" and "crease_edge" in s.data.attributes:
-                cr = s.data.attributes["crease_edge"].data
-                starts += [s.matrix_world @ s.data.vertices[v].co for e in s.data.edges if cr[e.index].value > 0.5 for v in e.vertices]
-    kd = None
-    if starts:
-        kd = KDTree(len(starts))
-        for i, p in enumerate(starts):
-            kd.insert(p, i)
-        kd.balance()
+    fallback = bpy.data.collections.get(shapes) if isinstance(shapes, str) else shapes
+    roots = {None: None}
     out = {}
     for ob in hair_objects:
         ob = bpy.data.objects[ob] if isinstance(ob, str) else ob
+        section = _source_section(ob, fallback)
+        if section not in roots:
+            roots[section] = _root_index(section)
+        kd = roots[section]
         ev = ob.evaluated_get(dg).data
         pos = ev.attributes["position"].data
         offs = [c.first_point_index for c in ev.curves] + [len(pos)]

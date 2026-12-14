@@ -957,6 +957,9 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
   - `inside` must be 0: no strand goes into the head.
   - `off_cap` must be 0: every root is on the cap.
   - `backwards` should be about 0.
+    As of 1.2.78 the check uses the Shapes collection on each object's live modifier, following
+    a bake back to its source. A short lock can point straight at the roots of another section.
+    Supply `shapes=` for imported strands or a bake whose source has been removed.
 - **Render the same views again** from the reference cameras, at the references' size, with at
   least 64 samples. Show before and after side by side, plus close-ups of the hairline, a clump and
   a braid tip.
