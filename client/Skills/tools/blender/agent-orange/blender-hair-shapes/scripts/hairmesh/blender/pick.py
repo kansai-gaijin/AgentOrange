@@ -912,7 +912,7 @@ def meshes_hit(context, root, P, ray):
 
 # ---------------- Hair from Shapes 1.2.17 (ours): Project On Reference ----------------
 
-_ref_bvh = {}                                                       # object name -> (its data's key, BVHTree in the object's own space)
+_ref_bvh = {}                                                       # mesh key -> BVHTree in local space, shared by a fitted copy
 
 
 def _ref_key(ob):
@@ -926,9 +926,8 @@ def reference_bvh(ob):
     import bmesh
     from mathutils.bvhtree import BVHTree
     key = _ref_key(ob)
-    c = _ref_bvh.get(ob.name)
-    if c is not None and c[0] == key:
-        return c[1]
+    if key in _ref_bvh:
+        return _ref_bvh[key]
     bm = bmesh.new()
     try:
         bm.from_mesh(ob.data)
@@ -936,7 +935,7 @@ def reference_bvh(ob):
     finally:
         bm.free()
     _ref_bvh.clear()                                                # (one reference at a time: a big one is memory)
-    _ref_bvh[ob.name] = (key, tree)
+    _ref_bvh[key] = tree
     return tree
 
 

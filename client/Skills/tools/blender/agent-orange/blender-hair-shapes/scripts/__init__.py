@@ -845,6 +845,83 @@ def _view_region_at(context, x, y):
     return None
 
 
+class HS_OT_fit_reference(bpy.types.Operator):
+    """Click the same landmark on Reference, then Head. Repeat at least three times and press Enter to trace on a fitted copy"""
+    bl_idname = "hair_shapes.fit_reference"
+    bl_label = "Fit Reference"
+    bl_options = {"UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        head = context.scene.hs_surface
+        ref = getattr(getattr(context.scene, "hairmesh", None), "draw_reference", None)
+        if not head or not ref or head == ref or head.type != "MESH" or ref.type != "MESH":
+            cls.poll_message_set("Choose two different meshes for Reference and Head")
+            return False
+        return context.area is not None and context.area.type == "VIEW_3D"
+
+    def _prompt(self, context):
+        n = len(self.points)
+        obj = self.head if n % 2 else self.ref
+        which = "Head" if n % 2 else "Reference"
+        context.workspace.status_text_set(f"Pair {1 + n // 2}   Click {which} ({obj.name})   "
+                                          "Enter to fit 3+ pairs   Backspace to undo a click   Esc to cancel")
+
+    def invoke(self, context, event):
+        self.ref, self.head = context.scene.hairmesh.draw_reference, context.scene.hs_surface
+        self.points = []
+        context.window_manager.modal_handler_add(self)
+        context.window.cursor_modal_set("CROSSHAIR")
+        self._prompt(context)
+        return {"RUNNING_MODAL"}
+
+    def cancel(self, context):
+        context.workspace.status_text_set(None)
+        context.window.cursor_modal_restore()
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "RIGHTMOUSE"}:
+            self.cancel(context)
+            return {"CANCELLED"}
+        if event.type == "BACK_SPACE" and event.value == "PRESS":
+            if self.points:
+                self.points.pop()
+            self._prompt(context)
+            return {"RUNNING_MODAL"}
+        if event.type in {"RET", "NUMPAD_ENTER"} and event.value == "PRESS":
+            try:
+                copy, fit = hs.shapes.fit_reference(self.ref, self.points[::2], self.points[1::2])
+            except ValueError as e:
+                self.report({"WARNING"}, str(e))
+                return {"RUNNING_MODAL"}
+            self.cancel(context)
+            hm = context.scene.hairmesh
+            hm.draw_reference, hm.draw_project, hm.draw_mode = copy, "REFERENCE", "FREEHAND"
+            self.report({"INFO"}, f"Project On {copy.name} (hidden), scale {fit['scale']:.4g}, "
+                                   f"landmark error {fit['rms_mm']:.1f} mm RMS")
+            return {"FINISHED"}
+        if event.type != "LEFTMOUSE":
+            return {"PASS_THROUGH"}
+        if event.value != "RELEASE":
+            return {"RUNNING_MODAL"}
+        region = _view_region_at(context, event.mouse_x, event.mouse_y)
+        if region is None:
+            return {"RUNNING_MODAL"}
+        from bpy_extras import view3d_utils
+        ob = self.head if len(self.points) % 2 else self.ref
+        xy = (event.mouse_x - region.x, event.mouse_y - region.y)
+        eye = view3d_utils.region_2d_to_origin_3d(region, region.data, xy)
+        look = view3d_utils.region_2d_to_vector_3d(region, region.data, xy)
+        inv = ob.matrix_world.inverted_safe()
+        hit, p, _normal, _face = ob.ray_cast(inv @ eye, inv.to_3x3() @ look)
+        if hit:
+            self.points.append(ob.matrix_world @ p)
+            self._prompt(context)
+        else:
+            self.report({"WARNING"}, f"Missed {ob.name}, click it again")
+        return {"RUNNING_MODAL"}
+
+
 class HS_OT_bun(_BraidProps, bpy.types.Operator):
     """A bun: click this, then the middle of the bun in a reference picture that shows it from the side (or, with
     Click: Its base, the scalp where it sits). A braid or a twisted rope wound into a ball, rooted on the hair cap under
@@ -1504,6 +1581,8 @@ class HS_PT_panel(bpy.types.Panel):
             row = box.row(align=True)
             row.operator("hairmesh.new_project", text="New Project")
             row.operator("hairmesh.toggle_tool", text="Tool (Shift+Alt+H)")
+            box.prop(sc.hairmesh, "draw_reference")
+            box.operator("hair_shapes.fit_reference", icon="SNAP_FACE")
             box.operator_menu_enum("hair_shapes.shape_strands", "group", text="Strands from Hair Shapes")
             box.label(text="Curves root to tip, walls between them, Convert (D), then Strands", icon="INFO")
         else:
@@ -1543,7 +1622,8 @@ class HS_PT_panel(bpy.types.Panel):
 
 
 CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
-           HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_bun, HS_OT_braid,
+           HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
+           HS_OT_bun, HS_OT_braid,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_panel,
            HS_PT_settings, HS_PT_material)
 

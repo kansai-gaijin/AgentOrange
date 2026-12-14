@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Run with blender -b --factory-startup --python-exit-code 1 -P tests/reference.py."""
+import sys
+from pathlib import Path
+
+import bpy
+from mathutils import Matrix, Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import shape_tools as shapes
+
+
+def test_fit():
+    ref = bpy.context.active_object
+    ref.matrix_world = Matrix.Translation((0.5, -1.2, 0.9)) @ Matrix.Rotation(-0.6, 4, 'Y')
+    bpy.context.view_layer.update()
+    before = ref.matrix_world.copy()
+    move = Matrix.Translation((0.4, 0.8, 0.3)) @ Matrix.Rotation(0.54, 4, 'X') @ Matrix.Scale(0.35, 4)
+    points = [before @ ref.data.vertices[i].co for i in (0, 1, 3, 6)]
+    target = [move @ p for p in points]
+    fitted, info = shapes.fit_reference(ref, points, target)
+    bpy.context.view_layer.update()
+    assert fitted.data == ref.data and ref.matrix_world == before
+    assert fitted.hide_get() and fitted.hide_render and bpy.context.active_object == ref
+    assert abs(info['scale'] - 0.35) < 1e-6 and info['rms_mm'] < 0.001
+    for v in ref.data.vertices:
+        assert (fitted.matrix_world @ v.co - move @ before @ v.co).length < 1e-5
+    count = len(bpy.data.objects)
+    for p in (points[:2], points[:3], [points[0]] * 4, [Vector((i, i, i)) for i in range(4)]):
+        try:
+            shapes.fit_reference(ref, p, target)
+        except ValueError:
+            continue
+        raise AssertionError("Accepted incomplete or collinear landmarks")
+    assert len(bpy.data.objects) == count
+
+
+if __name__ == "__main__":
+    test_fit()
+    print("Reference checks passed")

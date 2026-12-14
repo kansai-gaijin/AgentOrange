@@ -5,6 +5,7 @@ with the Hair Shapes tool. Curves run over the head from root to tip, walls stre
 row of walls is a lock), Convert turns the locks into quad meshes, and strands() grows hair from them.
 
   project(head, name)                 a Hair Shapes project in the scene, `head` the surface the hair is drawn on
+  fit_reference(mesh, source, target) a linked copy aligned by pairs of world-space landmarks, for Project On Reference
   group(name, parent=None)            a group: what converts to one mesh (a section of the hair)
   curve(group, points)                a curve from root to tip through world points (on or just off the head)
   walls(curves, closed, segs, bulge)  walls between neighbouring curves, in order; closed: a volume lock
@@ -99,6 +100,38 @@ def project(head, name="hair-project"):
         raise RuntimeError(f"New Project: {r}")
     root, _P = _current()
     return root
+
+
+def fit_reference(mesh, source, target, name=None):
+    """Fit a sculpt to the head by three or more pairs of world points, e.g. the two ears, nose and chin.
+    Return a hidden, linked mesh object for Project On Reference and the fit's scale and RMS error in mm.
+    Only the new object's transform changes. The source and its full mesh stay as they are."""
+    import numpy as np
+    from mathutils import Matrix
+    if mesh.type != 'MESH' or not mesh.data.polygons:
+        raise ValueError("Pick a reference mesh with faces")
+    p, q = (np.asarray(list(points), dtype=float) for points in (source, target))
+    if (p.shape != q.shape or p.ndim != 2 or p.shape[1] != 3 or len(p) < 3
+            or not np.isfinite(p).all() or not np.isfinite(q).all()):
+        raise ValueError("Pick at least three matching pairs of points")
+    a, b = p.mean(axis=0), q.mean(axis=0)
+    x, y = p - a, q - b
+    # The best uniform scale and proper rotation. A reflection would put the part on the other side.
+    u, d, vt = np.linalg.svd(y.T @ x)
+    if d[1] <= 1e-6 * d[0]:
+        raise ValueError("Spread the points out on both faces, away from a single line")
+    sign = np.array([1., 1., np.linalg.det(u @ vt)])
+    scale = float(d @ sign / (x * x).sum())
+    linear = (u * sign) @ vt * scale
+    rms = np.sqrt(((x @ linear.T - y) ** 2).sum() / len(p))
+    move = Matrix(linear.tolist()).to_4x4()
+    move.translation = Vector(b - linear @ a)
+    fitted = bpy.data.objects.new(name or f"Fitted {mesh.name}", mesh.data)
+    bpy.context.scene.collection.objects.link(fitted)
+    fitted.matrix_world = move @ mesh.matrix_world
+    fitted.hide_render = True
+    fitted.hide_set(True)
+    return fitted, {"scale": scale, "rms_mm": float(rms * 1000)}
 
 
 def group(name, parent=None):

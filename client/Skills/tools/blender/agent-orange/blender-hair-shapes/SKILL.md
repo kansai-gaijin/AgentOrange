@@ -163,6 +163,17 @@ ornaments):
   Don't route hair round an obstacle unless a view shows the hair going round it.
 
 **With a 3D hair reference** (a mesh of the hairstyle), it's the authority on construction:
+- **Fit Reference** (1.2.67) lines up a sculpted bust of another size or orientation. Set Head and
+  Reference in the Hair tab. Click a landmark on Reference, then its match on Head. Repeat for at
+  least three widely spaced pairs, such as both earlobes, the nose and chin. Orbit between clicks
+  if needed. Backspace removes a click, Esc cancels and Enter fits. The height of a bust including
+  the hair is a poor scale guide, especially with updos or long tails.
+  - Freehand now projects onto a hidden linked copy. The two original objects stay where they were.
+    Show the copy to check the eyes, ears and profile. Its mesh is shared, so adjust only its object
+    transform. Hide the original if it blocks the view.
+  - From code, `fitted, info = hs.shapes.fit_reference(mesh, source, target)` takes the two lists of
+    world points in matching order. Set `scene.hairmesh.draw_reference = fitted` for drawing.
+    `info["rms_mm"]` measures the landmark fit. Different faces can still need local depth changes.
 - Trace its shapes with your tubes.
 - Find each shape's roots by following it to where it meets the scalp.
 - If its proportions don't fit your head, build the tubes on the mesh first, then move them onto your
