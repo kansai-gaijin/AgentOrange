@@ -573,6 +573,10 @@ only adds the root of each converted lock and the strands.
       Use a view where the lock belongs in front of everything it crosses. Keep this off under a
       tie or on a part. Check from below for strands slipping under an open rim. Keep Out Of Head
       only handles small intrusions and cannot decide which side of a shoulder the lock belongs on.
+      - Since 1.2.80 a stroke can follow the edge of an open bust even where a ray misses
+        the head entirely. View Clearance holds the lock in front of the lip for two clearance
+        distances across the view and eases away by four. Reduce the clearance if a nearby
+        opening lifts an unrelated lock. Check the silhouette from the side and underneath.
       - As of 1.2.79, applying Depth to a cleared stroke beyond an open rim keeps the stroke
         on the visible side even if the nearest triangle faces away.
       - When the reference disappears behind an open edge, keep tracing the turn past that edge.

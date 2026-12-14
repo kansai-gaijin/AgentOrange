@@ -228,6 +228,36 @@ def test_view_clearance():
     assert gaps == [.2] and ns[0].x == -1.
 
 
+def test_open_rim():
+    """A whole projected lock can pass outside a cut edge without hitting any head faces."""
+    from types import SimpleNamespace
+    _, get = shapes._mods()
+    pick, draw = get("blender.pick"), get("blender.ops_draw")
+    V = get("core.vec3").V3
+    _, closed = shapes._current()
+    assert pick.head_rim(closed) is None
+    head = SimpleNamespace(id=91)
+    tm = SimpleNamespace(pos=[V(x, y, 1.) for x, y in ((-1., -1.), (1., -1.), (1., 1.), (-1., 1.))],
+                         index=[0, 1, 2, 0, 2, 3])
+    project = SimpleNamespace(S=SimpleNamespace(scale=2.), head=head,
+                              _memo={'head_trimesh': ((id(head), head.id), tm)})
+    edges = pick.head_rim(project)
+    assert len(edges[0]) == 4 and pick.head_rim(project) is edges
+    assert not pick.rim_clearance(edges, (0., 0., .9), (0., 0., -1.), .02)
+    pts = [V(1.02, y, .9) for y in (-.25, 0., .25)]
+    directions = [V(0., 0., -1.)] * len(pts)
+    moved = draw.clear_reference(project, pts, directions, [-.1] * len(pts), .02)
+    assert len(moved) == len(pts)
+    for a, b in zip(pts, moved):
+        assert (a.x, a.y) == (b.x, b.y) and abs(b.z - 1.02) < 1e-6
+    push = pick.rim_clearance
+    assert 0. < push(edges, (1.06, 0., .9), (0., 0., -1.), .02) < .12
+    assert not push(edges, (1.09, 0., .9), (0., 0., -1.), .02)
+    assert not push(edges, (1.01, 0., 1.03), (0., 0., -1.), .02)
+    assert not push(edges, (1.01, 0., .9), (0., 0., 1.), .02)
+    assert abs(push(edges, (1.01, 0., 1.), (0., 1., 0.), .02) - 1.02) < 1e-6
+
+
 def test_narrow_roots():
     """Retain a fan's closely spaced, distinct columns through conversion."""
     import math
@@ -258,5 +288,6 @@ if __name__ == "__main__":
     test_through()
     test_smooth_depth()
     test_view_clearance()
+    test_open_rim()
     test_narrow_roots()
     print("Reference checks passed")

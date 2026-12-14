@@ -730,6 +730,7 @@ def clear_reference(P, points, directions, gaps, clearance):
     if bvh is None or not points:
         return points
     reach = 2 * P.S.scale
+    rim = pick.head_rim(P)
     offsets = [0.] * len(points)
     along = [0.]
     for a, b, d in zip(points, points[1:], directions):
@@ -740,11 +741,14 @@ def clear_reference(P, points, directions, gaps, clearance):
         if gaps[i] is None:
             continue
         direction = Vector((d.x, d.y, d.z))
-        origin = Vector((p.x, p.y, p.z)) - reach * direction
+        point = Vector((p.x, p.y, p.z))
+        origin = point - reach * direction
         distance = _clearance_distance(bvh, origin, direction, reach, clearance)
-        if distance is None or distance >= reach + clearance:
+        push = pick.rim_clearance(rim, point, direction, clearance)
+        if distance is not None:
+            push = max(push, reach + clearance - distance)
+        if not push:
             continue
-        push = reach + clearance - distance
         offsets[i] = max(offsets[i], push)
         span = max(4 * clearance, 2 * push)
         for step in (-1, 1):

@@ -595,6 +595,54 @@ def head_bvh(P):
     return c[1]
 
 
+def head_rim(P):
+    """Start and end positions of open edges in model space. Cache with the head triangulation."""
+    from ..core import edit
+    tm = edit.head_trimesh(P)
+    if tm is None:
+        return None
+    saved = P._memo.get('head_rim')
+    if saved is not None and saved[0] is tm:
+        return saved[1]
+    faces = np.asarray(tm.index, dtype=np.int64).reshape(-1, 3)
+    pairs = np.stack((faces, np.roll(faces, -1, axis=1)), axis=-1).reshape(-1, 2)
+    pairs.sort(axis=1)
+    # Encode each undirected edge once. A shared diagonal must not become a lip.
+    n = len(tm.pos)
+    keys, counts = np.unique(pairs[:, 0] * n + pairs[:, 1], return_counts=True)
+    rim = keys[counts == 1]
+    edges = None
+    if len(rim):
+        def positions(ids):
+            return np.array([(tm.pos[i].x, tm.pos[i].y, tm.pos[i].z) for i in ids])
+        edges = positions(rim // n), positions(rim % n)
+    P._memo['head_rim'] = tm, edges
+    return edges
+
+
+def rim_clearance(edges, point, direction, clearance):
+    """How far to draw a sample forward near an open rim, even if its ray misses the mesh.
+    Use the closest point on each projected segment so a long edge works between its vertices."""
+    if edges is None or clearance <= 0.:
+        return 0.
+    a, b = edges
+    d = np.asarray(direction)
+    start = a - np.asarray(point)
+    edge = b - a
+    depth = edge @ d
+    across = edge - depth[:, None] * d
+    size = np.einsum('ij,ij->i', across, across)
+    # When an edge points straight at the viewer, use the nearer endpoint.
+    t = np.divide(-np.einsum('ij,ij->i', start, across), size,
+                  out=(depth < 0.).astype(float), where=size > 1e-18)
+    delta = start + t.clip(0., 1.)[:, None] * edge
+    z = delta @ d
+    distance = np.linalg.norm(delta - z[:, None] * d, axis=1)
+    # Support the strand just beyond the cut, then ease back to the traced depth.
+    f = (distance / (2. * clearance) - 1.).clip(0., 1.)
+    return max(0., float(((clearance - z) * (1. - f * f * (3. - 2. * f))).max()))
+
+
 def head_nearest(P):
     """p -> (the closest point of the head to a model-space point, its face's normal) as V3, or None."""
     from ..core.vec3 import V3
