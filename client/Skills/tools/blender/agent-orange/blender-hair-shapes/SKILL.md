@@ -543,6 +543,16 @@ only adds the root of each converted lock and the strands.
       A static reference can also live in a disabled collection. Blender may leave its world matrix
       at identity when the file reopens. Since 1.2.69 projection uses the saved object transforms
       in that case. Keep animated or constrained references evaluated.
+    - **Through Reference** (1.2.72) places the stroke between the first and last surfaces under
+      the cursor. For a hanging lock seen against empty space, set Depth and Max Height to 0.
+      Draw at 10%, 50% and 90% for front, middle and back layers. The distance between layers
+      follows the thickness of the sculpt down to its tip. Depth still moves each layer toward
+      the head afterwards. A constant Depth on its own can pull a hanging lock sideways.
+      - Check the profile. If the head or another lock lies behind the stroke, the last surface
+        can belong to that object on the same mesh. Change view there, or trace the front with
+        Through Reference at 0%. A sheet with only one surface gives the same stroke at every setting.
+      - In code use `S.reference_path(mesh, rays, through=0.5)` for the middle. The fraction runs
+        from 0 to 1. All samples are kept.
     - **Measure from Cap** (1.2.70, with a Hair cap set) takes Depth, Root Rise and Max Height from
       the scalp. Use it along the sides of a pullback. Measured from the head, strokes behind an ear
       can climb over its rim and bulge sideways. A 7–10 mm Max Height measured from the cap kept

@@ -667,6 +667,8 @@ class HairMeshSceneProps(PropertyGroup):
     # ours (Hair from Shapes 1.2.17): the mesh Project On Reference lands on (pick.reference_hit)
     draw_reference: PointerProperty(type=bpy.types.Object, name='Reference', description='The mesh of the hairstyle strokes land on with Project On Reference: a sculpt or a generated model, placed on the head (shown or hidden)',
                                     poll=lambda _self, ob: ob.type == 'MESH', update=_warm_reference)
+    draw_through: FloatProperty(name='Through Reference', default=0.0, min=0.0, max=100.0, precision=1, subtype='PERCENTAGE',
+                                description='Place the stroke between the first and last surfaces under the cursor, before Depth. 0% follows the front, 50% the middle and 100% the back. Use a view where the lock is clear of the head and other locks')
     draw_from_cap: BoolProperty(name='Measure from Cap', default=False,
                                description='Use the Hair cap for Depth, Max Height and Root Rise so strokes beside the ear follow the scalp. Turn off for hair hanging past the hairline')
     # (ours, 1.2.35: below 0 with Project On Reference, over the reference — pictures that show more hair than the mesh

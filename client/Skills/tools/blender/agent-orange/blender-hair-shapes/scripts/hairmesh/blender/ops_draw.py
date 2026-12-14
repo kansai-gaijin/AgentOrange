@@ -686,7 +686,7 @@ def stroke_hits(hm, root, P):
     ref = reference_of(hm) if shown else None
     under = reference_base(hm, root, P) if ref is not None else None
     if under is not None:
-        return [reference_projection(root, P, ref, under, ceiling_of(hm, P))]
+        return [reference_projection(root, P, ref, under, ceiling_of(hm, P), hm.draw_through / 100)]
     hits = [lambda ray: pick.head_hit(P, ray)] if shown else []
     if hm.draw_project == 'SURFACE' or not shown:
         hits.append(lambda ray: pick.meshes_hit(bpy.context, root, P, ray))
@@ -696,7 +696,7 @@ def stroke_hits(hm, root, P):
 CEILING_REACH = 0.5                                                 # Max Height looks this far past the reference's surface (model sizes): through a bun
 
 
-def reference_projection(root, P, ref, under, ceiling):
+def reference_projection(root, P, ref, under, ceiling, through=0.0):
     """Shared by the viewport and shape_tools.reference_path. All distances here are in model space."""
     reach = P.S.scale * CEILING_REACH
 
@@ -705,7 +705,7 @@ def reference_projection(root, P, ref, under, ceiling):
         return None if u is None else u[1]
 
     def ref_hit(ray):
-        p = pick.reference_hit(root, ref, ray)
+        p = pick.reference_hit(root, ref, ray, through)
         u = under(p) if p is not None else None
         if u is not None and ceiling > 0 and u[1] > ceiling:         # (Max Height: under a bun, not onto it)
             p = freehand.underCeiling(ray, p.distanceTo(ray.origin), ceiling, height, reach)
@@ -826,6 +826,7 @@ def draw_tool_rows(context, P, room):
         ref = hm.draw_project == 'REFERENCE'
         if ref:
             rows += [[field('Reference', ('prop', 'draw_reference', ''))]]
+            rows.append([field('Through Reference', ('prop', 'draw_through', ''))])
             if getattr(context.scene, 'hs_cap', None) is not None:
                 rows.append([field('Measure from Cap', ('prop', 'draw_from_cap', ''))])
         rows += [[field('Depth' if ref else 'Distance from Head', ('prop', 'draw_distance', ''))]]

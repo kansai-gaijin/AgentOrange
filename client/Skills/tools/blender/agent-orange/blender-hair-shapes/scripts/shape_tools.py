@@ -138,10 +138,13 @@ def fit_reference(mesh, source, target, name=None):
     return fitted, {"scale": scale, "rms_mm": float(rms * 1000)}
 
 
-def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., cap=None):
+def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., cap=None, through=0.):
     """Freehand > Project On Reference with Keep All, in world units. Each (origin, direction) ray must hit.
     The rays can change direction through a turn, for instance round the back of the head. Return world points
-    for curve(). A miss is reported by index, never silently replaced by a point on the view plane."""
+    for curve(). A miss is reported by index, never silently replaced by a point on the view plane.
+    through is a fraction from the nearest (0) to the farthest (1) hit along each ray, before depth."""
+    if not 0. <= through <= 1.:
+        raise ValueError("Through Reference must be between 0 and 1")
     _pkg, get = _mods()
     root, P = _current()
     coords, pick = get("blender.coords"), get("blender.pick")
@@ -154,7 +157,7 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
         raise ValueError("The project root needs a uniform, nonzero scale")
     unit = scale.x
     ceiling = (max_height + depth) / unit if max_height > 0 else 0.
-    hit = get("blender.ops_draw").reference_projection(root, P, mesh, under, ceiling)
+    hit = get("blender.ops_draw").reference_projection(root, P, mesh, under, ceiling, through)
     inv = root.matrix_world.inverted()
     points, normals, gaps = [], [], []
     for i, (origin, direction) in enumerate(rays):

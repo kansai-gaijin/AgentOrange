@@ -913,6 +913,7 @@ def meshes_hit(context, root, P, ray):
 # ---------------- Hair from Shapes 1.2.17 (ours): Project On Reference ----------------
 
 _ref_bvh = {}                                                       # mesh key -> BVHTree in local space, shared by a fitted copy
+_ref_span = {}                                                      # diagonal of the same mesh, for casting from behind it
 
 
 def _ref_key(ob):
@@ -935,6 +936,7 @@ def reference_bvh(ob):
     finally:
         bm.free()
     _ref_bvh.clear()                                                # (one reference at a time: a big one is memory)
+    _ref_span.clear()
     _ref_bvh[key] = tree
     return tree
 
@@ -950,10 +952,23 @@ def reference_matrix(ob):
     return reference_matrix(ob.parent) @ ob.matrix_parent_inverse @ ob.matrix_basis
 
 
-def reference_hit(root, ob, ray):
+def reference_span(ob):
+    """A bound on the distance through the mesh along any ray, in object space. A hidden reference may
+    have no evaluated bound_box. Read the vertices only the first time a stroke uses the far surface."""
+    key = _ref_key(ob)
+    if key not in _ref_span:
+        xyz = np.empty((len(ob.data.vertices), 3), dtype=np.float32)
+        ob.data.vertices.foreach_get('co', xyz.ravel())
+        _ref_span[key] = float(np.linalg.norm(xyz.max(axis=0) - xyz.min(axis=0)))
+    return _ref_span[key]
+
+
+def reference_hit(root, ob, ray, through=0.0):
     """Project On Reference: the reference mesh's surface under the model-space ray: the point in the model's space, or
     None. Both sides of its faces count (a generated mesh's normals may point either way); which way is into the hair
-    comes from the head (reference_under), not from the mesh's own normals."""
+    comes from the head (reference_under), not from the mesh's own normals. With Through Reference, take
+    a fraction of the interval from the first to the last hit on this ray. The two outer faces still
+    describe the volume when the sculpt consists of many intersecting shells."""
     from ..core.vec3 import V3
     from .coords import from_blender
     if ob is None or ob.type != 'MESH':
@@ -967,6 +982,14 @@ def reference_hit(root, ob, ray):
     loc, _nrm, _i, _dist = tree.ray_cast(o + d * bvh_lead(tree, o), d)   # (1.2.31: from near the mesh, not 500 m away)
     if loc is None:
         return None
+    if through:
+        # Start beyond the entire mesh, even when the ray came from inside its bounding box.
+        back = loc + d * (reference_span(ob) * 1.01)
+        far = tree.ray_cast(back - d * bvh_lead(tree, back), -d)[0]
+        if far is None:
+            return None
+        if (far - loc).dot(d) > 0.0:
+            loc = loc.lerp(far, through)
     p = M.inverted() @ loc
     return V3(*from_blender(p.x, p.y, p.z))
 

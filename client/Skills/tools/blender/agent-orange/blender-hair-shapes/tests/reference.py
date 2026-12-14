@@ -81,6 +81,38 @@ def test_trace():
     assert len(stroke.anchors) == len(rays)
 
 
+def test_through():
+    """Follow the outer faces of a layered lock from either view, even at a long orthographic distance."""
+    import bmesh
+    data = bpy.data.meshes.new("Layers")
+    bm = bmesh.new()
+    for z in (-.5, .5):
+        bmesh.ops.create_cube(bm, size=2., matrix=Matrix.Translation((0, 0, z)))
+    bm.to_mesh(data)
+    bm.free()
+    ref = bpy.data.objects.new("Lock", data)
+    bpy.context.scene.collection.objects.link(ref)
+    ref.location = (3., 0., 2.)
+    ref.scale = (.6, 1.2, .4)
+    ref.hide_set(True)
+    bpy.context.view_layer.update()
+    rays = [((x, 0., 500.), (0., 0., -2.)) for x in (2.8, 3., 3.2)]
+    for t in (0., .25, .5, 1.):
+        front = shapes.reference_path(ref, rays, through=t)
+        back = shapes.reference_path(ref, [((p[0], 0., -5.), (0., 0., 1.)) for p, d in rays], through=1. - t)
+        assert len(front) == len(back) == len(rays)
+        for a, b, (p, d) in zip(front, back, rays):
+            assert (a - Vector((p[0], 0., 2.6 - 1.2 * t))).length < .0001, a
+            assert (a - b).length < .0001
+    for t in (-.1, 1.01, float("nan")):
+        try:
+            shapes.reference_path(ref, rays, through=t)
+        except ValueError as e:
+            assert "Through Reference" in str(e)
+        else:
+            raise AssertionError("Accepted an invalid depth fraction")
+
+
 def test_narrow_roots():
     """Retain a fan's closely spaced, distinct columns through conversion."""
     import math
@@ -108,5 +140,6 @@ def test_narrow_roots():
 if __name__ == "__main__":
     test_fit()
     test_trace()
+    test_through()
     test_narrow_roots()
     print("Reference checks passed")
