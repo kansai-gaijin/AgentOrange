@@ -553,6 +553,12 @@ only adds the root of each converted lock and the strands.
         Through Reference at 0%. A sheet with only one surface gives the same stroke at every setting.
       - In code use `S.reference_path(mesh, rays, through=0.5)` for the middle. The fraction runs
         from 0 to 1. All samples are kept.
+    - **Smooth Depth** (1.2.73) eases jumps between ridges of a sculpt. Check a long lock from
+      the side after tracing from the front. A stroke that looks smooth from the front can have a
+      sharp fold in profile where it crossed a groove. Try 4–8 passes, or
+      `S.reference_path(mesh, rays, smooth_depth=6)`. Each sample stays on its viewing ray, both
+      ends stay fixed, and Depth and Root Rise follow. Use Keep All to retain every anchor.
+      A whole stretch on the wrong surface still needs tracing from another angle.
     - **Measure from Cap** (1.2.70, with a Hair cap set) takes Depth, Root Rise and Max Height from
       the scalp. Use it along the sides of a pullback. Measured from the head, strokes behind an ear
       can climb over its rim and bulge sideways. A 7–10 mm Max Height measured from the cap kept

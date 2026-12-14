@@ -138,13 +138,16 @@ def fit_reference(mesh, source, target, name=None):
     return fitted, {"scale": scale, "rms_mm": float(rms * 1000)}
 
 
-def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., cap=None, through=0.):
+def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., cap=None, through=0., smooth_depth=0):
     """Freehand > Project On Reference with Keep All, in world units. Each (origin, direction) ray must hit.
     The rays can change direction through a turn, for instance round the back of the head. Return world points
     for curve(). A miss is reported by index, never silently replaced by a point on the view plane.
-    through is a fraction from the nearest (0) to the farthest (1) hit along each ray, before depth."""
+    through is a fraction from the nearest (0) to the farthest (1) hit along each ray. smooth_depth eases
+    jumps along those rays before Depth and Root Rise, without dropping points or moving the ends."""
     if not 0. <= through <= 1.:
         raise ValueError("Through Reference must be between 0 and 1")
+    if not isinstance(smooth_depth, int) or not 0 <= smooth_depth <= 64:
+        raise ValueError("Smooth Depth must be an integer from 0 to 64")
     _pkg, get = _mods()
     root, P = _current()
     coords, pick = get("blender.coords"), get("blender.pick")
@@ -157,21 +160,25 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
         raise ValueError("The project root needs a uniform, nonzero scale")
     unit = scale.x
     ceiling = (max_height + depth) / unit if max_height > 0 else 0.
-    hit = get("blender.ops_draw").reference_projection(root, P, mesh, under, ceiling, through)
+    draw = get("blender.ops_draw")
+    hit = draw.reference_projection(root, P, mesh, under, ceiling, through)
     inv = root.matrix_world.inverted()
-    points, normals, gaps = [], [], []
+    points, normals, gaps, directions = [], [], [], []
     for i, (origin, direction) in enumerate(rays):
         o = inv @ Vector(origin)
         d = inv.to_3x3() @ Vector(direction)
         if d.length_squared == 0:
             raise ValueError(f"Ray {i} has no direction")
-        sample = hit(Ray(V3(*coords.from_blender(*o)), V3(*coords.from_blender(*d.normalized()))))
+        direction = V3(*coords.from_blender(*d.normalized()))
+        sample = hit(Ray(V3(*coords.from_blender(*o)), direction))
         if sample is None:
             raise ValueError(f"Ray {i} missed {mesh.name} or went beyond Max Height")
         p, normal = sample
         points.append(p)
+        directions.append(direction)
         normals.append(normal)
         gaps.append(under(p)[1])
+    draw.smooth_reference(points, normals, gaps, directions, under, smooth_depth, ceiling)
     freehand = get("core.freehand")
     if not points or not freehand.isLine(points):
         raise ValueError("Trace at least two distinct points")

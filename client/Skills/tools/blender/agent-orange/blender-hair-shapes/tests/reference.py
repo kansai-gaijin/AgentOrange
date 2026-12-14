@@ -113,6 +113,40 @@ def test_through():
             raise AssertionError("Accepted an invalid depth fraction")
 
 
+def test_smooth_depth():
+    """An isolated ridge moves along the ray. The stroke, point count and both ends stay put."""
+    import bmesh
+    data = bpy.data.meshes.new("Ridged mesh")
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=2.)
+    bmesh.ops.create_cube(bm, size=.2, matrix=Matrix.Translation((0., 0., 1.)))
+    bm.to_mesh(data)
+    bm.free()
+    ref = bpy.data.objects.new("Ridge", data)
+    bpy.context.scene.collection.objects.link(ref)
+    ref.location.z = .2
+    rays = [((x, 0., 4.), (0., 0., -2.)) for x in (-.5, -.25, 0., .25, .5)]
+    raw = shapes.reference_path(ref, rays)
+    smooth = shapes.reference_path(ref, rays, smooth_depth=4)
+    assert len(smooth) == len(raw) == len(rays)
+    assert raw[0] == smooth[0] and raw[-1] == smooth[-1]
+    assert 1.2 < smooth[2].z < raw[2].z - .04
+    assert all(a.xy == b.xy for a, b in zip(raw, smooth))
+    raised = shapes.reference_path(ref, rays, smooth_depth=4, rise=.01, depth=.02)
+    assert abs(raised[0].z - 1.) < 1e-5 and abs(raised[2].z - smooth[2].z + .02) < 1e-5
+    _, get = shapes._mods()
+    V = get("core.vec3").V3
+    fair = get("core.freehand").smoothDepth
+    points = [V(x, 0., x * 2.) for x in (0., .01, .35, .36, 1.)]
+    ds = [V(0., 0., -1.) for _ in points]
+    result = fair(points, ds, [1.] * 5, 12)
+    assert all(a.distanceTo(b) < 1e-8 for a, b in zip(points, result))
+    points[2].z = 40.
+    assert fair(points, ds, [1., 1., None, 1., 1.], 3) == points
+    ds[2] = V(1., 0., 0.)
+    assert fair(points, ds, [1.] * 5, 3) == points
+
+
 def test_narrow_roots():
     """Retain a fan's closely spaced, distinct columns through conversion."""
     import math
@@ -141,5 +175,6 @@ if __name__ == "__main__":
     test_fit()
     test_trace()
     test_through()
+    test_smooth_depth()
     test_narrow_roots()
     print("Reference checks passed")

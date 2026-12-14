@@ -81,6 +81,7 @@ class Stroke:
     lastS: float = 0.0
     length: float = 0.0
     gaps: list = field(default_factory=list)                        # (Project On Reference) how far the head lies under each point, None off it
+    directions: list = field(default_factory=list)                  # each reference sample's own view ray, including fillIn
 
 
 def farEnough(stroke, x, y, min_px=MIN_PX):
@@ -178,7 +179,7 @@ def enterSurface(stroke, a, b, ray_at, cam_dir, pivot, hits, jump=0.0, hang=Fals
             lo = m
         else:
             hi = m
-    stroke.pts.clear(); stroke.normals.clear(); stroke.gaps.clear()
+    stroke.pts.clear(); stroke.normals.clear(); stroke.gaps.clear(); stroke.directions.clear()
     stroke.length = 0.0; stroke.air = False
     strokePoint(stroke, ray_at(*hi), cam_dir, pivot, hits, jump, False, gap_of)   # (hi always hits: it only moves to hits)
     return hi
@@ -242,8 +243,37 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
         stroke.pts.append(p); stroke.normals.append(n)
         if gap_of is not None:
             stroke.gaps.append(gap_of(p, n) if n is not None else None)
+            stroke.directions.append(ray.direction.clone().normalize())
         stroke.air = n is None
     return p
+
+
+def smoothDepth(pts, directions, gaps, passes):
+    """Fair the depth of a projected stroke while keeping every point on its own viewing ray.
+    Endpoints, breaks in projection and turns to a different view stay fixed. Weight neighbours by
+    their spacing across the view, so a straight slope stays straight even with uneven sampling."""
+    if not passes or len(pts) < 3:
+        return pts
+    weights = []
+    for i in range(1, len(pts) - 1):
+        if any(g is None for g in gaps[i - 1:i + 2]):
+            continue
+        d = directions[i]
+        if min(d.dot(directions[i - 1]), d.dot(directions[i + 1])) < .98:
+            continue
+        a = pts[i - 1].clone().sub(pts[i])
+        b = pts[i + 1].clone().sub(pts[i])
+        left = a.addScaledVector(d, -a.dot(d)).length()
+        right = b.addScaledVector(d, -b.dot(d)).length()
+        if min(left, right) > 1e-10:
+            weights.append((i, d, left / (left + right)))
+    for _ in range(passes):
+        out = list(pts)
+        for i, d, t in weights:
+            offset = pts[i - 1].clone().lerp(pts[i + 1], t).sub(pts[i]).dot(d)
+            out[i] = pts[i].clone().addScaledVector(d, .5 * offset)
+        pts = out
+    return pts
 
 
 def headHit(P, ray):

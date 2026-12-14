@@ -458,6 +458,10 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
     def _stroke_finish(self, context):
         pts = self.stroke.pts; normals = self.stroke.normals
         gaps = self.stroke.gaps if getattr(self, 'gap', None) is not None else None
+        hm = context.scene.hairmesh
+        if gaps is not None and hm.draw_smooth_depth:
+            smooth_reference(pts, normals, gaps, self.stroke.directions, reference_base(hm, self.root, self.P),
+                             hm.draw_smooth_depth, ceiling_of(hm, self.P))
         self._stroke_clear(context)
         return self._stroke_curve(context, pts, normals, gaps)
 
@@ -696,6 +700,18 @@ def stroke_hits(hm, root, P):
 CEILING_REACH = 0.5                                                 # Max Height looks this far past the reference's surface (model sizes): through a bun
 
 
+def smooth_reference(points, normals, gaps, directions, under, passes, ceiling):
+    """Recheck the surface under moved points before applying Depth and Root Rise. Respect Max Height."""
+    if not passes or under is None:
+        return
+    for i, p in enumerate(freehand.smoothDepth(points, directions, gaps, passes)):
+        if p is points[i]:
+            continue
+        u = under(p)
+        if u is not None and (ceiling <= 0 or u[1] <= ceiling):
+            points[i], normals[i], gaps[i] = p, u[0], u[1]
+
+
 def reference_projection(root, P, ref, under, ceiling, through=0.0):
     """Shared by the viewport and shape_tools.reference_path. All distances here are in model space."""
     reach = P.S.scale * CEILING_REACH
@@ -827,6 +843,7 @@ def draw_tool_rows(context, P, room):
         if ref:
             rows += [[field('Reference', ('prop', 'draw_reference', ''))]]
             rows.append([field('Through Reference', ('prop', 'draw_through', ''))])
+            rows.append([field('Smooth Depth', ('prop', 'draw_smooth_depth', ''))])
             if getattr(context.scene, 'hs_cap', None) is not None:
                 rows.append([field('Measure from Cap', ('prop', 'draw_from_cap', ''))])
         rows += [[field('Depth' if ref else 'Distance from Head', ('prop', 'draw_distance', ''))]]
