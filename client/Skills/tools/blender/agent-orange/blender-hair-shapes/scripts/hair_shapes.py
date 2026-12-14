@@ -72,6 +72,7 @@ import math
 import os
 import random
 import sys
+from contextlib import contextmanager
 
 import bpy
 import numpy as np
@@ -4243,12 +4244,21 @@ def bake_guides(hair, surface=None):
 
 
 def bake(hair, surface=None):
-    """Bakes hair to plain strands: a copy with every modifier applied, real curves throughout, to
+    """Bakes hair to plain strands at render density: a copy with the render modifiers applied, to
     brush by hand, export or render without the shapes. Works on a live hair() object or on its
     bake_guides() copy (after brushing the guides). The source is hidden, not removed: unbake()
     brings it back, so you can change the shapes or the guides and bake again. Returns the copy."""
     src = _ob(hair)
     b = _copy(src, src.get("hs_source", src.name).replace(" (guides)", "") + " (baked)")
+    # Applying a modifier uses its viewport branch. Only change the disposable copy.
+    for md in list(b.modifiers):
+        if md.show_render:
+            md.show_viewport = True
+        else:
+            b.modifiers.remove(md)
+    for _md, inputs in _children(b):
+        inputs["viewport"].value = 1.0
+    b.update_tag()
     _apply(b, [m.name for m in b.modifiers])
     b["hs_source"], b["hs_stage"] = src.name, "strands"
     if surface is not None:
@@ -4299,65 +4309,100 @@ def follow(curves, surface=None):
 GAME_STRANDS = 50000  # Epic's MetaHuman head hair at LOD0 (25,000 at LOD1); Unreal cuts curves past 255 points
 
 
-def _duplicates(ob):
-    """The Duplicate Hair Curves modifiers on a live hair object, with their input identifiers."""
-    out = []
+def _children(ob):
+    """Active child generators and their sockets. Switching to layers leaves a disabled Duplicate."""
     for md in ob.modifiers:
-        if md.type == "NODES" and md.node_group and md.node_group.name.startswith("Duplicate Hair Curves"):
-            ids = {i.name: i.identifier for i in md.node_group.interface.items_tree if getattr(i, "in_out", "") == "INPUT"}
-            out.append((md, ids))
-    return out
+        if not md.show_render or md.type != "NODES" or not md.node_group:
+            continue
+        if md.node_group.name.startswith(LAYERS):
+            wanted = {"Viewport": "viewport", "Layer 1": "first", "Layer 2": "second"}
+        elif md.node_group.name.startswith("Duplicate Hair Curves"):
+            wanted = {"Viewport Amount": "viewport", "Amount": "amount"}
+        else:
+            continue
+        sockets = {wanted[i.name]: getattr(md.properties.inputs, i.identifier)
+                   for i in md.node_group.interface.items_tree
+                   if getattr(i, "in_out", "") == "INPUT" and i.name in wanted}
+        if len(sockets) == len(wanted):
+            yield md, sockets
+
+
+@contextmanager
+def _at_render_density(ob, guides=False):
+    """Evaluate one section at a time. Restore the preview even if reading the geometry fails."""
+    visibility, shares = [], []
+    try:
+        for i, md in enumerate(ob.modifiers):
+            show = md.show_render and (not guides or i == 0 or md.name == "Keep Out Of Head")
+            if md.show_viewport != show:
+                visibility.append((md, md.show_viewport))
+                md.show_viewport = show
+        if not guides:
+            for _md, inputs in _children(ob):
+                sock = inputs["viewport"]
+                if sock.value != 1.0:
+                    shares.append((sock, sock.value))
+                    sock.value = 1.0
+        if shares:
+            ob.update_tag()
+        yield bpy.context.evaluated_depsgraph_get()
+    finally:
+        for sock, share in shares:
+            sock.value = share
+        for md, show in visibility:
+            md.show_viewport = show
+        if shares:
+            ob.update_tag()
 
 
 def _render_strands(ob):
-    """Strands the object renders: guides x (1 + children), from the guides and its Duplicate modifier."""
-    dg = bpy.context.evaluated_depsgraph_get()
-    dup = _duplicates(ob)
-    if not dup:
+    """Count evaluated strands with all the children that reach the render."""
+    with _at_render_density(ob) as dg:
         return len(ob.evaluated_get(dg).data.curves)
-    md, ids = dup[0]
-    sock = getattr(md.properties.inputs, ids["Viewport Amount"])
-    va = sock.value
-    sock.value = 1.0  # counted at render density, then put back
-    ob.update_tag()
-    n = len(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.curves)
-    sock.value = va
-    ob.update_tag()
-    return n
+
+
+def _reduce_children(inputs, ratio):
+    """Keep first-layer streaks while there is room. Return the actual fraction after rounding."""
+    if "amount" in inputs:
+        amount = inputs["amount"]
+        before = 1 + amount.value
+        amount.value = max(0, round(before * ratio) - 1)
+        return (1 + amount.value) / before
+    first, second = inputs["first"], inputs["second"]
+    before = first.value * second.value
+    second.value = max(1, round(second.value * ratio))
+    first.value = min(first.value, max(1, round(before * ratio)))
+    return first.value * second.value / before
 
 
 def game_budget(objects, strands=GAME_STRANDS, widen=True):
-    """Fits live hair to a game's strand budget, non-destructively: each object's children (its
-    Duplicate modifier's Amount) are scaled down together so all of them render about `strands`
+    """Fits live hair to a game's strand budget, non-destructively: each object's children (Duplicate
+    or Strand Layers) are scaled down together so all of them render about `strands`
     strands, keeping their proportions. With `widen`, each strand gets wider by the square root of
     the cut (at most 2x) so the hair keeps its cover. Edit, bake and export as before. Measure the
     result with compare() (solid and detail) against the full hair: fewer strands, if too few, read
     as see-through or stringy. Returns (strands before, after)."""
     obs = [_ob(o) for o in (objects if isinstance(objects, (list, tuple)) else [objects])]
-    live = [o for o in obs if _duplicates(o)]
-    fixed = sum(_render_strands(o) for o in obs if o not in live)
-    before = fixed + sum(_render_strands(o) for o in live)
-    room = max(1, strands - fixed)
-    now = sum(_render_strands(o) for o in live)
-    ratio = min(1.0, room / max(1, now))
-    for ob in live:
-        md, ids = _duplicates(ob)[0]
-        amount = getattr(md.properties.inputs, ids["Amount"]).value
-        total = _render_strands(ob)
-        guides = total / (1 + amount)
-        new_amount = max(0, int(round((total * ratio) / max(1e-6, guides) - 1)))
-        getattr(md.properties.inputs, ids["Amount"]).value = new_amount
-        if widen and ratio < 1:
+    counts = {ob: _render_strands(ob) for ob in obs}
+    live = {ob: inputs for ob in counts for _md, inputs in _children(ob)}
+    before = sum(counts.values())
+    fixed = sum(n for ob, n in counts.items() if ob not in live)
+    ratio = min(1.0, max(0, strands - fixed) / max(1, before - fixed))
+    for ob, inputs in live.items():
+        if ratio == 1 or not counts[ob]:
+            continue
+        kept = _reduce_children(inputs, ratio)
+        if widen and kept < 1:
             for m in ob.modifiers:
                 if m.type == "NODES" and m.node_group and m.node_group.name.startswith("Set Hair Curve Profile"):
                     pid = {i.name: i.identifier for i in m.node_group.interface.items_tree if getattr(i, "in_out", "") == "INPUT"}
                     sock = getattr(m.properties.inputs, pid["Radius"])
                     base = ob.get("hs_radius", sock.value)
                     ob["hs_radius"] = base
-                    sock.value = base * min(2.0, (1 / ratio) ** 0.5)
+                    sock.value = min(base * 2, sock.value / kept ** 0.5)
         ob.update_tag()
     bpy.context.view_layer.update()
-    after = fixed + sum(_render_strands(o) for o in live)
+    after = before if ratio == 1 else fixed + sum(_render_strands(o) for o in live)
     print(f"GAME BUDGET {before} -> {after} strands (target {strands})")
     return before, after
 
@@ -4461,12 +4506,6 @@ def export_groom(objects, path, scale=100.0, frame=None, tolerance=0.0002, max_p
     vl = bpy.context.view_layer
     vl.update()  # an earlier export's removed temp object can linger as None until the view layer updates
     picked, active = [o for o in vl.objects if o is not None and o.select_get()], vl.objects.active
-    renders = {}
-    for ob in obs:  # export at render density: lift the viewport share for the evaluation
-        for md, ids in _duplicates(ob):
-            sock = getattr(md.properties.inputs, ids["Viewport Amount"])
-            renders[(ob.name, md.name)] = sock.value
-            sock.value = 1.0
     stats, temp = [], None
 
     def surf_of(ob):
@@ -4474,29 +4513,21 @@ def export_groom(objects, path, scale=100.0, frame=None, tolerance=0.0002, max_p
         return _ob(s) if s is not None else None
 
     try:
-        dg = bpy.context.evaluated_depsgraph_get()
         sizes, flat, rads, uvs, gid, guide, mats, guide_parts = [], [], [], [], [], [], [], []
         for g, (key, members) in enumerate(groups.items()):
             n0, p0 = len(sizes), sum(sizes)
             for ob, _name in members:
-                s, f, r, u = _curves_of(ob, dg, scale, tolerance, max_points, surf_of(ob))
+                with _at_render_density(ob) as dg:
+                    s, f, r, u = _curves_of(ob, dg, scale, tolerance, max_points, surf_of(ob))
                 sizes += s
                 flat += f
                 rads += r
                 uvs += u
                 gid += [g] * len(s)
                 guide += [0] * len(s)
-                if guides and ob.modifiers and ob.modifiers[0].name == "Shapes to Hair" and _duplicates(ob):
-                    # the guides alone: everything after the conversion switched off for a moment
-                    shown = [(m, m.show_viewport) for m in ob.modifiers[1:]]
-                    for m, _v in shown:
-                        if m.name != "Keep Out Of Head":
-                            m.show_viewport = False
-                    dg.update()
-                    s, f, _r, u = _curves_of(ob, dg, scale, tolerance, max_points, surf_of(ob))
-                    for m, v in shown:
-                        m.show_viewport = v
-                    dg.update()
+                if guides and ob.modifiers and ob.modifiers[0].name == "Shapes to Hair" and any(_children(ob)):
+                    with _at_render_density(ob, guides=True) as dg:
+                        s, f, _r, u = _curves_of(ob, dg, scale, tolerance, max_points, surf_of(ob))
                     guide_parts.append((g, s, f, u))
                 for mat in ob.data.materials:
                     if mat and mat not in mats:
@@ -4551,10 +4582,6 @@ def export_groom(objects, path, scale=100.0, frame=None, tolerance=0.0002, max_p
             data = temp.data
             bpy.data.objects.remove(temp)
             bpy.data.hair_curves.remove(data)
-        for ob in obs:
-            for md, ids in _duplicates(ob):
-                if (ob.name, md.name) in renders:
-                    getattr(md.properties.inputs, ids["Viewport Amount"]).value = renders[(ob.name, md.name)]
         for o in picked:
             o.select_set(True)
         vl.objects.active = active
@@ -4566,7 +4593,7 @@ def export_groom(objects, path, scale=100.0, frame=None, tolerance=0.0002, max_p
         print(f"  group {g} ({key}): {n} strands, {ng} guides, {p} points, at most {most} on one; {', '.join(members)}")
     if strands > GAME_STRANDS * 1.2:
         print(f"  Over a game budget: Epic's MetaHuman head hair is {GAME_STRANDS} strands at LOD0. game_budget() cuts it.")
-    return {"path": path, "groups": len(stats), "strands": strands, "points": points,
+    return {"path": path, "groups": len(stats), "strands": strands, "guides": sum(s[3] for s in stats), "points": points,
             "group_names": {g: key for g, key, *_r in stats}}
 
 

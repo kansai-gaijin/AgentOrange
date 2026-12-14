@@ -986,9 +986,14 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
 
 - **Nothing is lost:** each bake keeps its source, hidden. `hs.unbake(b)` removes the bake and shows the
   source again, so you can change the locks or the guides and bake again.
+- **Count at render density.** Keep a low viewport share while working. Baking and Alembic export use
+  the full count for both Duplicate and Strand Layers. At a 12.5% preview, a 3 × 8 layered lock with
+  11 guides shows 33 strands but bakes 264. Export with `guides=True` includes the 11 guides separately.
 - **Cut-scenes in Blender:** `hs.follow(b)` makes baked hair follow the head as it deforms (armature, shape
   keys). Tested: a 1 cm lift of the head moved the roots by exactly 1 cm.
 - **Fit the game budget first:** `hs.game_budget(hair_objects, 50000)`.
+  - With Strand Layers the budget cuts Layer 2 first to preserve the coloured streaks. Only a tighter
+    budget cuts Layer 1. Each guide keeps at least one strand, and baked strands take a fixed share.
   - It cuts every object's children together, keeping their proportions, to about 50,000 strands
     rendered: Epic's MetaHuman head hair at LOD0 (25,000 at LOD1).
   - It widens the strands a little so the hair keeps its cover.
