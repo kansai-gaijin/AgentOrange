@@ -204,9 +204,11 @@ ornaments):
   A loop that ends where a triangle merges its column into the next one can't be joined: curves under
   40 % of their group's median length are left out (Leave Out Stubs), or they fold the walls between
   their full-length neighbours. Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet.
-  Roots closer than 1 mm (a lock narrowing to a point at the top) are merged (Merge Roots): Convert welds
-  them, the wall between them loses its root edge and grows no hair, and the lock comes out as a comb
-  of tufts.
+  **Merge Roots** defaults to zero (1.2.71). Leave it there for a tight fan that opens into a wide
+  fringe. Convert preserves the columns of a single open strip or closed ring down to coincident
+  boundaries. It checks loop numbers when marking roots so a fold near the first row grows hair only
+  once. For a plain strip with distinct roots, the root edge count should equal the sum of its walls'
+  Segments. Truly coincident roots still need a little separation to grow hair between them.
   A hair mesh modelled on another head (a generated bust, a base mesh) doesn't sit on yours: name that
   head in **Fit From Head**. The add-on measures how far each spot of that head's skin is from yours and
   moves every point by a smooth blend of the nearby offsets (2 cm radius), so neighbouring curves move

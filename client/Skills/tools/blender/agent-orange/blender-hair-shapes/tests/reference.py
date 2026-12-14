@@ -81,7 +81,32 @@ def test_trace():
     assert len(stroke.anchors) == len(rays)
 
 
+def test_narrow_roots():
+    """Retain a fan's closely spaced, distinct columns through conversion."""
+    import math
+    with shapes.batch():
+        for closed in (False, True):
+            group = shapes.group("Ring" if closed else "Fan")
+            curves = []
+            for i in range(7):
+                angle = math.tau * i / 7
+                x, y = (math.cos(angle), math.sin(angle)) if closed else (i - 3, 0)
+                line = [(x * width, y * width, 1 + h) for h, width in
+                        [(0, .0006), (.14, .012), (.27, .035), (.44, .065)]]
+                curves.append(shapes.curve(group, line))
+            shapes.walls(curves, closed=closed, segs=6, bulge=0)
+    meshes = shapes.convert(groups=['Fan', 'Ring'])
+    assert len(meshes) == 2
+    for ob in meshes:
+        segments = (7 if ob.get('hairmesh_group') == 'Ring' else 6) * 6
+        assert ob['hs_roots'] == segments, (ob.name, ob['hs_roots'])
+        me = ob.data
+        assert all(len(f.vertices) == 4 for f in me.polygons)
+        assert sum(v.value == 1 for v in me.attributes['hs_row'].data) == segments + (ob['hairmesh_group'] == 'Fan')
+
+
 if __name__ == "__main__":
     test_fit()
     test_trace()
+    test_narrow_roots()
     print("Reference checks passed")

@@ -330,8 +330,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                          description="Anchors per curve, evenly along it (0: the spline's own points)")
     stubs: FloatProperty(name='Leave Out Stubs', default=0.4, min=0.0, max=1.0, subtype='FACTOR',
                          description="After the joins, a curve shorter than this share of its group's median length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours (0: keep every curve)")
-    merge_roots: FloatProperty(name='Merge Roots', default=0.001, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
-                               description="A curve whose root lies this close to its neighbour's is left out: Convert welds such roots into one point, the wall between them has no root edge and grows no hair (a comb of tufts). Its two walls become one with a real root (0: keep every curve)")
+    merge_roots: FloatProperty(name='Merge Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
+                               description="Leave out interior curves whose roots are closer than this to a neighbour. Use for duplicate roots in imported loops. Zero keeps every root")
     fit_from: StringProperty(name='Fit From Head', default='',
                              description="The head the curves were made on (a hair mesh's own bust): each point moves onto the project's head at the same height over the skin. Empty: the points stay where they are")
     root_end: EnumProperty(name='Root End', default='AUTO',
@@ -418,7 +418,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             g = G.createGroup(P, None, ob.name)
             cs = []
             order = order_across(lines)
-            if self.merge_roots > 0:                                # roots the converter would weld into one point
+            if self.merge_roots > 0:
                 kept = [order[0]]
                 for i in order[1:]:
                     if (lines[i][0] - lines[kept[-1]][0]).length < self.merge_roots and i != order[-1]:

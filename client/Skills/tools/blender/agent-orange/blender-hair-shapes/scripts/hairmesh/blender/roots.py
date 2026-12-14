@@ -114,11 +114,18 @@ def mark(me, root, P, m):
     E = np.empty(len(me.edges) * 2, dtype=np.int64)
     me.edges.foreach_get('vertices', E)
     E = E.reshape(-1, 2)
+    try:
+        r = row_index(root, P, m, V) if rows else None
+    except Exception as e:                                          # (the strands fall back to hops from the root)
+        print(f'Hair from Shapes: no loops for {m.name!r}: {e!r}')
+        r = None
     on = np.zeros(len(me.edges), dtype=np.float32)
     if rows:
         lengths = np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1)
         tol = 0.25 * float(np.median(lengths))                      # well under a loop step: the second loop stays off
         near = _dist_to_rows(V, rows) < tol
+        if r is not None:                                           # a folded or tightly spaced next loop can also lie within tol
+            near &= r < 0.5
         on[near[E[:, 0]] & near[E[:, 1]]] = 1.0
     a = me.attributes.get(ATTR)
     if a is None or a.domain != 'EDGE' or a.data_type != 'FLOAT':
@@ -126,11 +133,6 @@ def mark(me, root, P, m):
             me.attributes.remove(a)
         a = me.attributes.new(ATTR, 'FLOAT', 'EDGE')
     a.data.foreach_set('value', on)
-    try:
-        r = row_index(root, P, m, V) if rows else None
-    except Exception as e:                                          # (the strands fall back to hops from the root)
-        print(f'Hair from Shapes: no loops for {m.name!r}: {e!r}')
-        r = None
     b = me.attributes.get(ROW)
     if b is not None and (r is None or b.domain != 'POINT' or b.data_type != 'FLOAT'):
         me.attributes.remove(b)

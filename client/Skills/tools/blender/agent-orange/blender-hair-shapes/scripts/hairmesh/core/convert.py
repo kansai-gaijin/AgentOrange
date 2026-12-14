@@ -895,15 +895,40 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None):
     return M.MeshData(pos=pos, faces=nf)
 
 
+def _simple_strip(walls):
+    """A single chain or ring already has matching wall boundaries. There are no junction seams to find."""
+    neighbours = {}
+    for s in walls:
+        if s.p.get('jfade') is not None:
+            return False
+        neighbours.setdefault(s.a, []).append(s.b)
+        neighbours.setdefault(s.b, []).append(s.a)
+    if not walls or any(len(ns) > 2 for ns in neighbours.values()):
+        return False
+    # lockGroups can also join disconnected chains through tail mates.
+    seen = set()
+    stack = [walls[0].a]
+    while stack:
+        i = stack.pop()
+        if i not in seen:
+            seen.add(i)
+            stack.extend(neighbours[i])
+    return len(seen) == len(neighbours)
+
+
 # Every lock is welded within itself (its walls, its tip). Neighbouring locks are not stitched — they get matching
 # loops instead. Exception ("Merge shared trunks"): where locks run along welded curves, their geometry coincides.
 def buildGroupMesh(P, surfs, T, dbg=None):
     # port of buildGroupMesh (hair-modeler.clean.html:13769); T must come from buildRowTables (computed once per
     # project, where the original recomputes it per call — same table)
     parts = []; grids = []; lockCurves = []
-    for walls in lockGroups(P, wallsOf(surfs)):
+    locks = lockGroups(P, wallsOf(surfs))
+    strip = len(locks) == 1 and _simple_strip(locks[0])
+    for walls in locks:
         CP = convOf(P, P.items.get(walls[0].a) or walls[0]); hL = levelH_of(P, CP)
-        g = lockGrid(P, walls, T); eps = hL * 0.04
+        # At a narrow root, adjacent columns can be much closer than a step along the hair.
+        # Weld only coincident boundaries and tips on a continuous strip.
+        g = lockGrid(P, walls, T); eps = hL * (1e-5 if strip else 0.04)
         if g and CP.get('tipMode') == 'gradual':
             g = taperTip(g)
         cap = capOf(P, walls[0]) if g else None                      # Cap modifier of the group: open ends closed
@@ -921,7 +946,7 @@ def buildGroupMesh(P, surfs, T, dbg=None):
     else:
         out = concatMeshes(parts)
     opts = dbg.get('mergeOpts', {}) if dbg is not None else {}
-    if opts.get('sew') is not False:                                # seams along shared anchors; slivers; seams again
+    if not strip and opts.get('sew') is not False:                  # seams along shared anchors; slivers; seams again
         h = levelH_of(P, CP)
         out = sewAnchorSeams(out, h, dbg)
         for _pass in range(2):
