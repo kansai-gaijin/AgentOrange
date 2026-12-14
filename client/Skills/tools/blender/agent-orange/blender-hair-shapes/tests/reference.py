@@ -60,6 +60,13 @@ def test_trace():
     else:
         raise AssertionError("A missed sample was dropped")
     _, get = shapes._mods()
+    pick = get('blender.pick')
+    parent = bpy.data.objects.new("Reference frame", None)
+    parent.location = (1., 2., 3.)
+    ref.parent = parent
+    ref.matrix_parent_inverse = Matrix.Translation((-1., 0., 0.))
+    # Neither of the new parent transforms has been evaluated by Blender.
+    assert (pick.reference_matrix(ref).translation - Vector((0., 2., 3.2))).length < 1e-5
     _, project = shapes._current()
     vectors = [get('core.vec3').V3(*p) for p in pts]
     stroke = get('core.freehand').strokeCurve(project, vectors, keep_all=True)

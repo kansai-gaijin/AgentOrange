@@ -128,9 +128,11 @@ def fit_reference(mesh, source, target, name=None):
     rms = np.sqrt(((x @ linear.T - y) ** 2).sum() / len(p))
     move = Matrix(linear.tolist()).to_4x4()
     move.translation = Vector(b - linear @ a)
+    _, get = _mods()
+    transform = move @ get("blender.pick").reference_matrix(mesh)
     fitted = bpy.data.objects.new(name or f"Fitted {mesh.name}", mesh.data)
     bpy.context.scene.collection.objects.link(fitted)
-    fitted.matrix_world = move @ mesh.matrix_world
+    fitted.matrix_world = transform
     fitted.hide_render = True
     fitted.hide_set(True)
     return fitted, {"scale": scale, "rms_mm": float(rms * 1000)}

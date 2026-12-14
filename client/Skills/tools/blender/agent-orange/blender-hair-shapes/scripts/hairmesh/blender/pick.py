@@ -939,6 +939,17 @@ def reference_bvh(ob):
     return tree
 
 
+def reference_matrix(ob):
+    """A static sculpt can be in a disabled collection. After reopening the file Blender hasn't evaluated its
+    world matrix (identity even for a moved, rotated and scaled object). Its saved local transform is available.
+    Leave constraints, animation and non-object parenting to the dependency graph."""
+    if ob.constraints or ob.animation_data or ob.parent_type != 'OBJECT':
+        return ob.matrix_world
+    if ob.parent is None:
+        return ob.matrix_basis
+    return reference_matrix(ob.parent) @ ob.matrix_parent_inverse @ ob.matrix_basis
+
+
 def reference_hit(root, ob, ray):
     """Project On Reference: the reference mesh's surface under the model-space ray: the point in the model's space, or
     None. Both sides of its faces count (a generated mesh's normals may point either way); which way is into the hair
@@ -951,7 +962,7 @@ def reference_hit(root, ob, ray):
         tree = reference_bvh(ob)
     except ReferenceError:
         return None
-    M = ob.matrix_world.inverted() @ root.matrix_world              # (the model's space, in Blender's axes -> the object's)
+    M = reference_matrix(ob).inverted() @ root.matrix_world         # (the model's space, in Blender's axes -> the object's)
     o = M @ Vector(to_blender(ray.origin)); d = (M.to_3x3() @ Vector(to_blender(ray.direction))).normalized()
     loc, _nrm, _i, _dist = tree.ray_cast(o + d * bvh_lead(tree, o), d)   # (1.2.31: from near the mesh, not 500 m away)
     if loc is None:

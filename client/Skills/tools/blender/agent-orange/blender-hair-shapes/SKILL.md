@@ -538,6 +538,9 @@ only adds the root of each converted lock and the strands.
       the head's hair and the bun at that height, a flap that shows from behind (hair 3 cm thick: 12 %
       bridged it, 10 % passed under).
     - The reference can stay hidden while you draw (its eye off), so the curves show over the picture.
+      A static reference can also live in a disabled collection. Blender may leave its world matrix
+      at identity when the file reopens. Since 1.2.69 projection uses the saved object transforms
+      in that case. Keep animated or constrained references evaluated.
     - Draw each section on the reference, about 1 % deep (3.6 mm on a life-size head), and give its strands
       Volume (Combed has it): they fill the hair's thickness down to the head. Draw a layer under it on the
       Head only where the hair underneath flows another way.
