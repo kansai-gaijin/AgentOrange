@@ -4361,6 +4361,36 @@ def _render_strands(ob):
         return len(ob.evaluated_get(dg).data.curves)
 
 
+def _layer_guide_counts(live):
+    """Count guides together for ordinary Strand Layers stacks. Never infer a count after a filter."""
+    preserve = {CLUMP_MAP, VOLUME, THIN, FADE, KEEP_OUT, "Clump Hair Curves", "Trim Hair Curves",
+                "Frizz Hair Curves", "Hair Curves Noise", "Curl Hair Curves", "Set Hair Curve Profile"}
+    hidden, fast = [], []
+    try:
+        for ob, inputs in live.items():
+            if "second" not in inputs:
+                continue
+            stack = [m for m in ob.modifiers if m.show_render]
+            if not stack or stack[0].name != "Shapes to Hair" or not stack[0].show_viewport:
+                continue
+            if len(stack) < 2 or stack[1] != next(_children(ob))[0]:
+                continue
+            if any(m.type != "NODES" or not m.node_group or m.node_group.name not in preserve for m in stack[2:]):
+                continue
+            fast.append(ob)
+            for md in ob.modifiers:
+                if md != stack[0] and md.show_viewport:
+                    hidden.append(md)
+                    md.show_viewport = False
+        if not fast:
+            return {}
+        dg = bpy.context.evaluated_depsgraph_get()
+        return {ob: len(ob.evaluated_get(dg).data.curves) for ob in fast}
+    finally:
+        for md in hidden:
+            md.show_viewport = True
+
+
 def _reduce_children(inputs, ratio):
     """Keep first-layer streaks while there is room. Return the actual fraction after rounding."""
     if "amount" in inputs:
@@ -4383,8 +4413,15 @@ def game_budget(objects, strands=GAME_STRANDS, widen=True):
     result with compare() (solid and detail) against the full hair: fewer strands, if too few, read
     as see-through or stringy. Returns (strands before, after)."""
     obs = [_ob(o) for o in (objects if isinstance(objects, (list, tuple)) else [objects])]
-    counts = {ob: _render_strands(ob) for ob in obs}
-    live = {ob: inputs for ob in counts for _md, inputs in _children(ob)}
+    live = {ob: inputs for ob in obs for _md, inputs in _children(ob)}
+    guides = _layer_guide_counts(live)
+
+    def count(ob):
+        if ob in guides:
+            return guides[ob] * live[ob]["first"].value * live[ob]["second"].value
+        return _render_strands(ob)
+
+    counts = {ob: count(ob) for ob in obs}
     before = sum(counts.values())
     fixed = sum(n for ob, n in counts.items() if ob not in live)
     ratio = min(1.0, max(0, strands - fixed) / max(1, before - fixed))
@@ -4402,7 +4439,7 @@ def game_budget(objects, strands=GAME_STRANDS, widen=True):
                     sock.value = min(base * 2, sock.value / kept ** 0.5)
         ob.update_tag()
     bpy.context.view_layer.update()
-    after = before if ratio == 1 else fixed + sum(_render_strands(o) for o in live)
+    after = before if ratio == 1 else fixed + sum(count(o) for o in live)
     print(f"GAME BUDGET {before} -> {after} strands (target {strands})")
     return before, after
 

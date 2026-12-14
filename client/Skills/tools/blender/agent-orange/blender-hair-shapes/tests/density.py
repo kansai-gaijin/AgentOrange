@@ -76,8 +76,23 @@ def test_mixed():
     assert hs.unbake(guides) == a
 
 
+def test_filtered():
+    regular, filtered = make("Layered"), make("Layered")
+    hs._modifier(filtered, hs.keep_share_group(), {"Share": 0.4, "Seed": 3})
+    live = {ob: next(hs._children(ob))[1] for ob in (regular, filtered)}
+    visibility = [m.show_viewport for m in regular.modifiers]
+    assert hs._layer_guide_counts(live) == {regular: 11}
+    assert visibility == [m.show_viewport for m in regular.modifiers]
+    original = hs._render_strands(filtered)
+    assert 0 < original < 264
+    before, after = hs.game_budget([regular, filtered], (264 + original) // 2)
+    assert before == 264 + original
+    assert after == hs._render_strands(regular) + hs._render_strands(filtered)
+
+
 hs.lock("Lock", [(0, 0, 0), (0, 0.003, -0.05), (0, 0, -0.1)])
 for kind in ("Duplicate", "Layered", "Switched"):
     test_counts(kind)
 test_mixed()
+test_filtered()
 print("Render-density checks passed")

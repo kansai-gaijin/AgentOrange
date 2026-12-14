@@ -999,6 +999,9 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
 - **Fit the game budget first:** `hs.game_budget(hair_objects, 50000)`.
   - With Strand Layers the budget cuts Layer 2 first to preserve the coloured streaks. Only a tighter
     budget cuts Layer 1. Each guide keeps at least one strand, and baked strands take a fixed share.
+  - Ordinary layered sections are counted together from their guides and both copy counts. Clear Of,
+    Keep Share and custom modifiers can remove strands, so those sections still get a full count
+    at render density. Keep the viewport share low while setting a budget.
   - It cuts every object's children together, keeping their proportions, to about 50,000 strands
     rendered: Epic's MetaHuman head hair at LOD0 (25,000 at LOD1).
   - It widens the strands a little so the hair keeps its cover.
