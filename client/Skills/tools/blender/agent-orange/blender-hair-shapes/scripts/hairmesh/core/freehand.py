@@ -248,6 +248,28 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
     return p
 
 
+def limitDepthSlope(pts, directions, gaps, slope):
+    """Keep a stroke on the near lock at an occlusion. Limit recession from each neighbour
+    by the distance across the view. Two passes also cover a run of hits on a far surface."""
+    if not slope:
+        return pts
+    out = list(pts)
+    for step in (1, -1):
+        for i in (range(1, len(out)) if step == 1 else range(len(out) - 2, -1, -1)):
+            j = i - step
+            if gaps[i] is None or gaps[j] is None:
+                continue
+            d = directions[i]
+            if d.dot(directions[j]) < .98:
+                continue
+            delta = out[i].clone().sub(out[j])
+            depth = delta.dot(d)
+            limit = slope * delta.addScaledVector(d, -depth).length()
+            if depth > limit:
+                out[i] = out[i].clone().addScaledVector(d, limit - depth)
+    return out
+
+
 def smoothDepth(pts, directions, gaps, passes):
     """Fair the depth of a projected stroke while keeping every point on its own viewing ray.
     Endpoints, breaks in projection and turns to a different view stay fixed. Weight neighbours by

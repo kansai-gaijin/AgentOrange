@@ -139,17 +139,20 @@ def fit_reference(mesh, source, target, name=None):
 
 
 def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., cap=None, through=0., smooth_depth=0,
-                   clearance=0.):
+                   clearance=0., depth_slope=0.):
     """Freehand > Project On Reference with Keep All, in world units. Each (origin, direction) ray must hit.
     The rays can change direction through a turn, for instance round the back of the head. Return world points
     for curve(). A miss is reported by index, never silently replaced by a point on the view plane.
     through is a fraction from the nearest (0) to the farthest (1) hit along each ray. smooth_depth eases
     jumps along those rays before Depth and Root Rise, without dropping points or moving the ends.
-    clearance keeps a hanging lock this far in front of the visible head or bust along the rays."""
+    clearance keeps a hanging lock this far in front of the visible head or bust along the rays.
+    depth_slope limits recession per unit across the view before smoothing, including at the ends."""
     if not 0. <= through <= 1.:
         raise ValueError("Through Reference must be between 0 and 1")
     if not isinstance(smooth_depth, int) or not 0 <= smooth_depth <= 64:
         raise ValueError("Smooth Depth must be an integer from 0 to 64")
+    if not 0. <= depth_slope <= 100.:
+        raise ValueError("Depth Slope must be between 0 and 100")
     if clearance < 0. or (clearance and max_height > 0.):
         raise ValueError("View Clearance needs a nonnegative distance and Max Height off")
     _pkg, get = _mods()
@@ -182,7 +185,7 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
         directions.append(direction)
         normals.append(normal)
         gaps.append(under(p)[1])
-    draw.adjust_reference(P, points, normals, gaps, directions, under, smooth_depth, ceiling, clearance / unit)
+    draw.adjust_reference(P, points, normals, gaps, directions, under, smooth_depth, ceiling, clearance / unit, depth_slope)
     freehand = get("core.freehand")
     if not points or not freehand.isLine(points):
         raise ValueError("Trace at least two distinct points")

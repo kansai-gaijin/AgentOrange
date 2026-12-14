@@ -145,6 +145,10 @@ def test_smooth_depth():
     assert fair(points, ds, [1., 1., None, 1., 1.], 3) == points
     ds[2] = V(1., 0., 0.)
     assert fair(points, ds, [1.] * 5, 3) == points
+    limit = get("core.freehand").limitDepthSlope
+    assert limit(points, ds, [1.] * 5, 2.) == points
+    ds[2] = ds[1]
+    assert limit(points, ds, [1., 1., None, 1., 1.], 2.) == points
 
 
 def test_view_clearance():
@@ -188,6 +192,22 @@ def test_view_clearance():
     assert moved[2].z > moved[3].z > moved[4].z and moved[-1] == raw[-1]
     assert all(a.xy == b.xy for a, b in zip(raw, moved))
 
+    # Keep the projected path across a depth discontinuity, even when the last hit is on the far side.
+    limited = shapes.reference_path(step, rays[:-1], depth_slope=1.)
+    assert len(limited) == 4 and all(a.xy == b.xy for a, b in zip(raw, limited))
+    assert all(abs(v.z - z) < 1e-5 for v, z in zip(limited, [.9, .9, .88, .77]))
+    reverse = shapes.reference_path(step, reversed(rays[:-1]), depth_slope=1.)
+    assert all((a - b).length < 1e-5 for a, b in zip(limited, reversed(reverse)))
+    smooth = shapes.reference_path(step, rays[:-1], depth_slope=1., smooth_depth=4)
+    assert smooth[-1] == limited[-1] and smooth[0] == limited[0]
+    for value in (-1., 101., float('nan')):
+        try:
+            shapes.reference_path(step, rays, depth_slope=value)
+        except ValueError as e:
+            assert 'Depth Slope' in str(e)
+        else:
+            raise AssertionError("Accepted invalid slope")
+
     # Looking into an opening, the far wall faces away. Stay level with the near lip.
     from mathutils.bvhtree import BVHTree
     _, get = shapes._mods()
@@ -198,6 +218,14 @@ def test_view_clearance():
     direction = Vector((0., 0., -1.))
     assert abs(distance(bvh, Vector((.05, 0., 4.)), direction, 4., .03) - 3.) < 1e-5
     assert abs(distance(bvh, Vector((.8, 0., 4.)), direction, 4., .03) - 5.) < 1e-5
+    # A point outside the silhouette can have a negative nearest-face gap at an open rim.
+    # Once the ray is clear, lifting it should move only by the requested depth.
+    V = get("core.vec3").V3
+    _, project = shapes._current()
+    pts, ns, gaps = [V(1.2, 0., .4)], [V(1., 0., 0.)], [-.2]
+    under = lambda p: (V(1., 0., 0.), -.2)
+    get("blender.ops_draw").adjust_reference(project, pts, ns, gaps, [V(0., 0., -1.)], under, 0, 0., .03)
+    assert gaps == [.2] and ns[0].x == -1.
 
 
 def test_narrow_roots():

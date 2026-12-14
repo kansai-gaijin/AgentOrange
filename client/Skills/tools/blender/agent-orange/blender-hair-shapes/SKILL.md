@@ -553,6 +553,12 @@ only adds the root of each converted lock and the strands.
         Through Reference at 0%. A sheet with only one surface gives the same stroke at every setting.
       - In code use `S.reference_path(mesh, rays, through=0.5)` for the middle. The fraction runs
         from 0 to 1. All samples are kept.
+    - **Depth Slope** (1.2.79) helps when the cursor goes just past the silhouette of a lock
+      and lands on the other side of the model. At 1, a step of 2 mm across the view can go at
+      most 2 mm farther away. It works from both ends before smoothing and can bring a stray
+      endpoint forward. Zero leaves depth unrestricted. In code try
+      `S.reference_path(mesh, rays, depth_slope=1., smooth_depth=4)`. Check from the side.
+      Raise the slope or leave it off where a lock really turns away from the viewer.
     - **Smooth Depth** (1.2.73) eases jumps between ridges of a sculpt. Check a long lock from
       the side after tracing from the front. A stroke that looks smooth from the front can have a
       sharp fold in profile where it crossed a groove. Try 4–8 passes, or
@@ -567,6 +573,8 @@ only adds the root of each converted lock and the strands.
       Use a view where the lock belongs in front of everything it crosses. Keep this off under a
       tie or on a part. Check from below for strands slipping under an open rim. Keep Out Of Head
       only handles small intrusions and cannot decide which side of a shoulder the lock belongs on.
+      - As of 1.2.79, applying Depth to a cleared stroke beyond an open rim keeps the stroke
+        on the visible side even if the nearest triangle faces away.
       - When the reference disappears behind an open edge, keep tracing the turn past that edge.
         Since 1.2.76 the transition follows the stroke's distance across the view. A sudden jump in
         depth no longer uses up the transition while the cursor has barely moved. When the first

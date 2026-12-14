@@ -459,10 +459,10 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         pts = self.stroke.pts; normals = self.stroke.normals
         gaps = self.stroke.gaps if getattr(self, 'gap', None) is not None else None
         hm = context.scene.hairmesh
-        if gaps is not None and (hm.draw_smooth_depth or hm.draw_clearance):
+        if gaps is not None and (hm.draw_depth_slope or hm.draw_smooth_depth or hm.draw_clearance):
             clearance = 0.0 if hm.draw_max_height > 0 else self.P.S.scale * hm.draw_clearance / 100
             adjust_reference(self.P, pts, normals, gaps, self.stroke.directions, reference_base(hm, self.root, self.P),
-                             hm.draw_smooth_depth, ceiling_of(hm, self.P), clearance)
+                             hm.draw_smooth_depth, ceiling_of(hm, self.P), clearance, hm.draw_depth_slope)
         self._stroke_clear(context)
         return self._stroke_curve(context, pts, normals, gaps)
 
@@ -759,18 +759,23 @@ def clear_reference(P, points, directions, gaps, clearance):
     return [p.clone().addScaledVector(d, -s) if s else p for p, d, s in zip(points, directions, offsets)]
 
 
-def adjust_reference(P, points, normals, gaps, directions, under, passes, ceiling, clearance):
+def adjust_reference(P, points, normals, gaps, directions, under, passes, ceiling, clearance, depth_slope=0.):
     """Recheck the surface under moved points before applying Depth and Root Rise. Respect Max Height."""
-    if not (passes or clearance) or under is None:
+    if not (passes or clearance or depth_slope) or under is None:
         return
-    moved = freehand.smoothDepth(points, directions, gaps, passes)
+    moved = freehand.limitDepthSlope(points, directions, gaps, depth_slope)
+    moved = freehand.smoothDepth(moved, directions, gaps, passes)
     if clearance:
         moved = clear_reference(P, moved, directions, gaps, clearance)
     for i, p in enumerate(moved):
-        if p is points[i]:
+        if gaps[i] is None or (p is points[i] and not (clearance and gaps[i] < 0)):
             continue
         u = under(p)
         if u is not None and (ceiling <= 0 or u[1] <= ceiling):
+            # A cleared ray puts p outside the visible head. Beyond an open rim the closest
+            # face may look away, giving a negative gap and snapping Depth back onto the rim.
+            if clearance and u[1] < 0:
+                u = (u[0].clone().negate(), -u[1])
             points[i], normals[i], gaps[i] = p, u[0], u[1]
 
 
@@ -905,6 +910,7 @@ def draw_tool_rows(context, P, room):
         if ref:
             rows += [[field('Reference', ('prop', 'draw_reference', ''))]]
             rows.append([field('Through Reference', ('prop', 'draw_through', ''))])
+            rows.append([field('Depth Slope', ('prop', 'draw_depth_slope', ''))])
             rows.append([field('Smooth Depth', ('prop', 'draw_smooth_depth', ''))])
             if getattr(context.scene, 'hs_cap', None) is not None:
                 rows.append([field('Measure from Cap', ('prop', 'draw_from_cap', ''))])

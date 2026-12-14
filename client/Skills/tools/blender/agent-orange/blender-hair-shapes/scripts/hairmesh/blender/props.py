@@ -669,6 +669,8 @@ class HairMeshSceneProps(PropertyGroup):
                                     poll=lambda _self, ob: ob.type == 'MESH', update=_warm_reference)
     draw_through: FloatProperty(name='Through Reference', default=0.0, min=0.0, max=100.0, precision=1, subtype='PERCENTAGE',
                                 description='Place the stroke between the first and last surfaces under the cursor, before Depth. 0% follows the front, 50% the middle and 100% the back. Use a view where the lock is clear of the head and other locks')
+    draw_depth_slope: FloatProperty(name='Depth Slope', default=0., min=0., soft_max=3., max=100., precision=2,
+                                   description='Limit how far an adjacent hit can recede per unit across the view, including the two ends. Try 1 when a stroke slips onto a different lock behind it. Zero leaves the depth unrestricted')
     draw_smooth_depth: IntProperty(name='Smooth Depth', default=0, min=0, soft_max=12, max=64,
                                    description='Passes to ease sudden changes in the distance to the viewer when tracing a ridged mesh. Keeps every sample on its viewing ray and pins both ends. Check the result from the side')
     draw_clearance: FloatProperty(name='View Clearance', default=0., min=0., max=100., soft_max=5., precision=2, subtype='PERCENTAGE',
