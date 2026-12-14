@@ -1,0 +1,456 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Flow Lines (1.2.82): lines that follow the hair over a hair reference mesh (a sculpt or a generated model), traced
+from the way its painted streaks and sculpted grooves run (core/flowfield.py). They are the curves for Curves to Hair
+Shapes, so a reference without a retopo still gives its sections: no edge loops to pick, no strokes to draw.
+
+trace(mesh, ...) is the whole job, for code: the region (faces, a box, or all; only the outside, facing away from
+the head, if asked), the field, then lines seeded the way mesh-2-hair seeds its locks: first from the lowest point
+(the tip of the longest hanging lock), then always from the spot farthest from every line so far, until every part
+of the region lies within half the spacing of a line. Each seed is traced both ways along the field until it runs
+off the region, turns back sharply, or circles.
+HAIRMESH_OT_flow_curves wraps it as Object > Convert > Hair Flow Curves (or Mesh > Hair Flow Curves in Edit mode,
+for the selected faces), and makes a curve object of the lines."""
+import math
+
+import bpy
+import numpy as np
+from bpy.props import BoolProperty, FloatProperty, IntProperty
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+from ..core import flowfield as FF
+
+_TENSORS = {}                                                       # image tensors by (image name, size, sigma)
+_HAIR = {}                                                          # hair masks by (mesh name, vertex count, image name)
+
+
+def base_image(ob):
+    """the colour map of the mesh's first material: the image behind Base Color, else the first sRGB image"""
+    for slot in ob.material_slots:
+        m = slot.material
+        if not (m and m.use_nodes and m.node_tree):
+            continue
+        nodes = m.node_tree.nodes
+        for n in nodes:
+            if n.type == 'BSDF_PRINCIPLED':
+                s = n.inputs.get('Base Color')
+                if s and s.is_linked:
+                    src = s.links[0].from_node
+                    if src.type == 'TEX_IMAGE' and src.image:
+                        return src.image
+        for n in nodes:
+            if n.type == 'TEX_IMAGE' and n.image and n.image.colorspace_settings.name != 'Non-Color':
+                return n.image
+    return None
+
+
+def image_tensor(img, sigma=3.0):
+    key = (img.name, tuple(img.size), sigma)
+    if key not in _TENSORS:
+        w, h = img.size
+        px = np.empty(w * h * img.channels, np.float32)
+        img.pixels.foreach_get(px)
+        px = px.reshape(h, w, img.channels)
+        luma = px[..., 0] * 0.299 + px[..., 1] * 0.587 + px[..., 2] * 0.114 if img.channels >= 3 else px[..., 0]
+        _TENSORS.clear()                                            # one image at a time: they are 200 MB at 4k
+        _TENSORS[key] = FF.image_tensor(luma, sigma)
+    return _TENSORS[key]
+
+
+def _mesh_arrays(ob):
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = ob.evaluated_get(dg)
+    me = ev.to_mesh()
+    try:
+        me.calc_loop_triangles()
+        nv, nt = len(me.vertices), len(me.loop_triangles)
+        co = np.empty(nv * 3)
+        me.vertices.foreach_get('co', co)
+        vn = np.empty(nv * 3)
+        me.vertices.foreach_get('normal', vn)
+        tv = np.empty(nt * 3, np.int64)
+        me.loop_triangles.foreach_get('vertices', tv)
+        tl = np.empty(nt * 3, np.int64)
+        me.loop_triangles.foreach_get('loops', tl)
+        tp = np.empty(nt, np.int64)
+        me.loop_triangles.foreach_get('polygon_index', tp)
+        uv = None
+        if me.uv_layers.active:
+            u = np.empty(len(me.loops) * 2)
+            me.uv_layers.active.data.foreach_get('uv', u)
+            uv = u.reshape(-1, 2)
+        ps = np.zeros(len(me.polygons), bool)
+        me.polygons.foreach_get('select', ps)
+    finally:
+        ev.to_mesh_clear()
+    M = np.array(ob.matrix_world)
+    P = co.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+    Nm = np.array(ob.matrix_world.inverted().transposed().to_3x3())
+    N = vn.reshape(-1, 3) @ Nm.T
+    N /= np.maximum(np.linalg.norm(N, axis=1), 1e-12)[:, None]
+    return P, N, tv.reshape(-1, 3), tl.reshape(-1, 3), tp, uv, ps
+
+
+def _outside(P, N, T, head):
+    """triangles that face away from the head: the outside of the hair, not its underside"""
+    C = P[T].mean(1)
+    n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+    inv = head.matrix_world.inverted()
+    mw = head.matrix_world
+    keep = np.zeros(len(T), bool)
+    for k, c in enumerate(C):
+        ok, q, _hn, _i = head.closest_point_on_mesh(inv @ Vector(c))
+        if ok:
+            keep[k] = np.dot(n[k], c - np.array(mw @ q)) > 0
+    return keep
+
+
+def _sample(P, T, count, rng):
+    """count points spread over the triangles by area"""
+    a = np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1) * 0.5
+    k = rng.choice(len(T), count, p=a / a.sum())
+    r1, r2 = rng.random(count), rng.random(count)
+    s = np.sqrt(r1)
+    return (1 - s)[:, None] * P[T[k, 0]] + (s * (1 - r2))[:, None] * P[T[k, 1]] + (s * r2)[:, None] * P[T[k, 2]], a.sum()
+
+
+class Field:
+    """the axis field on the region, and steps along it on the surface"""
+
+    def __init__(self, P, T, A):
+        self.P, self.T, self.A = P, T, A
+        self.bvh = BVHTree.FromPolygons(P.tolist(), T.tolist(), all_triangles=True)
+
+    def at(self, p, d):
+        """the surface point nearest p, the axis there turned to agree with d, and the distance to it"""
+        loc, _n, i, dist = self.bvh.find_nearest(p)
+        if loc is None:
+            return None, None, None
+        t = self.T[i]
+        a, b, c = (Vector(self.P[j]) for j in t)
+        w = _bary(loc, a, b, c)
+        v = Vector((0.0, 0.0, 0.0))
+        for wk, j in zip(w, t):
+            x = Vector(self.A[j])
+            v += wk * (x if x.dot(d) >= 0 else -x)
+        n = (b - a).cross(c - a)
+        if n.length > 1e-12:
+            n.normalize()
+            v -= v.dot(n) * n
+        if v.length < 1e-9:
+            return loc, None, dist
+        return loc, v.normalized(), dist
+
+    def trace(self, seed, d0, h, max_turn, max_len):
+        """points from seed along d0 (RK2), until the line runs off the region, turns back or circles"""
+        cos_turn = math.cos(max_turn)
+        p, d = Vector(seed), Vector(d0)
+        pts = [p.copy()]
+        n = int(max_len / h)
+        for k in range(n):
+            _l, k1, _ = self.at(p, d)
+            if k1 is None:
+                break
+            _l, k2, _ = self.at(p + k1 * (h * 0.5), k1)
+            if k2 is None:
+                break
+            if k2.dot(d) < cos_turn and k:
+                break
+            target = p + k2 * h
+            q, _a, dist = self.at(target, k2)
+            if q is None or dist > 0.6 * h:                         # stepped off the region's edge
+                break
+            step = q - p
+            if step.length < 0.25 * h:
+                break
+            d = step.normalized()
+            p = q
+            pts.append(p.copy())
+            if len(pts) > 40 and (pts[-1] - pts[-41]).length < 8 * h:   # circling (a whorl, a bun's coil)
+                break
+        return pts
+
+
+def _bary(p, a, b, c):
+    v0, v1, v2 = b - a, c - a, p - a
+    d00, d01, d11 = v0.dot(v0), v0.dot(v1), v1.dot(v1)
+    d20, d21 = v2.dot(v0), v2.dot(v1)
+    den = d00 * d11 - d01 * d01
+    if abs(den) < 1e-20:
+        return (1 / 3, 1 / 3, 1 / 3)
+    v = (d11 * d20 - d01 * d21) / den
+    w = (d00 * d21 - d01 * d20) / den
+    v, w = max(0.0, v), max(0.0, w)
+    u = max(0.0, 1 - v - w)
+    s = u + v + w or 1.0
+    return (u / s, v / s, w / s)
+
+
+def _resample(pts, gap):
+    """anchors about `gap` apart along the line, ends kept"""
+    L = np.array([tuple(p) for p in pts])
+    seg = np.linalg.norm(np.diff(L, axis=0), axis=1)
+    s = np.concatenate(([0.0], np.cumsum(seg)))
+    n = max(3, int(round(s[-1] / gap)) + 1)
+    t = np.linspace(0, s[-1], n)
+    return [Vector(tuple(np.interp(t[i], s, L[:, k]) for k in range(3))) for i in range(n)]
+
+
+def _edges(T):
+    return np.unique(np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1), axis=0)
+
+
+def hair_mask(mesh, P, T, TL, UV, img):
+    """per vertex: hair (painted streaks) or not (skin), over the whole mesh, kept until the mesh changes"""
+    key = (mesh.name, len(P), len(T), img.name)
+    if key not in _HAIR:
+        _HAIR.clear()
+        _HAIR[key] = FF.hair_vertices(image_tensor(img), P, T, UV[TL], _edges(T))
+    return _HAIR[key]
+
+
+def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=None, hair_only=True, spacing=0.008,
+          step=0.002, texture=True, groove=0.5, smooth=4, max_turn=60.0, max_lines=300, min_length=0.01,
+          anchor_gap=0.01, seed=0):
+    """Lines along the hair of `mesh`, in world space, and a report.
+    faces: polygon indices of the region (or a vertex group name: its faces); box: ((x,y,z), (x,y,z)) world corners, faces
+    whose centre lies inside; selected: the mesh's selected faces; none of these: the whole mesh. outside: only faces
+    that face away from `head` (the outside of a sheet; leave it off for a lock, which needs every side).
+    spacing: how far apart the lines lie; step: the tracing step; texture: read the colour map's painted streaks;
+    groove: the weight of the sculpted grooves (0 off); max_turn: degrees one step may turn before a line stops;
+    min_length: shorter lines are left out; anchor_gap: the lines' points, about this far apart.
+    Returns (lines, info): lines a list of lists of world Vectors (unordered ends: Curves to Hair Shapes or
+    flow_group() set the roots), info a dict: lines, lengths_cm, covered (share of the region within spacing of a
+    line), texture (image name or None), faces, why (set when there are no lines)."""
+    info = {"lines": 0, "lengths_cm": [], "covered": 0.0, "texture": None, "faces": 0, "why": ""}
+    if mesh is None or mesh.type != 'MESH':
+        info["why"] = "not a mesh"
+        return [], info
+    P, N, T, TL, TP, UV, PS = _mesh_arrays(mesh)
+    keep = np.ones(len(T), bool)
+    if isinstance(faces, str):
+        vg = mesh.vertex_groups.get(faces)
+        if vg is None:
+            info["why"] = f"no vertex group {faces!r} on {mesh.name}"
+            return [], info
+        inv = np.zeros(len(P), bool)
+        for v in mesh.data.vertices:
+            for g in v.groups:
+                if g.group == vg.index and g.weight > 0:
+                    inv[v.index] = True
+        keep &= inv[T].all(1)
+    elif faces is not None:
+        fm = np.zeros(max(int(TP.max()) + 1, 1), bool)
+        fm[np.asarray(list(faces), np.int64)] = True
+        keep &= fm[TP]
+    if selected:
+        keep &= PS[TP]
+    if box is not None:
+        lo, hi = np.minimum(*map(np.asarray, box)), np.maximum(*map(np.asarray, box))
+        C = P[T].mean(1)
+        keep &= ((C >= lo) & (C <= hi)).all(1)
+    img = base_image(mesh) if (texture or hair_only) and UV is not None else None
+    if img is not None and img.size[0] == 0:
+        img = None
+    if hair_only and img is not None:
+        hm = hair_mask(mesh, P, T, TL, UV, img)
+        keep &= hm[T].all(1)
+        info["hair_only"] = True
+    if outside:
+        if head is None:
+            info["why"] = "outside needs the head"
+            return [], info
+        idx = np.nonzero(keep)[0]
+        keep[idx] = _outside(P, N, T[idx], head)
+    if not keep.any():
+        info["why"] = "the region has no faces"
+        return [], info
+    T, TL = T[keep], TL[keep]
+    info["faces"] = int(len(np.unique(TP[keep])))
+    used = np.unique(T)
+    remap = np.full(len(P), -1, np.int64)
+    remap[used] = np.arange(len(used))
+    P, N, T = P[used], N[used], remap[T]
+    E = _edges(T)
+    tex = None
+    if texture and img is not None:
+        J = image_tensor(img)
+        tex = FF.texture_tensors(J, P, T, UV[TL])
+        info["texture"] = img.name
+    A, _sure = FF.field(P, N, E, tex, groove, smooth)
+    fld = Field(P, T, A)
+    rng = np.random.default_rng(seed)
+    _S, area = _sample(P, T, 1, rng)
+    count = int(min(40000, max(2000, area / (spacing / 3) ** 2)))
+    S, _a = _sample(P, T, count, rng)
+    dist = np.full(len(S), np.inf)
+    lines, why_stop = [], ""
+    order_first = int(np.argmin(S[:, 2]))                           # the lowest point: a hanging tip
+    max_len = 2.0
+    for _ in range(max_lines):
+        i = order_first if not lines and np.isinf(dist).all() else int(np.argmax(dist))
+        if dist[i] < spacing * 0.5:
+            break
+        s = Vector(S[i])
+        loc, a, _d = fld.at(s, Vector((0, 0, -1)))
+        if loc is None or a is None:
+            dist[np.linalg.norm(S - S[i], axis=1) < spacing * 0.5] = 0
+            continue
+        fw = fld.trace(loc, a, step, math.radians(max_turn), max_len)
+        bw = fld.trace(loc, -a, step, math.radians(max_turn), max_len)
+        pts = bw[::-1] + fw[1:]
+        L = np.array([tuple(p) for p in pts])
+        for k in range(0, len(S), 8192):
+            chunk = S[k:k + 8192]
+            dd = np.sqrt(((chunk[:, None, :] - L[None, :, :]) ** 2).sum(2)).min(1)
+            dist[k:k + 8192] = np.minimum(dist[k:k + 8192], dd)
+        dist[i] = 0
+        length = float(np.linalg.norm(np.diff(L, axis=0), axis=1).sum()) if len(L) > 1 else 0.0
+        if length >= min_length:
+            lines.append(_resample(pts, anchor_gap))
+            info["lengths_cm"].append(round(length * 100, 1))
+    else:
+        why_stop = f"stopped at max_lines={max_lines}"
+    info["lines"] = len(lines)
+    info["covered"] = round(float((dist < spacing).mean()), 3)
+    if why_stop:
+        info["note"] = why_stop
+    if not lines:
+        info["why"] = "no line reached min_length: the region is smaller than that, or the field turns too sharply"
+    return lines, info
+
+
+def alongside(a, b, k=12):
+    """how far apart two root-first lines run: the mean distance between their points at the same share of their
+    length (a long and a short line side by side come out far apart: the short one's tip faces the long one's middle)"""
+    A, B = (np.array([tuple(p) for p in l]) for l in (a, b))
+    def at(L):
+        seg = np.linalg.norm(np.diff(L, axis=0), axis=1)
+        s = np.concatenate(([0.0], np.cumsum(seg)))
+        t = np.linspace(0, s[-1], k)
+        return np.stack([np.interp(t, s, L[:, i]) for i in range(3)], 1)
+    return float(np.linalg.norm(at(A) - at(B), axis=1).mean())
+
+
+def runs(lines, order, spacing, bridge=2.5):
+    """the ordered lines cut into runs of neighbours that lie alongside each other (within bridge x spacing): each
+    run is one sheet of walls; a cut is a gap a wall would bridge (a fringe line beside a side lock, the two sides of
+    a part)"""
+    out = [[order[0]]]
+    for i, j in zip(order, order[1:]):
+        if alongside(lines[i], lines[j]) > bridge * spacing:
+            out.append([j])
+        else:
+            out[-1].append(j)
+    return out
+
+
+def curve_object(lines, name, collection=None):
+    """a curve object with one poly spline per line"""
+    cu = bpy.data.curves.new(name, 'CURVE')
+    cu.dimensions = '3D'
+    for l in lines:
+        sp = cu.splines.new('POLY')
+        sp.points.add(len(l) - 1)
+        for p, q in zip(sp.points, l):
+            p.co = (q.x, q.y, q.z, 1.0)
+    ob = bpy.data.objects.new(name, cu)
+    (collection or bpy.context.scene.collection).objects.link(ob)
+    return ob
+
+
+def _project_head(context):
+    try:
+        from . import session
+        root = session.find_root(context)
+        return session.head_object(root) if root is not None else None
+    except Exception:
+        return None
+
+
+class HAIRMESH_OT_flow_curves(bpy.types.Operator):
+    """Trace lines along the hair of the active mesh (a hair sculpt or a generated model): from its painted streaks and sculpted grooves, spaced evenly over it, or over its selected faces in Edit mode. The lines become a curve object for Curves to Hair Shapes"""
+    bl_idname = 'hairmesh.flow_curves'
+    bl_label = 'Hair Flow Curves'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    spacing: FloatProperty(name='Spacing', default=0.008, min=0.001, max=0.1, subtype='DISTANCE', unit='LENGTH',
+                           description='How far apart the lines lie')
+    step: FloatProperty(name='Step', default=0.002, min=0.0002, max=0.02, subtype='DISTANCE', unit='LENGTH',
+                        description='How far each tracing step goes along the hair')
+    outside: BoolProperty(name='Outside Only', default=False,
+                          description="Only the faces that face away from the project's head: the outside of a sheet of hair, not its underside (off for a lock: it needs every side)")
+    hair_only: BoolProperty(name='Hair Only', default=True,
+                            description="Leave out what the colour map shows as skin: no painted streaks there (a face, a bust)")
+    texture: BoolProperty(name='Painted Streaks', default=True,
+                          description="Read the way the hair runs from the strokes painted in the mesh's colour map")
+    groove: FloatProperty(name='Sculpted Grooves', default=0.5, min=0.0, max=4.0,
+                          description='How much the grooves sculpted in the surface count beside the painted streaks (0: off)')
+    smooth: IntProperty(name='Smoothing', default=4, min=0, max=40, description='Passes that even out the way the hair runs')
+    max_turn: FloatProperty(name='Max Turn', default=60.0, min=5.0, max=170.0,
+                            description='A line stops where one step turns more than this many degrees')
+    min_length: FloatProperty(name='Shortest Line', default=0.01, min=0.0, max=0.5, subtype='DISTANCE', unit='LENGTH')
+    anchor_gap: FloatProperty(name='Point Spacing', default=0.01, min=0.001, max=0.1, subtype='DISTANCE', unit='LENGTH',
+                              description='The lines get a point about this far apart')
+    max_lines: IntProperty(name='Most Lines', default=300, min=1, max=5000)
+
+    @classmethod
+    def poll(cls, context):
+        ob = context.active_object
+        if ob is None or ob.type != 'MESH':
+            cls.poll_message_set('Make a hair reference mesh active')
+            return False
+        return True
+
+    def execute(self, context):
+        ob = context.active_object
+        selected = False
+        if ob.mode == 'EDIT':
+            ob.update_from_editmode()
+            selected = any(p.select for p in ob.data.polygons)
+            bpy.ops.object.mode_set(mode='OBJECT')
+        head = _project_head(context) if self.outside else None
+        if self.outside and head is None:
+            self.report({'WARNING'}, "Outside Only needs a Hair Shapes project with a head")
+            return {'CANCELLED'}
+        lines, info = trace(ob, selected=selected, outside=self.outside, head=head, hair_only=self.hair_only,
+                            spacing=self.spacing,
+                            step=self.step, texture=self.texture, groove=self.groove, smooth=self.smooth,
+                            max_turn=self.max_turn, max_lines=self.max_lines, min_length=self.min_length,
+                            anchor_gap=self.anchor_gap)
+        if not lines:
+            self.report({'WARNING'}, f'No lines: {info["why"]}')
+            return {'CANCELLED'}
+        cob = curve_object(lines, f'{ob.name} Flow', context.collection)
+        for o in context.selected_objects:
+            o.select_set(False)
+        cob.select_set(True)
+        context.view_layer.objects.active = cob
+        L = info["lengths_cm"]
+        self.report({'INFO'}, f'{len(lines)} lines over {info["faces"]} faces, median {np.median(L):.1f} cm, '
+                              f'{info["covered"] * 100:.0f}% covered' +
+                              (f', streaks from {info["texture"]}' if info["texture"] else ', no colour map'))
+        return {'FINISHED'}
+
+
+def menu_convert(self, context):
+    self.layout.operator(HAIRMESH_OT_flow_curves.bl_idname, text='Hair Flow Curves', icon='FORCE_MAGNETIC')
+
+
+def menu_edit(self, context):
+    self.layout.separator()
+    self.layout.operator(HAIRMESH_OT_flow_curves.bl_idname, text='Hair Flow Curves (Selected Faces)',
+                         icon='FORCE_MAGNETIC')
+
+
+def register():
+    bpy.utils.register_class(HAIRMESH_OT_flow_curves)
+    bpy.types.VIEW3D_MT_object_convert.append(menu_convert)
+    bpy.types.VIEW3D_MT_edit_mesh.append(menu_edit)
+
+
+def unregister():
+    bpy.types.VIEW3D_MT_edit_mesh.remove(menu_edit)
+    bpy.types.VIEW3D_MT_object_convert.remove(menu_convert)
+    bpy.utils.unregister_class(HAIRMESH_OT_flow_curves)

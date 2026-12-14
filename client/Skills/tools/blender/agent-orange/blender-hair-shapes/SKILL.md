@@ -221,6 +221,36 @@ ornaments):
   Hunyuan bust floated 15 mm over Hime_Head at the roots and sank 3.6 mm into the forehead at the hem;
   fitted, they lie down on the scalp. Give each side of a part, and each lock that should not join its neighbour, its own curve
   object. One object across a part makes one sheet that folds over it.
+- **Without a retopo: Flow Lines** (1.2.82) trace the curves straight off a raw hair mesh (a generated
+  model with its colour map, or a sculpt). The way the hair runs comes from the strokes painted in the
+  colour map and from the grooves sculpted in the surface. The lines follow both, spaced evenly over the
+  region. From code, one call per section:
+  ```python
+  import shape_tools as S
+  S.use("bangs-hime")                    # a scene with several projects needs it (S.projects() lists them)
+  info = S.flow_group(ref, "Bangs", box=((-0.09, -0.2, 1.47), (0.09, -0.05, 1.66)))
+  # info: lines, sheets (curves per sheet), walls, covered, texture, faces; then S.convert([info["group"]])
+  lines, info = S.flow_lines(ref, box=...)   # only the lines (world points), no project needed
+  ```
+  - Pick the region with `box=` (world corners, face centres inside), `faces=` (polygon indices, or a
+    vertex group's name) or `selected=True`. By hand: select the faces in Edit mode, then Mesh > **Hair
+    Flow Curves (Selected Faces)** (or Object > Convert > Hair Flow Curves for all of it). That makes a
+    curve object for Curves to Hair Shapes above.
+  - **Hair Only** (on) leaves out skin. On the hair2 bust it removed the whole face and bust and kept
+    every lock: skin has no painted streaks. Bright bands along the edges of the colour map's UV islands,
+    and patches under 3 cm² (painted lashes, a lip line), go too. A mesh of hair alone is kept whole.
+  - Lines start at the region's lowest point (the tip of the longest lock), then always at the spot
+    farthest from every line so far. A line stops where it leaves the region, turns more than Max Turn,
+    or circles (a bun's coil). A box that cuts across a lock ends its lines at the box: take the whole
+    length of the section.
+  - flow_group puts walls only between neighbours that run alongside each other (Bridge 2.5 x Spacing).
+    Elsewhere it starts a new sheet. One sheet across a whole region bridged a long side-lock line to a
+    short fringe line, and its wall cut across the face. With Open walls, only the outside of the hair is
+    used (Outside Only), not its underside. For a lock that needs every side, use walls="CLOSED".
+  - On hair2's bust (2 million faces, 4k colour map) the whole hair took about 70 s, a fringe box about
+    30 s. The image and the hair mask are kept between calls on the same mesh.
+  - The ideas come from vibegameengine/mesh-2-hair (MIT): streaks read from the texture's structure
+    tensor, grooves from how the normal turns, and locks seeded from the tips. Our version is our own code.
 
 **Write the reading as a table, one row per section:**
 

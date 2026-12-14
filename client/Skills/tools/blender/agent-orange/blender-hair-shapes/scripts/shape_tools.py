@@ -5,8 +5,11 @@ with the Hair Shapes tool. Curves run over the head from root to tip, walls stre
 row of walls is a lock), Convert turns the locks into quad meshes, and strands() grows hair from them.
 
   project(head, name)                 a Hair Shapes project in the scene, `head` the surface the hair is drawn on
+  projects() / use(name)              the projects in the scene / work on this one (a scene with several needs it)
   fit_reference(mesh, source, target) a linked copy aligned by pairs of world-space landmarks, for Project On Reference
   reference_path(mesh, rays, ...)     Project On Reference, with one point per ray and the viewport's depth and rise
+  flow_lines(mesh, faces=None, ...)   lines along a reference mesh's hair (painted streaks, sculpted grooves): (lines, report)
+  flow_group(mesh, name, faces, ...)  one call from a region of a reference to a group: flow lines, roots, order, walls
   group(name, parent=None)            a group: what converts to one mesh (a section of the hair)
   curve(group, points)                a curve from root to tip through world points (on or just off the head)
   walls(curves, closed, segs, bulge)  walls between neighbouring curves, in order; closed: a volume lock
@@ -51,10 +54,39 @@ def _mods():
     return pkg, get
 
 
+def projects():
+    """The names of the Hair Shapes projects (their root Empties) in this scene."""
+    _pkg, get = _mods()
+    is_root = get("blender.session").is_root
+    return [o.name for o in bpy.context.scene.objects if is_root(o)]
+
+
+def use(project):
+    """Work on this project from now on: its root Empty, or its name ("Hair Shapes bangs-hime" or just "bangs-hime").
+    It becomes the active object, which is how the Hair Shapes tools pick a project when the scene has several.
+    Returns the root."""
+    names = projects()
+    if not isinstance(project, str):
+        project = project.name
+    name = project if project in names else f"Hair Shapes {project}"
+    if name not in names:
+        raise KeyError(f"no Hair Shapes project {project!r}; this scene has {names}")
+    root = bpy.data.objects[name]
+    bpy.context.view_layer.objects.active = root
+    _pkg, get = _mods()
+    root2, _P, _sel = get("blender.select").current(bpy.context)
+    if root2 != root:
+        raise RuntimeError(f"{name} did not become the current project")
+    return root
+
+
 def _current():
     _pkg, get = _mods()
     root, P, sel = get("blender.select").current(bpy.context)
     if root is None:
+        names = projects()
+        if len(names) > 1:
+            raise RuntimeError(f"several Hair Shapes projects and none active: call use(name) first, one of {names}")
         raise RuntimeError("no Hair Shapes project in this scene: call project(head) first")
     return root, P
 
@@ -192,6 +224,59 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
     lifted = freehand.liftedAnchors(points, normals, [(p, False) for p in points],
                                     depth / unit, rise / unit, gaps, deeper / unit)
     return [root.matrix_world @ Vector(coords.to_blender(p)) for p in lifted]
+
+
+def flow_lines(mesh, faces=None, **kw):
+    """Hair Flow Curves from code: lines along the hair of a reference mesh, from its painted streaks and sculpted
+    grooves, spaced evenly over the region. Returns (lines, info): lists of world Vectors, and a report (lines,
+    lengths_cm, covered, texture, faces, why). faces: polygon indices or a vertex group name; box=((x,y,z),(x,y,z))
+    world corners; selected=True its selected faces; outside=True only faces turned away from head= (sheets, not
+    locks); spacing (0.008), step (0.002), texture (True), groove (0.5), smooth (4), max_turn (60 degrees),
+    min_length (0.01), anchor_gap (0.01), max_lines (300). Draws nothing and needs no project."""
+    _pkg, get = _mods()
+    return get("blender.flow").trace(mesh, faces, **kw)
+
+
+def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root_end="AUTO", tips_at=None,
+               fit_from=None, outside=None, bridge=2.5, **kw):
+    """One call from a region of a reference mesh to a Hair Shapes group: flow_lines() over the region, each line
+    with its root first (Curves to Hair Shapes' rule: the higher end, or the end on the head where the other hangs
+    free; root_end HIGHER, LOWER or TIPS_AT with tips_at=<mesh>), in order across, then walls: "OPEN" a sheet,
+    "CLOSED" a lock with volume, None only curves. Walls join only neighbours that run alongside each other (on
+    average within bridge x spacing); where they don't, the sheet ends and the next begins, so a group can hold
+    several sheets (sheets in the report: the curve count of each). fit_from: the bust the reference was made on, so each point
+    moves onto this project's head at the same height over the skin. outside: default True for OPEN walls (the
+    sheet's outer face), False otherwise. Returns a dict: group (id), curves (ids), walls (count) and flow_lines'
+    report. Convert afterwards (convert()), as for any group. With several projects in the scene, use() one first."""
+    _pkg, get = _mods()
+    oc = get("blender.ops_curves")
+    root, P = _current()
+    head = get("blender.session").head_object(root)
+    if outside is None:
+        outside = walls == "OPEN"
+    lines, info = get("blender.flow").trace(mesh, faces, outside=outside, head=head, **kw)
+    if not lines:
+        raise ValueError(f"No flow lines on {mesh.name}: {info['why']}")
+    if fit_from is not None:
+        fit = oc.HeadFit(fit_from, head)
+        lines = [fit(l) for l in lines]
+    lines = [l for l in (oc.dedupe(l) for l in lines) if len(l) >= 2]
+    lines = oc.roots_first(lines, head, root_end, tips_at)
+    order = oc.order_across(lines)
+    flow = get("blender.flow")
+    spacing = kw.get("spacing", 0.008)
+    sheets = flow.runs(lines, order, spacing, bridge) if walls != "CLOSED" else [order]
+    make_walls = globals()["walls"]                                 # `walls` here is the argument
+    ids, nwalls = [], 0
+    with batch():
+        g = group(name)
+        for run in sheets:
+            cs = [curve(g, lines[i]) for i in run]
+            ids += cs
+            if walls and len(cs) >= (3 if walls == "CLOSED" else 2):
+                nwalls += len(make_walls(cs, closed=walls == "CLOSED", segs=segs, bulge=bulge))
+    info.update(group=g, curves=ids, walls=nwalls, sheets=[len(r) for r in sheets])
+    return info
 
 
 def group(name, parent=None):
