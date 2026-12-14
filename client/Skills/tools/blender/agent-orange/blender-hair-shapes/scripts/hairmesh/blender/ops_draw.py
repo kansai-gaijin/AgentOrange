@@ -113,6 +113,8 @@ def born(context, a):
 
 def simplify_text(hm):
     """the Freehand's Simplify in the modal's header: the value of the mode in use"""
+    if hm.draw_simplify_mode == 'ALL':
+        return 'Keep all anchors'
     return f'Anchors: {hm.draw_count}' if hm.draw_simplify_mode == 'COUNT' else f'Simplify: {hm.draw_simplify:.2f}'
 
 
@@ -478,7 +480,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             edit.touchGroup(self.P, self.parent)
             c = freehand.strokeCurve(self.P, pts, self.parent, f32(hm.draw_simplify), hm.draw_anchors == 'SHARP', normals, self.lift,
                                      count=hm.draw_count if hm.draw_simplify_mode == 'COUNT' else 0, rise=getattr(self, 'rise', 0.0), gaps=gaps,
-                                     deeper=getattr(self, 'deeper', 0.0))
+                                     deeper=getattr(self, 'deeper', 0.0), keep_all=hm.draw_simplify_mode == 'ALL')
             said = ()
             if c is not None and len(c.anchors) >= 2 and getattr(self, 'first', 0) != 0:   # (the modal stroke: its ends)
                 last = end_pick(context, self.P, c.anchors[len(c.anchors) - 1], c.id, getattr(self, 'last_ctrl', False), at=pts[len(pts) - 1])   # (the stroke's own last point: on the release's ray, as the highlight)
@@ -679,21 +681,7 @@ def stroke_hits(hm, root, P):
     ref = reference_of(hm) if shown else None
     under = pick.reference_under(P) if ref is not None else None
     if under is not None:
-        ceiling = ceiling_of(hm, P)
-        reach = P.S.scale * CEILING_REACH
-
-        def height(q):
-            u = under(q)
-            return None if u is None else u[1]
-
-        def ref_hit(ray):
-            p = pick.reference_hit(root, ref, ray)
-            u = under(p) if p is not None else None
-            if u is not None and ceiling > 0 and u[1] > ceiling:   # (Max Height: under a bun, not onto it)
-                p = freehand.underCeiling(ray, p.distanceTo(ray.origin), ceiling, height, reach)
-                u = under(p) if p is not None else None
-            return None if u is None else (p, u[0])                 # (its normal: into the hair, towards the head under it)
-        return [ref_hit]
+        return [reference_projection(root, P, ref, under, ceiling_of(hm, P))]
     hits = [lambda ray: pick.head_hit(P, ray)] if shown else []
     if hm.draw_project == 'SURFACE' or not shown:
         hits.append(lambda ray: pick.meshes_hit(bpy.context, root, P, ray))
@@ -701,6 +689,24 @@ def stroke_hits(hm, root, P):
 
 
 CEILING_REACH = 0.5                                                 # Max Height looks this far past the reference's surface (model sizes): through a bun
+
+
+def reference_projection(root, P, ref, under, ceiling):
+    """Shared by the viewport and shape_tools.reference_path. All distances here are in model space."""
+    reach = P.S.scale * CEILING_REACH
+
+    def height(q):
+        u = under(q)
+        return None if u is None else u[1]
+
+    def ref_hit(ray):
+        p = pick.reference_hit(root, ref, ray)
+        u = under(p) if p is not None else None
+        if u is not None and ceiling > 0 and u[1] > ceiling:         # (Max Height: under a bun, not onto it)
+            p = freehand.underCeiling(ray, p.distanceTo(ray.origin), ceiling, height, reach)
+            u = under(p) if p is not None else None
+        return None if u is None else (p, u[0])                    # (its normal: into the hair, towards the head under it)
+    return ref_hit
 
 
 def stroke_lift(hm, P, reference=None):
@@ -805,13 +811,14 @@ def draw_tool_rows(context, P, room):
             [fitted(context, 'New Anchors', born, width=2 * per)],
             [fitted(context, 'Mode', mode, width=3 * per)]]
     if context.scene.hairmesh.draw_mode == 'FREEHAND':
+        hm = context.scene.hairmesh
         root = session.find_root(context)
         on = root is not None and head_shown(root, P)
         say = None if on else 'Project On needs a head: Project > Set Head.' if P.head is None else 'The head is hidden: its eye in the Hair Shapes Outliner (O).'
         project = enum('draw_project', '', on)
         simp = enum('draw_simplify_mode')
         rows += [[GAP], [fitted(context, 'Project On', project, (1.0, [why_or_slot(say)]))]]
-        ref = context.scene.hairmesh.draw_project == 'REFERENCE'
+        ref = hm.draw_project == 'REFERENCE'
         if ref:
             rows += [[field('Reference', ('prop', 'draw_reference', ''))]]
         rows += [[field('Depth' if ref else 'Distance from Head', ('prop', 'draw_distance', ''))]]
@@ -819,9 +826,11 @@ def draw_tool_rows(context, P, room):
             rows += [[field('Deeper at Tip', ('prop', 'draw_deeper', ''))],   # (ours, 1.2.38: stroke_deeper)
                      [field('Max Height', ('prop', 'draw_max_height', ''))]]
         rows += [[field('Root Rise', ('prop', 'draw_rise', ''))], [GAP],
-                 [fitted(context, 'Simplify', simp, width=max(2 * per, item_need(context, simp)))],
-                 [field('Anchors', ('prop', 'draw_count', ''))] if context.scene.hairmesh.draw_simplify_mode == 'COUNT'
-                 else [field('Tolerance', ('prop', 'draw_simplify', ''))]]
+                 [fitted(context, 'Simplify', simp, width=max(2 * per, item_need(context, simp)))]]
+        if hm.draw_simplify_mode == 'COUNT':
+            rows.append([field('Anchors', ('prop', 'draw_count', ''))])
+        elif hm.draw_simplify_mode == 'TOLERANCE':
+            rows.append([field('Tolerance', ('prop', 'draw_simplify', ''))])
     elif context.scene.hairmesh.draw_mode == 'LOCK':
         rows += [[GAP], [field('Width', ('prop', 'lock_width', ''))],
                  [field('Starts', ('label', lock_start_text(P, select.current(context)[2]), 'NONE'))]]

@@ -400,7 +400,7 @@ def evenStroke(pts, normals, n, gaps=None):
 
 
 def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=None, lift: float = 0, count: int = 0,
-                rise: float = 0, gaps=None, deeper: float = 0):
+                rise: float = 0, gaps=None, deeper: float = 0, keep_all=False):
     """the stroke as one open curve in `parent`, the way a drawing ends (addDrawPointAt, finishDrawing), or None with
     nothing touched: the fit over the points on the surface, then the lift; a corner of the fit is smoothness 0, and every
     anchor with `sharp` (New Anchors). `count` (Simplify By Count, ours): 2 or more, that many anchors spread evenly
@@ -408,7 +408,9 @@ def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=N
     Reference, ours) and `deeper` (Deeper at Tip, ours): see liftedAnchors"""
     if not pts or not isLine(pts):
         return None
-    if count >= 2:
+    if keep_all:
+        fit = [(p, False) for p in pts]                             # one editable anchor per surface sample
+    elif count >= 2:
         pts, normals, k, gaps = evenStroke(pts, normals, count, gaps)
         fit = [(pts[i * k], False) for i in range(count)]
     else:

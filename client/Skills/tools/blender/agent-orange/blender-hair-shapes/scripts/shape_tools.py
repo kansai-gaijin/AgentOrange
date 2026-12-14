@@ -6,6 +6,7 @@ row of walls is a lock), Convert turns the locks into quad meshes, and strands()
 
   project(head, name)                 a Hair Shapes project in the scene, `head` the surface the hair is drawn on
   fit_reference(mesh, source, target) a linked copy aligned by pairs of world-space landmarks, for Project On Reference
+  reference_path(mesh, rays, ...)     Project On Reference, with one point per ray and the viewport's depth and rise
   group(name, parent=None)            a group: what converts to one mesh (a section of the hair)
   curve(group, points)                a curve from root to tip through world points (on or just off the head)
   walls(curves, closed, segs, bulge)  walls between neighbouring curves, in order; closed: a volume lock
@@ -86,16 +87,17 @@ def batch():
             _commit(root, P)
 
 
-def project(head, name="hair-project"):
+def project(head, name="hair-project", *, attach_head=True):
     """A new Hair Shapes project in this scene with `head` (a mesh object) as the surface the hair is drawn on.
-    Returns the project's root Empty."""
+    Returns the project's root Empty. With attach_head=False the project's surface is read from the object
+    without tagging or parenting it."""
     tools()
     vl = bpy.context.view_layer
     for o in vl.objects:
         o.select_set(False)
     head.select_set(True)
     vl.objects.active = head
-    r = bpy.ops.hairmesh.new_project(name=name, use_head=True)
+    r = bpy.ops.hairmesh.new_project(name=name, use_head=True, attach_head=attach_head)
     if r != {"FINISHED"}:
         raise RuntimeError(f"New Project: {r}")
     root, _P = _current()
@@ -132,6 +134,45 @@ def fit_reference(mesh, source, target, name=None):
     fitted.hide_render = True
     fitted.hide_set(True)
     return fitted, {"scale": scale, "rms_mm": float(rms * 1000)}
+
+
+def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0.):
+    """Freehand > Project On Reference with Keep All, in world units. Each (origin, direction) ray must hit.
+    The rays can change direction through a turn, for instance round the back of the head. Return world points
+    for curve(). A miss is reported by index, never silently replaced by a point on the view plane."""
+    _pkg, get = _mods()
+    root, P = _current()
+    coords, pick = get("blender.coords"), get("blender.pick")
+    Ray, V3 = get("core.raycast").Ray, get("core.vec3").V3
+    under = pick.reference_under(P)
+    if under is None:
+        raise ValueError("Set the project's head before tracing a reference")
+    scale = root.matrix_world.to_scale()
+    if min(scale) <= 0 or max(scale) > min(scale) * 1.00001:
+        raise ValueError("The project root needs a uniform, nonzero scale")
+    unit = scale.x
+    ceiling = (max_height + depth) / unit if max_height > 0 else 0.
+    hit = get("blender.ops_draw").reference_projection(root, P, mesh, under, ceiling)
+    inv = root.matrix_world.inverted()
+    points, normals, gaps = [], [], []
+    for i, (origin, direction) in enumerate(rays):
+        o = inv @ Vector(origin)
+        d = inv.to_3x3() @ Vector(direction)
+        if d.length_squared == 0:
+            raise ValueError(f"Ray {i} has no direction")
+        sample = hit(Ray(V3(*coords.from_blender(*o)), V3(*coords.from_blender(*d.normalized()))))
+        if sample is None:
+            raise ValueError(f"Ray {i} missed {mesh.name} or went beyond Max Height")
+        p, normal = sample
+        points.append(p)
+        normals.append(normal)
+        gaps.append(under(p)[1])
+    freehand = get("core.freehand")
+    if not points or not freehand.isLine(points):
+        raise ValueError("Trace at least two distinct points")
+    lifted = freehand.liftedAnchors(points, normals, [(p, False) for p in points],
+                                    depth / unit, rise / unit, gaps, deeper / unit)
+    return [root.matrix_world @ Vector(coords.to_blender(p)) for p in lifted]
 
 
 def group(name, parent=None):

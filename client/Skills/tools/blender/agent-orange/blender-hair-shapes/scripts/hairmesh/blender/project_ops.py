@@ -140,7 +140,7 @@ def head_off(context, root, P):
     return d is not None and d > HEAD_APART
 
 
-def set_head_object(context, root, proj, ob):
+def set_head_object(context, root, proj, ob, *, attach=True):
     """Makes `ob` the project's head: its geometry goes into the model (setHead, 3217) and the head datablock, the
     object is tagged, the previous head object untagged. The object stays where it is on screen and becomes a child
     of the root when it has no parent (parent_to_root); a previous head keeps its parent. On screen it follows the
@@ -157,13 +157,15 @@ def set_head_object(context, root, proj, ob):
                 del prev[k]
         if eye_off and prev.hide_viewport:
             prev.hide_viewport = False
-    ob['hairmesh_type'] = 'head'
-    ob['hairmesh_id'] = head.id
+    if attach:
+        ob['hairmesh_type'] = 'head'
+        ob['hairmesh_id'] = head.id
+        parent_to_root(root, ob)
     root['hairmesh_head'] = ob.name
-    parent_to_root(root, ob)
     root['hairmesh_model_scale'] = proj.S.scale
     root.empty_display_size = proj.S.scale * 0.25
-    head_eye(root, proj)
+    if attach:
+        head_eye(root, proj)
     session.save_project(root, proj, head=True)
     return head
 
@@ -176,6 +178,8 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
 
     name: StringProperty(name='Name', description='Project name (also the name of the text datablocks and of the .hairmesh file on export)', default='hair-project')
     use_head: BoolProperty(name='Active Mesh Is the Head', description="The active Mesh object's geometry becomes the project's head, in the root's local space", default=True)
+    attach_head: BoolProperty(name='Attach Head to Project', default=True,
+                              description="Tag the head and parent it to the project when possible. Turn off to read the head without changing the object or its hierarchy")
 
     @classmethod
     def poll(cls, context):
@@ -192,6 +196,8 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
         ob = context.active_object
         row = layout.row(); row.enabled = bool(ob is not None and ob.type == 'MESH')
         row.prop(self, 'use_head', text=f'Head: {ob.name}' if ob is not None and ob.type == 'MESH' else 'Head: (no active mesh)')
+        if row.enabled and self.use_head:
+            layout.prop(self, 'attach_head')
 
     def execute(self, context):
         name = self.name.strip() or 'hair-project'
@@ -205,7 +211,7 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
         root, root_col = make_root(context, name, proj, scale=1.0)
         if head_ob is not None:
             try:
-                set_head_object(context, root, proj, head_ob)
+                set_head_object(context, root, proj, head_ob, attach=self.attach_head)
             except ValueError as e:
                 self.report({'WARNING'}, f'Head not set: {e}')
         for o in context.view_layer.objects:

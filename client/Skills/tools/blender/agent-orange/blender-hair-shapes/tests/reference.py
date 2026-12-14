@@ -35,6 +35,38 @@ def test_fit():
     assert len(bpy.data.objects) == count
 
 
+def test_trace():
+    head = bpy.context.active_object
+    head.matrix_world = Matrix.Identity(4)
+    bpy.context.view_layer.update()
+    original = head.matrix_world.copy(), head.parent, dict(head.items())
+    shapes.project(head, "Projection test", attach_head=False)
+    assert (head.matrix_world, head.parent, dict(head.items())) == original
+    ref = bpy.data.objects.new("Reference", head.data)
+    bpy.context.scene.collection.objects.link(ref)
+    ref.matrix_world = Matrix.Translation((0, 0, .2)) @ head.matrix_world
+    bpy.context.view_layer.update()
+    rays = [((x, 0, 3), (0, 0, -1)) for x in (-.5, -.25, -.24, 0., .5)]
+    pts = shapes.reference_path(ref, rays, depth=.02, rise=.1)
+    assert len(pts) == len(rays)
+    assert abs(pts[0].z - 1.) < 1e-5 and abs(pts[-1].z - 1.18) < 1e-5
+    assert all(abs(p.x - ray[0][0]) < 1e-5 for p, ray in zip(pts, rays))
+    limited = shapes.reference_path(ref, rays, depth=.02, max_height=.09)
+    assert all(abs(p.z - 1.09) < .001 for p in limited)
+    try:
+        shapes.reference_path(ref, rays + [((20, 0, 3), (0, 0, -1))])
+    except ValueError as e:
+        assert 'Ray 5' in str(e)
+    else:
+        raise AssertionError("A missed sample was dropped")
+    _, get = shapes._mods()
+    _, project = shapes._current()
+    vectors = [get('core.vec3').V3(*p) for p in pts]
+    stroke = get('core.freehand').strokeCurve(project, vectors, keep_all=True)
+    assert len(stroke.anchors) == len(rays)
+
+
 if __name__ == "__main__":
     test_fit()
+    test_trace()
     print("Reference checks passed")

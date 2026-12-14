@@ -505,6 +505,9 @@ only adds the root of each converted lock and the strands.
     from the front, but from the side a dark hollow showed between it and the brow and its points hung
     as a separate curtain. Check a fringe from the side as well as from the front.
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
+  - **Simplify > Keep All** (1.2.68) keeps every sampled point as an anchor, including the extra
+    samples at steep edges. Use it for a precise trace. Even the lowest By Tolerance setting fits a
+    polyline and can lose a shallow bend. Keep All can give you a lot of anchors on a long stroke.
   - **Distance from Head** lifts the curve off the head. **Root Rise** starts it on the head instead
     and lifts it to the full distance over that length, so the roots sit on the scalp with no gap
     under them. Without it the roots float at the full distance and a crack shows down a part.
@@ -655,6 +658,14 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
                  clumps={"size": 0.006, "factor": 0.7, "shape": 0.8},  # real clumps, gathering at the tips
                  strays=True)                              # + "Strays <group>": loose hairs
 ```
+- Turn off **Attach Head to Project** in New Project, or use `S.project(head, name, attach_head=False)`,
+  to read a head without changing its tags or parent. Keep the project root and the head together
+  yourself when moving or appending such a project.
+- `pts = S.reference_path(mesh, rays, depth=0.002, rise=0.004, max_height=0.018)` traces a Freehand
+  stroke on the full reference mesh with Keep All. Give it a list of (origin, direction) pairs in
+  world space, root first, then use `S.curve(group, pts)`. Depth, rise, deeper and max_height are
+  distances in metres. Change the viewing direction along the stroke to trace round the skull.
+  A missed ray raises an error with its index, so a hidden turn never silently disappears.
 - **The root** of each lock is its walls' first row: every curve's first point (a lock rooted on a
   crown's connector roots there). Draw every curve root first; the mesh's `hs_roots` says how many
   root edges it got (segs × walls, twice with symmetry). 0 means no strands from it.

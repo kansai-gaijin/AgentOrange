@@ -681,7 +681,8 @@ class HairMeshSceneProps(PropertyGroup):
     # lot 1.4b, item 6 (the owner's request of 23/11): how many anchors a stroke makes, as Blender's Resample Curve asks
     draw_simplify_mode: EnumProperty(name='Simplify', description='Set how a stroke picks its anchors', items=(
         ('TOLERANCE', 'By Tolerance', 'Place anchors where the stroke bends, more of them where it bends more (Simplify sets how closely they follow it)', 0),
-        ('COUNT', 'By Count', 'Spread a set number of anchors evenly along the stroke: the same count for a short or a long stroke, so a long one gets them far apart and a sharp turn between two anchors is rounded off', 1)), default='TOLERANCE')
+        ('COUNT', 'By Count', 'Spread a set number of anchors evenly along the stroke: the same count for a short or a long stroke, so a long one gets them far apart and a sharp turn between two anchors is rounded off', 1),
+        ('ALL', 'Keep All', 'Keep an anchor at each sampled point of the stroke, including samples added at a steep edge', 2)), default='TOLERANCE')
     draw_count: IntProperty(name='Anchors', description='Set how many anchors a stroke makes, spread evenly along it', min=2, soft_max=50, max=500, default=8)
     crown_sym: BoolProperty(name='Symmetric', description="New crowns are symmetric across the head's center (X): either side drives the other", default=True)   # (4.3: S.crownSym, 8963)
     rows: CollectionProperty(type=HairMeshRow, name='Outliner Rows')
