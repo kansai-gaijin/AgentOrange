@@ -673,13 +673,18 @@ def reference_of(hm):
     return ob if ob is not None and ob.type == 'MESH' else None
 
 
+def reference_base(hm, root, P):
+    cap = getattr(hm.id_data, 'hs_cap', None) if getattr(hm, 'draw_from_cap', False) else None
+    return pick.reference_under(P, root, cap)
+
+
 def stroke_hits(hm, root, P):
     """what a Freehand stroke lands on (Project On): the head where it shows, and with Surface the meshes too; with
     Reference (ours, 1.2.17) the reference mesh alone. With no head shown the control is dimmed, and a dimmed control
     changes nothing: the meshes, whatever it says"""
     shown = head_shown(root, P)
     ref = reference_of(hm) if shown else None
-    under = pick.reference_under(P) if ref is not None else None
+    under = reference_base(hm, root, P) if ref is not None else None
     if under is not None:
         return [reference_projection(root, P, ref, under, ceiling_of(hm, P))]
     hits = [lambda ray: pick.head_hit(P, ray)] if shown else []
@@ -742,7 +747,7 @@ def stroke_gap(hm, root, P):
     or None in the other modes"""
     if not head_shown(root, P) or reference_of(hm) is None:
         return None
-    under = pick.reference_under(P)
+    under = reference_base(hm, root, P)
     if under is None:
         return None
 
@@ -821,6 +826,8 @@ def draw_tool_rows(context, P, room):
         ref = hm.draw_project == 'REFERENCE'
         if ref:
             rows += [[field('Reference', ('prop', 'draw_reference', ''))]]
+            if getattr(context.scene, 'hs_cap', None) is not None:
+                rows.append([field('Measure from Cap', ('prop', 'draw_from_cap', ''))])
         rows += [[field('Depth' if ref else 'Distance from Head', ('prop', 'draw_distance', ''))]]
         if ref:
             rows += [[field('Deeper at Tip', ('prop', 'draw_deeper', ''))],   # (ours, 1.2.38: stroke_deeper)

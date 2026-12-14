@@ -974,7 +974,42 @@ def reference_hit(root, ob, ray):
 UNDER_EPS = 1e-6                                                    # model units: a point this close to the head is on it
 
 
-def reference_under(P):
+_cap_bvh = {}
+
+
+def cap_nearest(root, cap):
+    """The hair-bearing surface alone, for measuring the space under a reference beside an ear. A disabled
+    cap can have no evaluated geometry. Build in project space so a non-uniform scale still measures true."""
+    import bpy
+    from mathutils.bvhtree import BVHTree
+    from ..core.vec3 import V3
+    from .coords import from_blender
+    to_model = root.matrix_world.inverted() @ reference_matrix(cap)
+    me = cap.evaluated_get(bpy.context.view_layer.depsgraph).data or cap.data
+    verts = np.empty((len(me.vertices), 3), dtype=np.float32)
+    tris = np.empty((len(me.loop_triangles), 3), dtype=np.int32)
+    me.vertices.foreach_get("co", verts.ravel())
+    me.loop_triangles.foreach_get("vertices", tris.ravel())
+    key = (tuple(map(tuple, to_model)), hash(verts.tobytes()), hash(tris.tobytes()))
+    tree = _cap_bvh.get(key)
+    if tree is None:
+        mat = np.asarray(to_model)
+        points = verts @ mat[:3, :3].T + mat[:3, 3]
+        if np.linalg.det(mat[:3, :3]) < 0:
+            tris = tris[:, ::-1]
+        tree = BVHTree.FromPolygons(points.tolist(), tris.tolist(), all_triangles=True)
+        _cap_bvh.clear()
+        _cap_bvh[key] = tree
+
+    def nearest(p):
+        co, n, _index, _distance = tree.find_nearest(Vector(to_blender(p)))
+        if co is None:
+            return None
+        return V3(*from_blender(*co)), V3(*from_blender(*n))
+    return nearest
+
+
+def reference_under(P, root=None, cap=None):
     """Project On Reference (1.2.18): under(p) -> (the unit direction into the hair, the distance to the head along it)
     for a point p of the reference's surface, or None without a head. What lies under the hair is the head's closest
     point to p: the direction goes there and the distance is how far it is, so a move of that much along it lands on the
@@ -982,7 +1017,7 @@ def reference_under(P):
     the surface. A generated mesh's normals can't say this: its strands' ridges turn them every way, and where it is
     seen edge on (the top of the head from the front) they point out of the hair as often as into it (1.2.17's roots
     were left floating on the reference, or pushed centimetres sideways)."""
-    nearest = head_nearest(P)
+    nearest = cap_nearest(root, cap) if cap is not None else head_nearest(P)
     if nearest is None:
         return None
 

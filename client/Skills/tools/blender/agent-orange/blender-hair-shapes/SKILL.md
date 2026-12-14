@@ -541,6 +541,12 @@ only adds the root of each converted lock and the strands.
       A static reference can also live in a disabled collection. Blender may leave its world matrix
       at identity when the file reopens. Since 1.2.69 projection uses the saved object transforms
       in that case. Keep animated or constrained references evaluated.
+    - **Measure from Cap** (1.2.70, with a Hair cap set) takes Depth, Root Rise and Max Height from
+      the scalp. Use it along the sides of a pullback. Measured from the head, strokes behind an ear
+      can climb over its rim and bulge sideways. A 7–10 mm Max Height measured from the cap kept
+      them behind it. Check the rear three-quarter view, where a gap between the nape and back shows
+      most clearly. Overlap those sections by a wall or two. For a fringe or hanging lock beyond the
+      hairline, measure from the head again. From code use `S.reference_path(..., cap=cap)`.
     - Draw each section on the reference, about 1 % deep (3.6 mm on a life-size head), and give its strands
       Volume (Combed has it): they fill the hair's thickness down to the head. Draw a layer under it on the
       Head only where the hair underneath flows another way.

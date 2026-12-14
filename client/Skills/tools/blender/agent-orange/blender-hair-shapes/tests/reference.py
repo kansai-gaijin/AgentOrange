@@ -53,6 +53,14 @@ def test_trace():
     assert all(abs(p.x - ray[0][0]) < 1e-5 for p, ray in zip(pts, rays))
     limited = shapes.reference_path(ref, rays, depth=.02, max_height=.09)
     assert all(abs(p.z - 1.09) < .001 for p in limited)
+    cap = bpy.data.objects.new("Scalp", head.data)
+    bpy.context.scene.collection.objects.link(cap)
+    cap.location.z = -.04
+    cap.hide_set(True)
+    bpy.context.view_layer.update()
+    limited = shapes.reference_path(ref, rays, depth=.02, max_height=.09, rise=.1, cap=cap)
+    assert abs(limited[0].z - .96) < .001
+    assert all(abs(p.z - 1.05) < .001 for p in limited[1:])
     try:
         shapes.reference_path(ref, rays + [((20, 0, 3), (0, 0, -1))])
     except ValueError as e:

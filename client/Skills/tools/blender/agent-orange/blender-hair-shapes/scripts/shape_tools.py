@@ -138,7 +138,7 @@ def fit_reference(mesh, source, target, name=None):
     return fitted, {"scale": scale, "rms_mm": float(rms * 1000)}
 
 
-def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0.):
+def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., cap=None):
     """Freehand > Project On Reference with Keep All, in world units. Each (origin, direction) ray must hit.
     The rays can change direction through a turn, for instance round the back of the head. Return world points
     for curve(). A miss is reported by index, never silently replaced by a point on the view plane."""
@@ -146,7 +146,7 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0.):
     root, P = _current()
     coords, pick = get("blender.coords"), get("blender.pick")
     Ray, V3 = get("core.raycast").Ray, get("core.vec3").V3
-    under = pick.reference_under(P)
+    under = pick.reference_under(P, root, cap)
     if under is None:
         raise ValueError("Set the project's head before tracing a reference")
     scale = root.matrix_world.to_scale()
