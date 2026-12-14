@@ -671,6 +671,8 @@ class HairMeshSceneProps(PropertyGroup):
                                 description='Place the stroke between the first and last surfaces under the cursor, before Depth. 0% follows the front, 50% the middle and 100% the back. Use a view where the lock is clear of the head and other locks')
     draw_smooth_depth: IntProperty(name='Smooth Depth', default=0, min=0, soft_max=12, max=64,
                                    description='Passes to ease sudden changes in the distance to the viewer when tracing a ridged mesh. Keeps every sample on its viewing ray and pins both ends. Check the result from the side')
+    draw_clearance: FloatProperty(name='View Clearance', default=0., min=0., max=100., soft_max=5., precision=2, subtype='PERCENTAGE',
+                                  description='Bring a hanging lock in front of the visible head or shoulders by this share of the model size, before Depth and Root Rise. Draw from behind for a lock behind the shoulders. Off at 0 or with Max Height')
     draw_from_cap: BoolProperty(name='Measure from Cap', default=False,
                                description='Use the Hair cap for Depth, Max Height and Root Rise so strokes beside the ear follow the scalp. Turn off for hair hanging past the hairline')
     # (ours, 1.2.35: below 0 with Project On Reference, over the reference — pictures that show more hair than the mesh

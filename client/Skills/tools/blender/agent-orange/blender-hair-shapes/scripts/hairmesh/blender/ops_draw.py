@@ -459,9 +459,10 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         pts = self.stroke.pts; normals = self.stroke.normals
         gaps = self.stroke.gaps if getattr(self, 'gap', None) is not None else None
         hm = context.scene.hairmesh
-        if gaps is not None and hm.draw_smooth_depth:
-            smooth_reference(pts, normals, gaps, self.stroke.directions, reference_base(hm, self.root, self.P),
-                             hm.draw_smooth_depth, ceiling_of(hm, self.P))
+        if gaps is not None and (hm.draw_smooth_depth or hm.draw_clearance):
+            clearance = 0.0 if hm.draw_max_height > 0 else self.P.S.scale * hm.draw_clearance / 100
+            adjust_reference(self.P, pts, normals, gaps, self.stroke.directions, reference_base(hm, self.root, self.P),
+                             hm.draw_smooth_depth, ceiling_of(hm, self.P), clearance)
         self._stroke_clear(context)
         return self._stroke_curve(context, pts, normals, gaps)
 
@@ -700,11 +701,45 @@ def stroke_hits(hm, root, P):
 CEILING_REACH = 0.5                                                 # Max Height looks this far past the reference's surface (model sizes): through a bun
 
 
-def smooth_reference(points, normals, gaps, directions, under, passes, ceiling):
+def clear_reference(P, points, directions, gaps, clearance):
+    """Where the reference runs into a different bust, bring the stroke in front of the visible surface.
+    Spread each push along the lock so it turns before the shoulder. Keep all samples on their own rays."""
+    bvh = pick.head_bvh(P)
+    if bvh is None or not points:
+        return points
+    reach = 2 * P.S.scale
+    offsets = [0.] * len(points)
+    along = [0.]
+    for a, b in zip(points, points[1:]):
+        along.append(along[-1] + a.distanceTo(b))
+    for i, (p, d) in enumerate(zip(points, directions)):
+        if gaps[i] is None:
+            continue
+        direction = Vector((d.x, d.y, d.z))
+        origin = Vector((p.x, p.y, p.z)) - reach * direction
+        distance = bvh.ray_cast(origin, direction, reach + clearance)[3]
+        if distance is None:
+            continue
+        push = reach + clearance - distance
+        offsets[i] = max(offsets[i], push)
+        span = max(4 * clearance, 2 * push)
+        for step in (-1, 1):
+            for j in range(i + step, len(points) if step == 1 else -1, step):
+                t = abs(along[j] - along[i]) / span
+                if t >= 1 or gaps[j] is None or directions[j].dot(d) < .98:
+                    break
+                offsets[j] = max(offsets[j], push * (1 - t * t * (3 - 2 * t)))
+    return [p.clone().addScaledVector(d, -s) if s else p for p, d, s in zip(points, directions, offsets)]
+
+
+def adjust_reference(P, points, normals, gaps, directions, under, passes, ceiling, clearance):
     """Recheck the surface under moved points before applying Depth and Root Rise. Respect Max Height."""
-    if not passes or under is None:
+    if not (passes or clearance) or under is None:
         return
-    for i, p in enumerate(freehand.smoothDepth(points, directions, gaps, passes)):
+    moved = freehand.smoothDepth(points, directions, gaps, passes)
+    if clearance:
+        moved = clear_reference(P, moved, directions, gaps, clearance)
+    for i, p in enumerate(moved):
         if p is points[i]:
             continue
         u = under(p)
@@ -850,6 +885,8 @@ def draw_tool_rows(context, P, room):
         if ref:
             rows += [[field('Deeper at Tip', ('prop', 'draw_deeper', ''))],   # (ours, 1.2.38: stroke_deeper)
                      [field('Max Height', ('prop', 'draw_max_height', ''))]]
+            if not hm.draw_max_height:
+                rows.append([field('View Clearance', ('prop', 'draw_clearance', ''))])
         rows += [[field('Root Rise', ('prop', 'draw_rise', ''))], [GAP],
                  [fitted(context, 'Simplify', simp, width=max(2 * per, item_need(context, simp)))]]
         if hm.draw_simplify_mode == 'COUNT':

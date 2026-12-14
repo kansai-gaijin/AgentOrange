@@ -147,6 +147,32 @@ def test_smooth_depth():
     assert fair(points, ds, [1.] * 5, 3) == points
 
 
+def test_view_clearance():
+    """The lock goes over the visible shoulder on either side. Ease the push past its outline."""
+    ref = bpy.data.objects.new("Wider than head", bpy.data.objects['Cube'].data)
+    bpy.context.scene.collection.objects.link(ref)
+    ref.scale = (2., 1., .9)
+    bpy.context.view_layer.update()
+    for side in (-1, 1):
+        rays = [((x, 0., side * 4.), (0., 0., -side)) for x in (0., .4, .8, .99, 1.02, 1.8)]
+        raw = shapes.reference_path(ref, rays)
+        moved = shapes.reference_path(ref, rays, clearance=.03)
+        assert all(abs(p.z * side - .9) < 1e-5 for p in raw)
+        assert all(abs(p.z * side - 1.03) < 1e-5 for p in moved[:4])
+        assert .9 < moved[4].z * side < 1.03
+        assert moved[-1] == raw[-1]
+        assert all(a.xy == b.xy for a, b in zip(raw, moved))
+        rooted = shapes.reference_path(ref, rays, clearance=.03, rise=.02, depth=.01)
+        assert abs(rooted[0].z * side - 1.) < 1e-5
+        assert abs(rooted[1].z * side - 1.02) < 1e-5
+    try:
+        shapes.reference_path(ref, rays, clearance=.01, max_height=.02)
+    except ValueError as e:
+        assert "Max Height" in str(e)
+    else:
+        raise AssertionError("Accepted conflicting height and view constraints")
+
+
 def test_narrow_roots():
     """Retain a fan's closely spaced, distinct columns through conversion."""
     import math
@@ -176,5 +202,6 @@ if __name__ == "__main__":
     test_trace()
     test_through()
     test_smooth_depth()
+    test_view_clearance()
     test_narrow_roots()
     print("Reference checks passed")

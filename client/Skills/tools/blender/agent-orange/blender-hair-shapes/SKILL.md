@@ -559,6 +559,14 @@ only adds the root of each converted lock and the strands.
       `S.reference_path(mesh, rays, smooth_depth=6)`. Each sample stays on its viewing ray, both
       ends stay fixed, and Depth and Root Rise follow. Use Keep All to retain every anchor.
       A whole stretch on the wrong surface still needs tracing from another angle.
+    - **View Clearance** (1.2.74, with Max Height off) fits loose hair over a shoulder when the
+      reference bust differs from the head. Draw from the front for hair in front of the shoulder,
+      from behind for hair down the back. A stroke crossing the bust moves towards the viewer and
+      starts turning before it reaches the shoulder. Try 2–3% with Depth 0, or use
+      `S.reference_path(mesh, rays, clearance=.01)` for 10 mm. Depth and Root Rise act afterwards.
+      Use a view where the lock belongs in front of everything it crosses. Keep this off under a
+      tie or on a part. Check from below for strands slipping under an open rim. Keep Out Of Head
+      only handles small intrusions and cannot decide which side of a shoulder the lock belongs on.
     - **Measure from Cap** (1.2.70, with a Hair cap set) takes Depth, Root Rise and Max Height from
       the scalp. Use it along the sides of a pullback. Measured from the head, strokes behind an ear
       can climb over its rim and bulge sideways. A 7–10 mm Max Height measured from the cap kept

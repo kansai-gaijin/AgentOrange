@@ -579,13 +579,10 @@ _head_tris = {}                                                     # id(TriMesh
 _head_bvh = {}                                                      # id(TriMesh) -> (the TriMesh, mathutils BVHTree)
 
 
-def head_nearest(P):
-    """ours (lot 4.7b item 6: Alt in an anchor drag): p -> (the closest point of the head to a model-space point, its
-    face's normal) as V3, or None — a BVH of the head's triangles (mathutils), kept with its TriMesh; None without a
-    head"""
+def head_bvh(P):
+    """Head triangles in model space, shared by nearest-point and clearance queries."""
     from mathutils.bvhtree import BVHTree
     from ..core import edit
-    from ..core.vec3 import V3
     tm = edit.head_trimesh(P)
     if tm is None:
         return None
@@ -595,7 +592,15 @@ def head_nearest(P):
         idx = tm.index
         c = (tm, BVHTree.FromPolygons([(p.x, p.y, p.z) for p in tm.pos], [idx[i:i + 3] for i in range(0, len(idx) - 2, 3)], all_triangles=True))
         _head_bvh[id(tm)] = c
-    bvh = c[1]
+    return c[1]
+
+
+def head_nearest(P):
+    """p -> (the closest point of the head to a model-space point, its face's normal) as V3, or None."""
+    from ..core.vec3 import V3
+    bvh = head_bvh(P)
+    if bvh is None:
+        return None
 
     def nearest(p):
         loc, nor, _i, _d = bvh.find_nearest(Vector((p.x, p.y, p.z)))
