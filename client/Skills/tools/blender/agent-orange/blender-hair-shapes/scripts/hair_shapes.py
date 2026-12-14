@@ -1754,7 +1754,8 @@ def _curves_object(name, parent=None):
 
 
 KEEP_OUT = "AO Keep Out Of Head"
-KEEP_OUT_VERSION = 2
+KEEP_OUT_VERSION = 3
+RIM_DISTANCE = 0.002
 
 
 def keep_out_group():
@@ -1763,7 +1764,8 @@ def keep_out_group():
     and none of it goes through the model.
     A point counts as inside only when it's within Reach of the surface and mostly under it, along
     the normal. Hair hanging past a bust's open rim, or far off to the side of a horn, sits beside
-    the nearest surface, not under it, and is left alone (version 1 snapped such points onto it)."""
+    the nearest surface, not under it, and is left alone. Exclude hits on the cut edge itself even
+    where the surface faces away and its normal points straight through the overhanging hair."""
     ng = bpy.data.node_groups.get(KEEP_OUT)
     if ng is not None and ng.get("hs_version", 1) >= KEEP_OUT_VERSION:
         return ng
@@ -1865,18 +1867,24 @@ def keep_out_group():
         one.data_type, one.operation = "INT", "EQUAL"
         L.new(en.outputs["Face Count"], one.inputs["A"])
         one.inputs["B"].default_value = 1
-        on_edge = N.new("GeometryNodeFieldOnDomain")
-        on_edge.domain, on_edge.data_type = "EDGE", "BOOLEAN"
-        L.new(one.outputs[0], next(s for s in on_edge.inputs if s.enabled))
-        rim = N.new("GeometryNodeSampleNearestSurface")
-        rim.data_type = "FLOAT"
-        L.new(solid, rim.inputs["Mesh"])
-        L.new(next(s for s in on_edge.outputs if s.enabled), rim.inputs["Value"])
-        L.new(N.new("GeometryNodeInputPosition").outputs[0], rim.inputs["Sample Position"])
-        inner = N.new("FunctionNodeCompare")
-        inner.data_type, inner.operation = "FLOAT", "LESS_THAN"
-        L.new(rim.outputs["Value"], inner.inputs["A"])
-        inner.inputs["B"].default_value = 0.001
+        # Averaging an edge selection onto faces loses the boundary. Measure from the nearest
+        # face hit to the actual open edges, as in report(). Closed solids have no valid rim.
+        edges = N.new("GeometryNodeSeparateGeometry")
+        edges.domain = "EDGE"
+        L.new(solid, edges.inputs["Geometry"])
+        L.new(one.outputs[0], edges.inputs["Selection"])
+        rim = N.new("GeometryNodeProximity")
+        rim.target_element = "EDGES"
+        L.new(edges.outputs["Selection"], rim.inputs["Geometry"])
+        L.new(near, rim.inputs["Sample Position"])
+        close = N.new("FunctionNodeCompare")
+        close.data_type, close.operation = "FLOAT", "LESS_THAN"
+        L.new(rim.outputs["Distance"], close.inputs["A"])
+        close.inputs["B"].default_value = RIM_DISTANCE
+        inner = N.new("FunctionNodeBooleanMath")
+        inner.operation = "NAND"
+        L.new(rim.outputs["Is Valid"], inner.inputs[0])
+        L.new(close.outputs[0], inner.inputs[1])
         sel = N.new("FunctionNodeBooleanMath")
         sel.operation = "AND"
         L.new(both.outputs[0], sel.inputs[0])
@@ -3963,7 +3971,7 @@ def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None):
                         for sb, smi, srim in solids:
                             loc, nor, _i, _d = sb.find_nearest(smi @ p)
                             s = (smi @ p - loc).dot(nor)
-                            if s < -0.0005 and not (srim and srim.find(loc)[2] < 0.002):
+                            if s < -0.0005 and not (srim and srim.find(loc)[2] < RIM_DISTANCE):
                                 deep = max(deep, -s)
                     if deep:
                         inside += 1

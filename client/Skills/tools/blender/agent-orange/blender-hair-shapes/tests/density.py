@@ -114,10 +114,42 @@ def test_section_roots():
     assert hs.report([baked], shapes=second.name)[baked.name]["backwards"] > 0
 
 
+def test_open_edge():
+    """A lock above a flat surface dips through it and then continues past its cut edge."""
+    sheet = bpy.data.meshes.new("Sheet")
+    sheet.from_pydata([(i * .05, j * .05, 0.) for j in (-1, 0, 1) for i in (-2, -1, 0, 1, 2)], [],
+                      [(i, i + 1, i + 6, i + 5) for i in range(10) if i % 5 < 4])
+    head = bpy.data.objects.new("Sheet", sheet)
+    bpy.context.scene.collection.objects.link(head)
+    hs.lock("Edge", [(0., 0., .001), (.04, 0., -.01), (.08, 0., .002), (.105, 0., -.014)],
+            radii=.0001, collection="Edge section")
+    ob = hs.hair("Edge hair", collection="Edge section", parent=head, guides=4, points=48,
+                 children=0, trim=0, noise=0, frizz=0, clump=0)
+    ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    pos = ev.attributes["position"].data
+    assert len(ev.curves) > 0
+    for curve in ev.curves:
+        first = curve.first_point_index
+        pts = [pos[i].vector.copy() for i in range(first, first + len(curve.points))]
+        # Keep the root and the dip on the surface, and the overhanging tip below it.
+        assert abs(pts[0].z - .0005) < 1e-5
+        assert min(p.z for p in pts if .03 < p.x < .05) > .0004
+        assert pts[-1].x > .104 and pts[-1].z < -.013
+
+    # A closed mesh has no open edges. Its entire surface still protects the body.
+    bpy.ops.mesh.primitive_cube_add(size=.2, location=(0., 0., -.1))
+    closed = bpy.context.active_object
+    other = hs.hair("Closed", collection="Edge section", parent=closed, guides=4, points=48,
+                    children=0, trim=0, noise=0, frizz=0, clump=0)
+    result = hs.report([other], closed, shapes="Edge section")[other.name]
+    assert result["strands"] > 0 and not result["inside"]
+
+
 hs.lock("Lock", [(0, 0, 0), (0, 0.003, -0.05), (0, 0, -0.1)])
 for kind in ("Duplicate", "Layered", "Switched"):
     test_counts(kind)
 test_mixed()
 test_filtered()
 test_section_roots()
+test_open_edge()
 print("Render-density checks passed")

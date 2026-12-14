@@ -134,6 +134,10 @@ Then the rules carry through every step:
 - `hs.hair(..., parent=head, cap=cap)` and `hs.strays(..., cap=cap)`: a live "Keep Out Of Head" modifier
   puts every root on the cap. It also pushes back out any point that frizz, noise or clumping took
   into the head. `hs.baby_hair(..., cap=cap)` grows only on the cap.
+  - From 1.2.81, Keep Out Of Head checks the distance from the nearest face hit to the open
+    edges themselves. Hair hanging past a cut bust can look fine in a report yet bend sharply
+    onto the rim in an older modifier. Inspect it from below. New hair uses version 3 of the
+    node group. Existing modifiers keep their group until you regenerate the hair.
 - `hs.report(hair, head, cap=cap)`: `inside` (strands that go into the head) and `off_cap` (roots off the
   cap) must both be 0.
 - **Anything else on the head** (horns, a crown, a helmet) is an obstacle too:
