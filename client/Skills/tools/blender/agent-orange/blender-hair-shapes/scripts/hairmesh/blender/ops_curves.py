@@ -911,6 +911,7 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
     world = lambda v: m @ Vector(coords.to_blender(v))
     shape = _body(body)
     CU.rebuild_dirty(P)
+    refined = set()
     if step > 0.0:
         for c in cs:
             if c.dirty:                                             # (anchors put into a curve welded along it)
@@ -934,6 +935,7 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
                     x = span[i].lerp(span[i + 1], (run - far[i]) / max(far[i + 1] - far[i], 1e-12))
                     edit.insertAnchorAt(P, c, seg, V3(*coords.from_blender(*(inv @ x))))
                     info['added'] += 1
+                    refined.add(c.id)
         CU.rebuild_dirty(P)
     mine = {c.id for c in cs}
     users = P.anchor_curves()
@@ -957,6 +959,7 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
             changed = True
         if changed:
             info['moved'] += 1
+        if changed or c.id in refined:
             info['changed'].append(c.id)
     if gone:
         edit.deleteAnchors(P, gone, False)
@@ -1027,10 +1030,12 @@ class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
             self.report({'WARNING'}, "Rest On Body needs a mesh to rest the hair on: name it in Body, or set the project's head")
             return {'CANCELLED'}
         info = rest_curves(root, P, cs, body, self.clearance, self.stack, self.step)
-        if not info['moved']:
+        if not info['moved'] and not info['added']:
             self.report({'INFO'}, f'No selected curve runs into {body.name}')
             return {'CANCELLED'}
         msg = f"{info['moved']} of {info['curves']} curve{'s' if info['curves'] != 1 else ''} laid on {body.name}"
+        if not info['moved']:
+            msg = f"Refined the curves near {body.name} without moving them"
         if info['added']:
             msg += f" ({info['added']} anchor{'s' if info['added'] != 1 else ''} added)"
         if info['cut']:

@@ -358,6 +358,9 @@ ornaments):
       style after settling a few ends used to take longer than solving the contact. For separate
       locks on opposite shoulders, you can put both calls in one `with S.batch():` and convert
       after it. Keep the layers that should pile up together in the same `S.rest` call.
+    - A curve can graze the body between anchors. Rest On Body can then add anchors that already
+      clear the skin. Since 1.2.98 the menu saves this edit for undo and reopening, even with no
+      movement. In the script report, check `added` as well as `moved` before skipping conversion.
     - Each curve is followed from its root, like a strand let down. Where it meets the skin it runs on
       along it, 5 mm off (`clearance=`), the way its own end leads, else downhill, and it stays as
       long as it was. Past the body it hangs on as drawn. A root, and hair that lies on the head from

@@ -284,6 +284,16 @@ def test_operator(body):
     assert bpy.ops.hairmesh.rest_on_body(body=body.name, clearance=.01) == {'FINISHED'}
     pts = [world(root, coords, a.pos) for a in shapes._current()[1].items[ids[0]].anchors]
     assert min(gap(body, p) for p in pts[20:]) > .009 - 2e-4
+    # The sampled curve grazes the shoulder between steps. The new anchors are all
+    # clear already. The menu must still save the edit and give it an undo step.
+    grazing = shapes.group("Grazing")
+    cid = shapes.curve(grazing, [Vector((.204, 0., z)) for z in (1.58, 1.45, 1.27)])
+    select.store(hm, Selection([cid], []))
+    assert bpy.ops.hairmesh.rest_on_body(step=.04) == {'FINISHED'}
+    count = len(shapes._current()[1].items[cid].anchors)
+    assert count > 3
+    get('blender.session').forget_model(root.name)
+    assert len(shapes._current()[1].items[cid].anchors) == count
 
 
 def open_edges(ob):
