@@ -1982,7 +1982,7 @@ def _keep_out(ob, head, cap=None, avoid=None):
 def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0, density=0, children=60, spread=0.0025, clump=0.55, clump_shape=0.3,
          tip_spread=0.0, trim=0.02, frizz=0.0006, noise=0.0012, noise_scale=40.0, curl=0.0, strand_radius=0.00006,
          material=None, parent=None, viewport=0.1, seed=0, cumulative=False, cap=None, avoid=None, layers=None,
-         taper=0.1, clumps=None, thin=None, fade=0.0, volume=0.0, even_roots=True):
+         taper=0.1, clumps=None, thin=None, fade=0.0, volume=0.0, even_roots=True, root_taper=0.0):
     """Strand hair from every lock in `collection`. Guides: `guides` per lock round its edge, two inner
     rings (at `fill` and fill x 0.4 of its radius) and the centre line, each `points` long. Mesh shapes (rooted
     by a creased edge or a UV seam) are first smoothed (`smoothness` Catmull-Clark levels) and made denser
@@ -1996,7 +1996,8 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
       blunt ends; keep it under the shortest lock's length) ->
       Frizz (m) -> Noise (m, scale) -> Curl (m radius, 0 = none) -> Profile (strand radius; `taper`: how
       early the strand thins, 0.1 full down to the last few percent, 0.5 thinning evenly from the root) ->
-      Tip Fade (`fade` > 0: each strand eases to a point over that last share of its length, see tip_fade()).
+      Tip Fade (`fade` > 0: each strand eases to a point over that last share of its length, see tip_fade()) ->
+      Root Taper (`root_taper` > 0: soften the hairline over this distance in metres, see taper_roots()).
     Frizz and noise are plain offsets in metres (`cumulative` False), the same on a short bang and a
     long braid; True gives the bundled groups' default, where offsets add up along the strand.
     Last before the profile, Keep Out Of Head (with `parent`, the head): each strand's root onto the
@@ -2061,6 +2062,8 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     _modifier(ob, g["Set Hair Curve Profile"], {"Radius": strand_radius, "Shape": taper})
     if fade > 0:
         tip_fade(ob, fade=fade)
+    if root_taper > 0:
+        taper_roots(ob, length=root_taper, seed=seed)
     if material:
         ob.data.materials.append(material)
     return ob
@@ -2733,6 +2736,80 @@ def tip_fade(ob, fade=0.2, tip=0.0):
     if "Set Hair Curve Profile" in names:
         i, j = names.index("Tip Fade"), names.index("Set Hair Curve Profile")
         ob.modifiers.move(i, j + 1 if i > j else j)
+    return md
+
+
+ROOT_TAPER = "HS Root Taper"
+
+
+def root_taper_group():
+    """Soften the start of a strand by scaling its existing profile over a distance from the root."""
+    ng = bpy.data.node_groups.get(ROOT_TAPER)
+    if ng:
+        return ng
+    ng = bpy.data.node_groups.new(ROOT_TAPER, "GeometryNodeTree")
+    ng.is_modifier = True
+    io = ng.interface
+    io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    for name, default, subtype, desc in (
+        ("Length", 0.005, "DISTANCE", "Distance from the root to full width. Zero leaves the profile unchanged"),
+        ("Root", 0.1, "FACTOR", "Fraction of the strand radius at the root"),
+        ("Variation", 0.5, "FACTOR", "Shorten the taper by up to this share, independently per strand"),
+    ):
+        socket = io.new_socket(name, in_out="INPUT", socket_type="NodeSocketFloat")
+        socket.default_value, socket.min_value, socket.max_value = default, 0., 1.
+        socket.subtype, socket.description = subtype, desc
+    io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
+    io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N, L = ng.nodes.new, ng.links.new
+    gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+    # Sample a single distance for each strand. Varying this per point would give the strand a beaded profile.
+    rnd = N("FunctionNodeRandomValue")
+    rnd.data_type = "FLOAT"
+    L(_out(N("GeometryNodeCurveOfPoint"), "Curve Index"), _in(rnd, "ID"))
+    L(_out(gin, "Seed"), _in(rnd, "Seed"))
+    L(_out(gin, "Variation"), _in(rnd, "Max"))
+    share = N("ShaderNodeMath")
+    share.operation = "SUBTRACT"
+    share.inputs[0].default_value = 1.
+    L(_out(rnd, "Value"), share.inputs[1])
+    length = N("ShaderNodeMath")
+    length.operation = "MULTIPLY"
+    L(share.outputs[0], length.inputs[0])
+    L(_out(gin, "Length"), length.inputs[1])
+    along = _out(N("GeometryNodeSplineParameter"), "Length")
+    ease = N("ShaderNodeMapRange")
+    ease.data_type, ease.interpolation_type, ease.clamp = "FLOAT", "SMOOTHSTEP", True
+    L(along, _in(ease, "Value"))
+    L(length.outputs[0], _in(ease, "From Max"))
+    L(_out(gin, "Root"), _in(ease, "To Min"))
+    _in(ease, "To Max").default_value = 1.
+    mul = N("ShaderNodeMath")
+    mul.operation = "MULTIPLY"
+    L(N("GeometryNodeInputRadius").outputs[0], mul.inputs[0])
+    L(_out(ease, "Result"), mul.inputs[1])
+    sel = N("ShaderNodeMath")
+    sel.operation = "LESS_THAN"
+    L(along, sel.inputs[0])
+    L(length.outputs[0], sel.inputs[1])
+    setr = N("GeometryNodeSetCurveRadius")
+    L(_out(gin, "Geometry"), _in(setr, "Curve"))
+    L(sel.outputs[0], _in(setr, "Selection"))
+    L(mul.outputs[0], _in(setr, "Radius"))
+    L(setr.outputs[0], gout.inputs[0])
+    return ng
+
+
+def taper_roots(ob, length=0.005, root=0.1, variation=0.5, seed=0):
+    """Ease each strand from a fraction of its radius to full width over at most length metres.
+    Update in place. The roots stay attached and the existing profile and tip fade still apply."""
+    md = ob.modifiers.get("Root Taper") or _modifier(ob, root_taper_group(), {}, name="Root Taper")
+    _set_inputs(md, {"Length": length, "Root": root, "Variation": variation, "Seed": seed})
+    names = [m.name for m in ob.modifiers]
+    after = max((names.index(n) for n in ("Set Hair Curve Profile", "Tip Fade") if n in names), default=-1)
+    if after >= 0:
+        i = names.index(md.name)
+        ob.modifiers.move(i, after + 1 if i > after else after)
     return md
 
 
@@ -4415,7 +4492,7 @@ def _render_strands(ob):
 
 def _layer_guide_counts(live):
     """Count guides together for ordinary Strand Layers stacks. Never infer a count after a filter."""
-    preserve = {CLUMP_MAP, VOLUME, THIN, FADE, KEEP_OUT, "Clump Hair Curves", "Trim Hair Curves",
+    preserve = {CLUMP_MAP, VOLUME, THIN, FADE, ROOT_TAPER, KEEP_OUT, "Clump Hair Curves", "Trim Hair Curves",
                 "Frizz Hair Curves", "Hair Curves Noise", "Curl Hair Curves", "Set Hair Curve Profile"}
     hidden, fast = [], []
     try:

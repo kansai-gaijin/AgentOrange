@@ -572,6 +572,9 @@ class HS_OT_shape_strands(bpy.types.Operator):
     root_share: FloatProperty(name="Root share", default=0.3, min=0.0, max=1.0, subtype="FACTOR",
                               description="The share of the wander at the root itself: higher spreads the roots, so "
                                           "no lines of scalp show between guides at a part")
+    root_taper: FloatProperty(name="Root taper", default=0., min=0., max=1., unit="LENGTH", precision=4,
+                              description="Soften a sharp hairline by thinning each strand over this distance "
+                                          "from its root, with some variation in length. Zero keeps the full radius")
     strand_radius: FloatProperty(name="Strand radius", default=0.00006, min=0.0, unit="LENGTH", precision=5)
     taper: FloatProperty(name="Tip taper", default=0.1, min=0.0, max=1.0,
                          description="How early each strand thins towards its tip: 0.1 stays full almost to the end "
@@ -634,7 +637,7 @@ class HS_OT_shape_strands(bpy.types.Operator):
                                        smoothness=self.smoothness, density=self.density, strand_radius=self.strand_radius,
                                        viewport=context.scene.hs_viewport, taper=self.taper, frizz=self.frizz,
                                        noise=self.noise, strays=self.strays, trim=self.trim, fade=self.fade,
-                                       volume=self.volume, even_roots=self.even_roots,
+                                       volume=self.volume, even_roots=self.even_roots, root_taper=self.root_taper,
                                        thin=_thin(self.thin, self.thin_bias,
                                                   self.clump_lengths if self.clump_size > 0 and self.clumping > 0 else 0.0))
         except RuntimeError as e:
@@ -1470,6 +1473,8 @@ SETTINGS = {
     "Frizz Hair Curves": (("Distance", "Frizz", 1), ("Shape", None, None), ("Seed", None, None)),
     "Hair Curves Noise": (("Distance", "Noise", 3), ("Scale", None, None), ("Seed", None, None)),
     "Set Hair Curve Profile": (("Radius", "Strand Radius", 0.2), ("Shape", "Taper", None)),
+    "HS Root Taper": (("Length", "Root Taper", 15), ("Root", "Root Radius", None),
+                      ("Variation", None, None), ("Seed", None, None)),
     "AO Keep Out Of Head": (("Margin", None, 3),),
 }
 PLAIN = {"NodeSocketFloat", "NodeSocketInt", "NodeSocketBool", "NodeSocketVector"}

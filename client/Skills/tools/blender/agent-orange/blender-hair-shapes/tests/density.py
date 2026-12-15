@@ -90,6 +90,30 @@ def test_flyaways():
     assert 10 < changed < 140, changed
 
 
+def test_root_taper():
+    ob = hs.hair("Soft edge", guides=4, points=41, trim=0, noise=0, frizz=0, children=0, clump=0,
+                 strand_radius=.00006, fade=.2, root_taper=.009)
+    assert ob.modifiers[-1].name == "Root Taper"
+
+    def profile(length, variation=0.):
+        hs.taper_roots(ob, length, root=.2, variation=variation)
+        ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        pos, rad = ev.attributes["position"].data, ev.attributes["radius"].data
+        return [p.vector.copy() for p in pos], [r.value for r in rad], [c.first_point_index for c in ev.curves]
+
+    p, full, starts = profile(0.)
+    q, soft, other = profile(.009)
+    assert p == q and starts == other and len(starts) == 11
+    assert len([m for m in ob.modifiers if m.name.startswith("Root Taper")]) == 1
+    for i in starts:
+        assert full[i] > 0. and abs(soft[i] / full[i] - .2) < 1e-5
+        assert .2 < soft[i + 1] / full[i + 1] < 1.
+        assert soft[i + 5:i + 41] == full[i + 5:i + 41]
+        assert soft[i + 40] < soft[i + 35]
+    r, varied, _ = profile(.009, .6)
+    assert r == p and varied != soft and profile(0.)[1] == full
+
+
 def test_mixed():
     a, b = make("Layered"), make("Duplicate")
     fixed = hs.hair("Fixed", guides=4, children=0, clump=0, trim=0)
@@ -176,6 +200,7 @@ hs.lock("Lock", [(0, 0, 0), (0, 0.003, -0.05), (0, 0, -0.1)])
 for kind in ("Duplicate", "Layered", "Switched"):
     test_counts(kind)
 test_flyaways()
+test_root_taper()
 test_mixed()
 test_filtered()
 test_section_roots()
