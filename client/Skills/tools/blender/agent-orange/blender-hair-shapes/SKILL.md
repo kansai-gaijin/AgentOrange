@@ -227,7 +227,9 @@ ornaments):
   40 % of their group's full length are left out (Leave Out Stubs), or they fold the walls between
   their full-length neighbours. The full length is the median of the longer half of the group's
   curves (1.2.102). Half of them can be stubs, and one overlong curve does not count. Before, it was
-  the median of all the curves. Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet.
+  the median of all the curves. With Closed walls set it to 80 %: a curve much shorter than the
+  curves beside it stretches the walls between them (see `stubs` under Hair that hangs from a tie).
+  Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet.
   **Merge Roots** defaults to zero (1.2.71). Leave it there for a tight fan that opens into a wide
   fringe. Convert preserves the columns of a single open strip or closed ring down to coincident
   boundaries. It checks loop numbers when marking roots so a fold near the first row grows hair only
@@ -310,7 +312,7 @@ ornaments):
   - **Hair that hangs from a tie** (1.2.92: a ponytail, a pigtail, the plume above one). Its traced
     lines start where the hair leaves the elastic, in mid-air, and hair grows only from the cap.
     Pass the elastic:
-    `S.flow_group(ref, "Pigtail", faces=..., walls="CLOSED", tie=tie, cap=cap, stubs=.4)`.
+    `S.flow_group(ref, "Pigtail", faces=..., walls="CLOSED", tie=tie, cap=cap, stubs=.8)`.
     Every line then starts at its end by the tie, gets a root on the cap under the tie and passes
     through the opening. The lock keeps its cross-section, scaled to fill 70 % of the opening, so
     walls don't cross on the way down and the roots lie apart. By hand: Curves to Hair Shapes >
@@ -320,7 +322,7 @@ ornaments):
       the tie. One that rounds a blunt tip and comes back up the other side is cut at the tip.
       `S.tie_lines(lines, tie)` does both for your own lines. `S.through_tie(lines, tie, cap)` adds
       the roots.
-    - `stubs=.4` leaves out lines under 40 % of the lock's full length, as Leave Out Stubs does. A
+    - `stubs=.8` leaves out lines under 80 % of the lock's full length, as Leave Out Stubs does. A
       closed plume traced with its stubs, and with a line that went round its tip left whole, grew
       flat fins beside the tip. `info["stubs"]` says how many lines went.
     - The full length is the median of the longer half of the lines (1.2.102). Half the lines can be
@@ -330,10 +332,26 @@ ornaments):
       were still 16 and 23 cm, beside eight of 33 to 34 cm. A test lock with that pattern (eight
       lines of 33 cm, two of 20 and 23 cm, seven stubs) now loses all nine short lines at
       `stubs=.8`, and the seven stubs at `stubs=.4`.
-    - On hair15 three of a pigtail's ten closed locks grew a ladder of strands across the lock. Each
-      had a curve much shorter than the rest: 49 %, 66 % and 70 % of the lock's median length.
-      Locks whose curves all reach about 75 % had none. Rebuilt with `stubs=.8`, the second lock
-      had 8 curves of 41 to 44 cm and clean strands.
+    - On hair15 three of a pigtail's ten closed locks grew a ladder of strands across the lock. They
+      were built with `stubs=.4`. Each had a curve much shorter than the rest: 49 %, 66 % and 70 %
+      of the lock's median length. Locks whose curves all reach about 75 % had none. Rebuilt with
+      `stubs=.8`, the second lock had 8 curves of 41 to 44 cm and clean strands.
+    - Why a short curve does that (measured for 1.2.103). Every curve of a lock gets the same
+      number of loops. A short curve's loops are packed into its own length. So a loop of the wall
+      beside it joins a point on the short curve to a point much further down its long neighbour.
+      The wall stretches along the lock, and it bulges by a share of that stretch. Test: nine
+      curves round a ring 2 cm across, `segs=2`, `bulge=.15`, eight of them 33 cm long. With the
+      ninth also 33 cm the longest mesh edge is 5 mm, and nothing lies further than 1.0 cm from
+      the lock's middle. With the ninth at 28 cm: 26 mm and 1.7 cm. At 23 cm: 52 mm and 2.4 cm.
+      At 16 cm: 89 mm and 3.5 cm. No strand leaves its column of the mesh. The strands across the
+      lock are the columns of the stretched walls. Even Roots adds strands where columns lie that
+      far apart: 24 of that last lock's 60. That lock's strands end a step apart all the way from
+      16 to 33 cm down, like rungs.
+    - The same through a tie: ten lines round a ring 4 cm across, eight of 26 cm, one of 16 cm and
+      one of 9 cm. With every line kept the longest mesh edge is 90 mm and the walls reach 3.8 cm
+      from the lock's middle. `stubs=.4` leaves out the 9 cm line only: 57 mm and 2.7 cm.
+      `stubs=.8` leaves out both: 14 mm and 2.1 cm, as far as the lock itself reaches. Converting
+      does not mend a short curve. Leave it out.
     - Several locks from one tie (spikes fanned over a pigtail): trace the cluster once with
       `S.flow_lines` over every face past the tie, then group the lines by where their tips meet.
       Give each face to the lock of its nearest line and call `flow_group` once per lock. Lines

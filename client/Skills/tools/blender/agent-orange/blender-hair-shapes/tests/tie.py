@@ -322,11 +322,16 @@ def test_stubs(tie):
     coords = shapes._mods()[1]('blender.coords')
     opts = dict(walls="CLOSED", tie=tie, hair_only=False, texture=False, spacing=.007, min_length=.04)
 
-    def traced(name, lines, stubs):
+    def traced(name, lines, stubs, convert=False):
         ref = strips(name, lines)
         info = shapes.flow_group(ref, name, stubs=stubs, **opts)
         project = shapes._current()[1]
         tips = [Vector(coords.to_blender(project.items[c].anchors[-1].pos)).z for c in info["curves"]]
+        if convert:                                                 # the converted lock's longest mesh edge
+            meshes = [ob for ob in shapes.convert([info["group"]]) if ob.get("hairmesh_group") == name]
+            assert meshes
+            info["edge"] = max((ob.matrix_world.to_3x3() @ (ob.data.vertices[a].co - ob.data.vertices[b].co)).length
+                               for ob in meshes for a, b in (e.vertices for e in ob.data.edges))
         shapes.delete(info["group"])
         bpy.data.objects.remove(ref)
         return info, tips
@@ -335,16 +340,20 @@ def test_stubs(tie):
     # is the 23 cm line, and 80 % of that left out the seven stubs but kept the 20 and 23 cm lines.
     short = [.05, .23, .06, .07, .20, .08, .09, .10, .12]
     many = hanging([short[i // 2] if i % 2 == 0 else .33 for i in range(17)])
-    info, tips = traced("Many", many, .8)
+    info, tips = traced("Many", many, .8, convert=True)
     assert info["lines"] == 17 and info["stubs"] == 9 and len(info["curves"]) == 8
     assert max(tips) - min(tips) < .005                             # the eight left all reach the lock's tip
+    # A curve of a lock gets all the lock's loops, a short one's packed into its length, and the walls beside it
+    # stretch along the lock by what it lacks (edges of 9 cm beside a curve of half the length). With the short lines
+    # out nothing is stretched: the longest edge is a wall's width or a loop's step.
+    assert info["edge"] < .02
     info, tips = traced("Many", many, .4)
     assert info["stubs"] == 7 and len(info["curves"]) == 10         # 20 and 23 cm are over 40 % of 33 cm
     # One short line among 9, at two thirds of the others: out at 80 %, in at 40 %.
     one = hanging([.33] * 8 + [.22])
-    info, tips = traced("One", one, .8)
+    info, tips = traced("One", one, .8, convert=True)
     assert info["lines"] == 9 and info["stubs"] == 1 and len(info["curves"]) == 8
-    assert max(tips) - min(tips) < .005
+    assert max(tips) - min(tips) < .005 and info["edge"] < .02
     info, tips = traced("One", one, .4)
     assert info["stubs"] == 0 and len(info["curves"]) == 9
     # Curves to Hair Shapes applies the same rule.

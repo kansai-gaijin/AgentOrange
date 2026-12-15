@@ -245,7 +245,15 @@ def full_length(lengths):
 
 def leave_out_stubs(lines, share):
     """Leave Out Stubs: the lines without those shorter than `share` of their lock's full length (full_length()), and
-    how many went. A share of 0 is off, and two lines are left as they are."""
+    how many went. A share of 0 is off, and two lines are left as they are.
+    Why a short line goes and is not walled in: every curve of a lock gets the lock's loops (core/rows.py,
+    buildRowTables), a short one's packed into its own length, so a loop of the wall beside it joins it to a point
+    much further down its long neighbour. The wall stretches along the lock by the length the line lacks and bulges
+    by a share of that (surfaceData). Measured for 1.2.103 on nine curves round a ring 2 cm across, eight of 33 cm,
+    two segments a wall: the ninth at 28, 23 and 16 cm gave mesh edges up to 26, 52 and 89 mm (5 mm at 33 cm) and
+    walls 1.7, 2.4 and 3.5 cm from the lock's middle (1.0 cm). The strands follow those walls' columns, none leaves
+    its own, and Even Roots fills the stretch with more: strands across the lock, their ends a step apart like rungs.
+    Nothing later mends that, so on a closed lock the share is best 0.8."""
     if share <= 0 or len(lines) < 3:
         return lines, 0
     ln = [sum((b - a).length for a, b in zip(l, l[1:])) for l in lines]
@@ -319,7 +327,13 @@ def order_across(lines):
     """the order of the curves across the lock: the Fiedler vector of their nearness (mean distance between them,
     each resampled root to tip), so a row that bends around the head keeps its order; then 2-opt makes the sum of
     the distances between neighbours as small as it gets, which settles curves the Fiedler vector puts side by side
-    (roots shared at a whorl). Two curves: as they are."""
+    (roots shared at a whorl). Two curves: as they are.
+    The points compared lie at the same share of each curve's length, so a curve much shorter than the rest is far
+    from all of them and comes out at an end of the order, not between the curves beside it. In a closed lock that
+    joins it to curves that are not its neighbours, and still leaves fewer stretched walls (leave_out_stubs()) than
+    the true order round the lock would. Measured for 1.2.103 through a tie, the short lines kept: with two of ten
+    lines short, 3 walls between a short and a long line against 4, reaching 3.8 cm from the lock's middle against
+    4.5; with nine of seventeen, 5 against 17, and 3.7 cm against 5.1. So the order stays as it is."""
     n = len(lines)
     if n < 3:
         return list(range(n))
@@ -1382,7 +1396,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
     anchors: IntProperty(name='Anchors', default=0, min=0, max=200,
                          description="Anchors per curve, evenly along it (0: the spline's own points)")
     stubs: FloatProperty(name='Leave Out Stubs', default=0.4, min=0.0, max=1.0, subtype='FACTOR',
-                         description="After the joins, a curve shorter than this share of its group's full length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours. The full length is the median of the longer half of the group's curves, so half of them can be stubs and one overlong curve does not count (0: keep every curve)")
+                         description="After the joins, a curve shorter than this share of its group's full length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours. The full length is the median of the longer half of the group's curves, so half of them can be stubs and one overlong curve does not count (0: keep every curve). With Closed walls use 0.8: a curve much shorter than the curves beside it stretches the walls between them, and strands run across the lock")
     merge_roots: FloatProperty(name='Merge Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
                                description="Leave out interior curves whose roots are closer than this to a neighbour. Use for duplicate roots in imported loops. Zero keeps every root")
     fit_from: StringProperty(name='Fit From Head', default='',

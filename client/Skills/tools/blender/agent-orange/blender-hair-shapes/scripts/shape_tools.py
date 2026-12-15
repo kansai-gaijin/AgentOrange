@@ -349,7 +349,11 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     the tie and a point inside its opening go ahead of it (through_tie()). Pieces shorter than min_length that a cut
     at the tie leaves are dropped. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs) leaves out lines shorter
     than that share of the lock's full length: on a closed lock a short line's walls to its full-length neighbours
-    stretch into a fin (try 0.4). The full length is the median of the longer half of the lines (1.2.102): half the
+    stretch into a fin, and the strands on them run across the lock (why, with figures: ops_curves.leave_out_stubs).
+    Use 0.8 on a closed lock (1.2.103): at 0.4 three pigtail locks of hair15 kept a curve at 49, 66 and 70 % of the
+    rest and grew such strands, and a lock of them rebuilt at 0.8 was clean. A test lock through a tie, eight lines
+    of 26 cm with one of 16 and one of 9 cm, had mesh edges up to 90 mm with both kept, 57 mm at 0.4 (the 16 cm
+    line stays) and 14 mm at 0.8. The full length is the median of the longer half of the lines (1.2.102): half the
     lines can be stubs, and one overlong line does not count. Before, it was the median of all the lines, a stub's
     own length where most lines were short, so stubs stayed. The report's stubs says how many went. A closed lock
     left with two lines gets one wall between them, a ribbon (before 1.2.94 it got none and converted to nothing).
