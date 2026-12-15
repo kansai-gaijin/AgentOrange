@@ -562,6 +562,10 @@ class HS_OT_shape_strands(bpy.types.Operator):
                                     "(skin shows through thin hair in Cycles: 14-24 on a full head); the viewport "
                                     "shows the Viewport share of them")
     wander2: FloatProperty(name="Wander (strands)", default=0.004, min=0.0, unit="LENGTH", precision=4)
+    flyaways: FloatProperty(name="Flyaways", default=0.0, min=0.0, max=1.0, subtype="FACTOR",
+                            description="Share of strands that stray from each clump within the same hair object")
+    flyaway_wander: FloatProperty(name="Flyaway wander", default=0.008, min=0.0, max=1.0, unit="LENGTH", precision=4,
+                                  description="Extra wander on those strands, growing from zero over a quarter wave")
     wave: FloatProperty(name="Wave length", default=0.07, min=0.001, unit="LENGTH", precision=3)
     root_fade: FloatProperty(name="Root fade", default=0.03, min=0.0, max=1.0, unit="LENGTH", precision=3,
                              description="The wander grows to full over this far from the root")
@@ -623,7 +627,8 @@ class HS_OT_shape_strands(bpy.types.Operator):
                                        cap=context.scene.hs_cap,
                                        layers={"layer1": self.layer1, "wander1": self.wander1, "layer2": self.layer2,
                                                "wander2": self.wander2, "wave": self.wave, "root_fade": self.root_fade,
-                                               "root_share": self.root_share},
+                                               "root_share": self.root_share, "flyaways": self.flyaways,
+                                               "flyaway_wander": self.flyaway_wander},
                                        points=self.points,
                                        clumps=clumps,
                                        smoothness=self.smoothness, density=self.density, strand_radius=self.strand_radius,
@@ -1456,7 +1461,8 @@ SETTINGS = {
                           ("Smoothness", None, None), ("Density", None, None), ("Even Roots", None, None)),
     "HS Strand Layers": (("Layer 1", None, None), ("Wander 1", None, 10), ("Layer 2", None, None),
                          ("Wander 2", None, 5), ("Wave Length", None, 200), ("Root Fade", None, 30),
-                         ("Root Share", None, None), ("Clumping", None, None), ("Seed", None, None)),
+                         ("Root Share", None, None), ("Clumping", None, None), ("Flyaways", None, None),
+                         ("Flyaway Wander", None, 25), ("Seed", None, None)),
     "Duplicate Hair Curves": (("Amount", "Children", None), ("Radius", "Spread", 20), ("Seed", None, None)),
     "Clump Hair Curves": (("Factor", "Clumping", None), ("Shape", None, None), ("Tip Spread", None, None),
                           ("Guide Distance", "Clump Size", 30)),

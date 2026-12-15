@@ -63,6 +63,33 @@ def test_counts(mode):
         assert not old.show_viewport and not old.show_render
 
 
+def test_flyaways():
+    # The loose strands stay in this section. Moving a strand starts above its root, even with Root Fade off.
+    layers = dict(layer1=3, layer2=8, root_share=1., root_fade=0., viewport=1., seed=17)
+    ob = hs.hair("Loose", guides=4, points=11, trim=0, noise=0, frizz=0, layers=layers)
+    count = len(bpy.data.objects)
+
+    def positions(share, wander=.01):
+        hs.strand_layers(ob, **layers, flyaways=share, flyaway_wander=wander)
+        data = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        assert len(data.curves) == 264 and len(bpy.data.objects) == count
+        assert data.attributes.get("hs_streak") is not None
+        pos = data.attributes["position"].data
+        return [[pos[i].vector.copy() for i in range(c.first_point_index, c.first_point_index + len(c.points))]
+                for c in data.curves]
+
+    base = positions(0.)
+    some = positions(.25)
+    assert positions(1., 0.) == base and positions(.25) == some
+    changed = 0
+    for before, after, all_loose in zip(base, some, positions(1.)):
+        assert before[0] == after[0] == all_loose[0]
+        assert before[-1] != all_loose[-1]
+        assert after == before or after == all_loose
+        changed += after != before
+    assert 10 < changed < 140, changed
+
+
 def test_mixed():
     a, b = make("Layered"), make("Duplicate")
     fixed = hs.hair("Fixed", guides=4, children=0, clump=0, trim=0)
@@ -148,6 +175,7 @@ def test_open_edge():
 hs.lock("Lock", [(0, 0, 0), (0, 0.003, -0.05), (0, 0, -0.1)])
 for kind in ("Duplicate", "Layered", "Switched"):
     test_counts(kind)
+test_flyaways()
 test_mixed()
 test_filtered()
 test_section_roots()

@@ -2877,7 +2877,7 @@ def fill_volume(ob, amount=1.0, bias=2.0, margin=0.0008, reach=0.04, smooth=4, s
 
 
 LAYERS = "HS Strand Layers"
-LAYERS_VERSION = 2  # 2: each first-layer copy's hs_streak, which its second-layer copies keep
+LAYERS_VERSION = 3  # 2: hs_streak on first-layer copies. 3: flyaways among the second-layer copies.
 
 
 def layers_group():
@@ -2889,7 +2889,8 @@ def layers_group():
     Root Fade m from the root (Root Share of it at the root itself), so roots stay near the scalp, and
     Clumping fades it out towards the tips (1: tips meet their parent). Viewport: the share of Layer 2
     copies shown in the viewport (renders get all). Each first-layer copy and its copies share an hs_streak,
-    which the hair material's Streaks colour together."""
+    which the hair material's Streaks colour together. Flyaways gives a fraction of the second-layer strands
+    more wander away from the root, without adding another object or changing the number of strands."""
     ng = bpy.data.node_groups.get(LAYERS)
     if ng is not None and ng.get("hs_version", 1) >= LAYERS_VERSION:
         return ng
@@ -2917,6 +2918,9 @@ def layers_group():
     sock("Clumping", "NodeSocketFloat", 0.0, 0.0, 1.0, "1: the wander fades out towards the tip, so tips meet", "FACTOR")
     sock("Viewport", "NodeSocketFloat", 0.1, 0.0, 1.0, "The share of second-layer copies shown in the viewport", "FACTOR")
     io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
+    sock("Flyaways", "NodeSocketFloat", 0.0, 0.0, 1.0, "Share of strands that wander further from their clump", "FACTOR")
+    sock("Flyaway Wander", "NodeSocketFloat", 0.008, 0.0, 1.0,
+         "Extra wander on those strands, starting at zero at the root", "DISTANCE")
     io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     N, L = ng.nodes.new, ng.links.new
     gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
@@ -2942,7 +2946,7 @@ def layers_group():
     weight = math("MULTIPLY", grow, clump)
     freq = math("DIVIDE", 1.0, math("MAXIMUM", _out(gin, "Wave Length"), 1e-5))
 
-    def layer(geo, amount, wander, salt):
+    def layer(geo, amount, wander, salt, flyaways=False):
         dup = N("GeometryNodeDuplicateElements")
         dup.domain = "SPLINE"
         L(geo, _in(dup, "Geometry"))
@@ -2967,7 +2971,19 @@ def layers_group():
         scaled = N("ShaderNodeVectorMath")
         scaled.operation = "SCALE"
         L(centred.outputs[0], scaled.inputs[0])
-        L(math("MULTIPLY", math("MULTIPLY", wander, weight), 2.0), _in(scaled, "Scale"))
+        distance = math("MULTIPLY", wander, weight)
+        if flyaways:
+            # Draw once per strand, independently of W. Keep its root exactly where the regular layer put it,
+            # even with Root Share at 1 or Root Fade at 0. Reuse its smooth noise rather than shaking each point.
+            pick = N("FunctionNodeRandomValue")
+            pick.data_type = "FLOAT"
+            L(_out(idx, "Curve Index"), _in(pick, "ID"))
+            L(math("ADD", _out(gin, "Seed"), 53), _in(pick, "Seed"))
+            loose = math("LESS_THAN", _out(pick, "Value"), _out(gin, "Flyaways"))
+            ramp = math("MINIMUM", math("MULTIPLY", math("MULTIPLY", _out(par, "Length"), freq), 4.0), 1.0)
+            extra = math("MULTIPLY", _out(gin, "Flyaway Wander"), math("MULTIPLY", loose, ramp))
+            distance = math("ADD", distance, extra)
+        L(math("MULTIPLY", distance, 2.0), _in(scaled, "Scale"))
         setp = N("GeometryNodeSetPosition")
         L(_out(dup, "Geometry"), _in(setp, "Geometry"))
         L(scaled.outputs[0], _in(setp, "Offset"))
@@ -2983,21 +2999,22 @@ def layers_group():
     L(vp_amount, _in(amount2, "True"))
     first = layer(_out(gin, "Geometry"), _out(gin, "Layer 1"), _out(gin, "Wander 1"), 0)
     # a streak: a first-layer copy and its Layer 2 copies, wandering together a few millimetres wide
-    second = layer(_store_streak(N, L, first), amount2.outputs[0], _out(gin, "Wander 2"), 7)
+    second = layer(_store_streak(N, L, first), amount2.outputs[0], _out(gin, "Wander 2"), 7, flyaways=True)
     L(second, gout.inputs[0])
     return ng
 
 
 def strand_layers(ob, layer1=7, wander1=0.012, layer2=10, wander2=0.004, wave=0.07, root_fade=0.03,
-                  root_share=0.3, clumping=0.0, viewport=0.1, seed=0):
+                  root_share=0.3, clumping=0.0, viewport=0.1, seed=0, flyaways=0.0, flyaway_wander=0.008):
     """Adds (or updates) Strand Layers on live hair, right after Shapes to Hair: the children made the way
     a groom breaks up, big wandering clumps of finer wandering strands (see layers_group()). It takes
-    the place of Duplicate and Clump, which it turns off. Strands: guides x layer1 x layer2."""
+    the place of Duplicate and Clump, which it turns off. Strands: guides x layer1 x layer2. A share `flyaways`
+    of the second layer gets up to `flyaway_wander` m of extra wander, growing over a quarter wave."""
     md = ob.modifiers.get("Strand Layers") or _modifier(ob, layers_group(), {}, name="Strand Layers")
     md.node_group = layers_group()                                  # an older Strand Layers is rebuilt
     _set_inputs(md, {"Layer 1": layer1, "Wander 1": wander1, "Layer 2": layer2, "Wander 2": wander2, "Wave Length": wave,
                      "Root Fade": root_fade, "Root Share": root_share, "Clumping": clumping, "Viewport": viewport,
-                     "Seed": seed})
+                     "Seed": seed, "Flyaways": flyaways, "Flyaway Wander": flyaway_wander})
     names = [m.name for m in ob.modifiers]
     ob.modifiers.move(names.index("Strand Layers"), names.index("Shapes to Hair") + 1)
     # Duplicate's children are what the layers replace; its Clump (one clump per guide) goes too, but big_clumps'

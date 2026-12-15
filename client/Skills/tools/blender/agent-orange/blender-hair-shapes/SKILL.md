@@ -578,6 +578,13 @@ only adds the root of each converted lock and the strands.
     Combed spreads each copy's strands 5 mm (Wander 2) and gathers its clumps only near the ends (shape
     0.8): with 1.2 mm and clumps from the root (0.5, before 1.2.29) sides combed into a bun, seen at a
     grazing angle (the 45 and side views), split into cords with skin between them.
+  - **Flyaways** (1.2.89) lets a share of the existing second-layer strands stray a little farther.
+    To keep one hair object per section, turn **Add strays** off. Start with 2% Flyaways and
+    8 mm **Flyaway wander**. That extra wander grows from zero over a quarter of Wave length.
+    The roots stay put and the strand count stays the same. In code pass
+    `layers=dict(flyaways=0.02, flyaway_wander=0.008)` to `S.strands`, or set them on
+    `hs.strand_layers`. Use ordinary Wander 2 to fill gaps first. On a combed part, increasing it
+    from 2.8 to 5 mm and using 9 × 12 copies closed thin lines of scalp in the back view.
   - **Clump shape** says where along the strands the clumps gather. Up to 0.5 the pull starts at the
     root (grooves down the hair; 0.5 grows evenly). Over 0.5 the hair stays whole and only its last part
     gathers: 0.8 the last 40%, 0.85 the last 30%. Before 1.2.28 the values over 0.5 still pulled a fifth
