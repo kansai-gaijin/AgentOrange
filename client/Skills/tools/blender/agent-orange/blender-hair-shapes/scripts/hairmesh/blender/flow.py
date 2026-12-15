@@ -124,6 +124,7 @@ class Field:
 
     def __init__(self, P, T, A):
         self.P, self.T, self.A = P, T, A
+        self.info = {"texture": None, "faces": len(T), "why": ""}
         self.bvh = BVHTree.FromPolygons(P.tolist(), T.tolist(), all_triangles=True)
 
     def at(self, p, d):
@@ -174,6 +175,52 @@ class Field:
             if len(pts) > 40 and (pts[-1] - pts[-41]).length < 8 * h:   # circling (a whorl, a bun's coil)
                 break
         return pts
+
+    def guided(self, pins, step, follow, reach):
+        """A bounded trace through all picked points, in order. Subdivide each span on the actual surface,
+        using the field as the Hermite tangent at each end. Never continue round the back of the last pin."""
+        if not 0 <= follow <= 1 or reach <= 0 or step <= 0:
+            raise ValueError("Follow must be 0 to 1, Step and Snap Distance must be positive")
+
+        def snap(p, label):
+            q, _, _, gap = self.bvh.find_nearest(p, reach)
+            if q is None:
+                raise ValueError(f"{label} is beyond Snap Distance from the selected surface")
+            return q
+
+        def tangent(p, chord):
+            _, axis, _ = self.at(p, chord)
+            if axis is None:
+                return chord
+            # A transverse groove is usually on a different lock, especially at a part or an overlap.
+            weight = follow * max(0., min(1., axis.dot(chord)))
+            return chord.lerp(axis, weight).normalized()
+
+        pts = [snap(Vector(p), f"Pin {i + 1}") for i, p in enumerate(pins)]
+        if len(pts) < 2:
+            raise ValueError("A guided line needs at least two pins")
+        out = [pts[0]]
+
+        def span(a, b, count, index):
+            if count == 1:
+                if (b - a).length < 1e-7:
+                    raise ValueError(f"Coincident samples between pins {index} and {index + 1}")
+                out.append(b)
+                return
+            d = b - a
+            n = d.normalized()
+            left = count // 2
+            t = left / count
+            # Subtract the chord so zero steering gives the projected straight span at any t.
+            bend = (tangent(a, n) - n) * (1 - t) - (tangent(b, n) - n) * t
+            mid = a.lerp(b, t) + bend * (d.length * t * (1 - t))
+            q = snap(mid, f"Span between pins {index} and {index + 1}")
+            span(a, q, left, index)
+            span(q, b, count - left, index)
+
+        for i, (a, b) in enumerate(zip(pts, pts[1:]), start=1):
+            span(a, b, max(1, math.ceil((b - a).length / step)), i)
+        return out
 
 
 def _bary(p, a, b, c):
@@ -246,7 +293,8 @@ def _distances(points, samples):
 
 def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=None, hair_only=True, spacing=0.008,
           step=0.002, texture=True, groove=0.5, smooth=4, max_turn=60.0, max_lines=300, min_length=0.01,
-          anchor_gap=0.01, seed=0, keep_all=False, hair_samples=None, color_tolerance=0.1, include_streaks=True):
+          anchor_gap=0.01, seed=0, keep_all=False, hair_samples=None, color_tolerance=0.1, include_streaks=True,
+          guides=None, follow=1., reach=0.01):
     """Lines along the hair of `mesh`, in world space, and a report.
     faces: polygon indices of the region (or a vertex group name: its faces); box: ((x,y,z), (x,y,z)) world corners, faces
     whose centre lies inside; selected: the mesh's selected faces; none of these: the whole mesh. outside: only faces
@@ -256,25 +304,57 @@ def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=Non
     min_length: shorter lines are left out; anchor_gap: the lines' points, about this far apart. keep_all: retain
     every integration step instead. With Hair Only, hair_samples (polygon indices) includes colours picked on the
     reference within color_tolerance per channel. Set include_streaks=False to use those colours alone.
+    guides: ordered lists of world points, root first. The field fills each span at step resolution, with no
+    resampling. follow is how strongly grooves steer the line. reach limits snapping to the selected surface.
     Returns (lines, info): lines a list of lists of world Vectors (unordered ends: Curves to Hair Shapes or
     flow_group() set the roots), info a dict: lines, lengths_cm, covered (share of the region within spacing of a
     line), texture (image name or None), faces, why (set when there are no lines)."""
-    info = {"lines": 0, "lengths_cm": [], "covered": 0.0, "texture": None, "faces": 0, "why": ""}
+    if spacing <= 0 or step <= 0 or (guides is None and not keep_all and anchor_gap <= 0):
+        raise ValueError("Spacing, Step and Point Spacing must be positive")
+    if isinstance(mesh, Field):
+        if faces is not None or box is not None or selected or outside or hair_samples is not None:
+            raise ValueError("Choose the region when preparing the field")
+        fld, info = mesh, dict(mesh.info)
+    else:
+        fld, info = prepare(mesh, faces, box=box, selected=selected, outside=outside, head=head,
+                            hair_only=hair_only, texture=texture, groove=groove, smooth=smooth,
+                            hair_samples=hair_samples, color_tolerance=color_tolerance, include_streaks=include_streaks)
+    info.update(lines=0, lengths_cm=[], covered=0.0)
+    if fld is None:
+        return [], info
+    if guides is not None:
+        lines = []
+        for i, pins in enumerate(guides, start=1):
+            try:
+                line = fld.guided(pins, step, follow, reach)
+            except ValueError as exc:
+                raise ValueError(f"Guide {i}: {exc}") from exc
+            lines.append(line)
+            info["lengths_cm"].append(round(100 * sum((b - a).length for a, b in zip(line, line[1:])), 1))
+        info.update(lines=len(lines), covered=None, guided=True)
+        if not lines:
+            info["why"] = "no guides supplied"
+        return lines, info
+    return _automatic(fld, info, spacing, step, max_turn, max_lines, min_length, anchor_gap, seed, keep_all)
+
+
+def prepare(mesh, faces=None, *, box=None, selected=False, outside=False, head=None, hair_only=True,
+            texture=True, groove=0.5, smooth=4, hair_samples=None, color_tolerance=0.1, include_streaks=True):
+    """Read a region once for several traces. The returned snapshot owns no Blender objects."""
+    info = {"texture": None, "faces": 0, "why": ""}
     if mesh is None or mesh.type != 'MESH':
         info["why"] = "not a mesh"
-        return [], info
-    if spacing <= 0 or step <= 0 or (not keep_all and anchor_gap <= 0):
-        raise ValueError("Spacing, Step and Point Spacing must be positive")
+        return None, info
     P, N, T, TL, TP, UV, PS = _mesh_arrays(mesh)
     if not len(T):
         info["why"] = "the mesh has no faces"
-        return [], info
+        return None, info
     keep = np.ones(len(T), bool)
     if isinstance(faces, str):
         vg = mesh.vertex_groups.get(faces)
         if vg is None:
             info["why"] = f"no vertex group {faces!r} on {mesh.name}"
-            return [], info
+            return None, info
         inv = np.zeros(len(P), bool)
         for v in mesh.data.vertices:
             for g in v.groups:
@@ -296,7 +376,7 @@ def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=Non
         img = None
     if hair_only and (hair_samples is not None or not include_streaks) and img is None:
         info["why"] = "sampling a hair colour needs UVs and a base colour image"
-        return [], info
+        return None, info
     if hair_only and img is not None:
         mask = np.zeros(len(T), bool)
         if hair_samples is not None or not include_streaks:
@@ -311,12 +391,12 @@ def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=Non
     if outside:
         if head is None:
             info["why"] = "outside needs the head"
-            return [], info
+            return None, info
         idx = np.nonzero(keep)[0]
         keep[idx] = _outside(P, N, T[idx], head)
     if not keep.any():
         info["why"] = "the region has no faces"
-        return [], info
+        return None, info
     T, TL = T[keep], TL[keep]
     info["faces"] = int(len(np.unique(TP[keep])))
     used = np.unique(T)
@@ -331,6 +411,12 @@ def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=Non
         info["texture"] = img.name
     A, _sure = FF.field(P, N, E, tex, groove, smooth)
     fld = Field(P, T, A)
+    fld.info = info
+    return fld, dict(info)
+
+
+def _automatic(fld, info, spacing, step, max_turn, max_lines, min_length, anchor_gap, seed, keep_all):
+    P, T = fld.P, fld.T
     rng = np.random.default_rng(seed)
     _S, area = _sample(P, T, 1, rng)
     count = int(min(40000, max(2000, area / (spacing / 3) ** 2)))
@@ -455,6 +541,13 @@ class HAIRMESH_OT_flow_curves(bpy.types.Operator):
     keep_all: BoolProperty(name='Keep All', default=False,
                            description='Keep every traced step as a point and ignore Point Spacing')
     max_lines: IntProperty(name='Most Lines', default=300, min=1, max=5000)
+    guided: BoolProperty(name='Follow Selected Curves', default=False,
+                         description='Use the control points of selected open splines as pins on the reference. '
+                                     'Trace only between the pins and keep every step')
+    follow: FloatProperty(name='Follow Flow', default=1., min=0., max=1.,
+                          description='How much the local hair direction steers a trace between its pins')
+    reach: FloatProperty(name='Snap Distance', default=.01, min=.0001, soft_max=.1, subtype='DISTANCE', unit='LENGTH',
+                         description='Maximum distance from a guide or a span to the reference surface')
 
     @classmethod
     def poll(cls, context):
@@ -478,7 +571,13 @@ class HAIRMESH_OT_flow_curves(bpy.types.Operator):
             if self.mask_source != 'STREAKS':
                 layout.prop(self, 'color_tolerance')
         layout.separator()
-        for key in ('texture', 'groove', 'smooth', 'max_turn', 'spacing', 'step', 'min_length', 'keep_all'):
+        for key in ('texture', 'groove', 'smooth', 'step', 'guided'):
+            layout.prop(self, key)
+        if self.guided:
+            layout.prop(self, 'follow')
+            layout.prop(self, 'reach')
+            return
+        for key in ('max_turn', 'spacing', 'min_length', 'keep_all'):
             layout.prop(self, key)
         if not self.keep_all:
             layout.prop(self, 'anchor_gap')
@@ -486,6 +585,20 @@ class HAIRMESH_OT_flow_curves(bpy.types.Operator):
 
     def execute(self, context):
         ob = context.active_object
+        guides = None
+        if self.guided:
+            from .ops_curves import curve_objects
+            guides = []
+            for obj in curve_objects(context):
+                for sp in obj.data.splines:
+                    if sp.use_cyclic_u:
+                        self.report({'WARNING'}, "Use open splines from root to tip")
+                        return {'CANCELLED'}
+                    pts = sp.bezier_points if sp.type == 'BEZIER' else sp.points
+                    guides.append([obj.matrix_world @ p.co.to_3d() for p in pts])
+            if not guides:
+                self.report({'WARNING'}, "Select guide curves first, then the reference mesh last")
+                return {'CANCELLED'}
         selected = False
         if ob.mode == 'EDIT':
             ob.update_from_editmode()
@@ -507,7 +620,8 @@ class HAIRMESH_OT_flow_curves(bpy.types.Operator):
                                 include_streaks=self.mask_source != 'COLOR', keep_all=self.keep_all,
                                 spacing=self.spacing, step=self.step, texture=self.texture, groove=self.groove,
                                 smooth=self.smooth, max_turn=self.max_turn, max_lines=self.max_lines,
-                                min_length=self.min_length, anchor_gap=self.anchor_gap)
+                                min_length=self.min_length, anchor_gap=self.anchor_gap,
+                                guides=guides, follow=self.follow, reach=self.reach)
         except ValueError as e:
             self.report({'WARNING'}, str(e))
             return {'CANCELLED'}
@@ -522,8 +636,9 @@ class HAIRMESH_OT_flow_curves(bpy.types.Operator):
         cob.select_set(True)
         context.view_layer.objects.active = cob
         L = info["lengths_cm"]
+        coverage = 'guided' if info.get('guided') else f'{info["covered"] * 100:.0f}% covered'
         self.report({'INFO'}, f'{len(lines)} lines over {info["faces"]} faces, median {np.median(L):.1f} cm, '
-                              f'{info["covered"] * 100:.0f}% covered' +
+                              f'{coverage}' +
                               (f', streaks from {info["texture"]}' if info["texture"] else ', no colour map'))
         return {'FINISHED'}
 

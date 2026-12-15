@@ -60,6 +60,10 @@ def test_trace():
     bpy.context.view_layer.update()
     limited = shapes.reference_path(ref, rays, depth=.02, max_height=.09, rise=.1, cap=cap)
     assert abs(limited[0].z - .96) < .001
+    flow = shapes.reference_path(ref, rays)
+    placed = shapes.place_flow(flow, cap=cap, depth=.02, rise=.1)
+    assert len(placed) == len(flow)
+    assert abs(placed[0].z - .96) < .001 and abs(placed[-1].z - 1.18) < .001
     assert all(abs(p.z - 1.05) < .001 for p in limited[1:])
     try:
         shapes.reference_path(ref, rays + [((20, 0, 3), (0, 0, -1))])

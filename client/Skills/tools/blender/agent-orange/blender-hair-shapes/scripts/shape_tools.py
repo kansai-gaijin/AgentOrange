@@ -9,6 +9,8 @@ row of walls is a lock), Convert turns the locks into quad meshes, and strands()
   fit_reference(mesh, source, target) a linked copy aligned by pairs of world-space landmarks, for Project On Reference
   reference_path(mesh, rays, ...)     Project On Reference, with one point per ray and the viewport's depth and rise
   flow_lines(mesh, faces=None, ...)   lines along a reference mesh's hair (painted streaks, sculpted grooves): (lines, report)
+  flow_field(mesh, faces=None, ...)   read a reference once and reuse it in flow_lines or flow_group
+  place_flow(line, rise=..., ...)     Freehand's Root Rise, Depth and Deeper at Tip on an entire traced line
   flow_group(mesh, name, faces, ...)  one call from a region of a reference to a group: flow lines, roots, order, walls
   group(name, parent=None)            a group: what converts to one mesh (a section of the hair)
   curve(group, points)                a curve from root to tip through world points (on or just off the head)
@@ -226,6 +228,16 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
     return [root.matrix_world @ Vector(coords.to_blender(p)) for p in lifted]
 
 
+def flow_field(mesh, faces=None, **kw):
+    """Freeze a region and its direction field for repeated flow_lines() or flow_group() calls. Pass selection,
+    mask, outside, head, texture, groove and smooth settings here. Prepare again if the reference moves or changes."""
+    _pkg, get = _mods()
+    field, info = get("blender.flow").prepare(mesh, faces, **kw)
+    if field is None:
+        raise ValueError(info["why"])
+    return field
+
+
 def flow_lines(mesh, faces=None, **kw):
     """Hair Flow Curves from code: lines along the hair of a reference mesh, from its painted streaks and sculpted
     grooves, spaced evenly over the region. Returns (lines, info): lists of world Vectors, and a report (lines,
@@ -234,13 +246,38 @@ def flow_lines(mesh, faces=None, **kw):
     locks); spacing (0.008), step (0.002), texture (True), groove (0.5), smooth (4), max_turn (60 degrees),
     min_length (0.01), anchor_gap (0.01), max_lines (300). keep_all=True skips resampling. With Hair Only,
     hair_samples=[face_index, ...] adds colours within color_tolerance (0.1 per channel) to the streak mask.
-    include_streaks=False uses just the sampled colours. Draws nothing and needs no project."""
+    include_streaks=False uses just the sampled colours. guides=[points, ...] pins each trace to world points
+    in order from root to tip. follow=1 uses local hair directions, follow=0 projects straight spans. reach=.01
+    limits the snap distance. All steps stay. Draws nothing and needs no project."""
     _pkg, get = _mods()
     return get("blender.flow").trace(mesh, faces, **kw)
 
 
+def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None):
+    """Apply Project On Reference's depth and root rise to a root-first flow line. Keep every step.
+    Measure to the project's head, or just the cap to avoid ears. All distances in world units."""
+    _pkg, get = _mods()
+    root, P = _current()
+    under = get("blender.pick").reference_under(P, root, cap)
+    if under is None:
+        raise ValueError("Set the project's head before placing a flow line")
+    scale = root.matrix_world.to_scale()
+    if min(scale) <= 0 or max(scale) > min(scale) * 1.00001:
+        raise ValueError("The project root needs a uniform, nonzero scale")
+    unit = scale.x
+    inv = root.matrix_world.inverted()
+    coords, V3 = get("blender.coords"), get("core.vec3").V3
+    pts = [V3(*coords.from_blender(*(inv @ Vector(p)))) for p in line]
+    if len(pts) < 2:
+        raise ValueError("Place a line with at least two points")
+    normals, gaps = zip(*(under(p) for p in pts))
+    lifted = get("core.freehand").liftedAnchors(pts, list(normals), [(p, False) for p in pts],
+                                               depth / unit, rise / unit, gaps, deeper / unit)
+    return [root.matrix_world @ Vector(coords.to_blender(p)) for p in lifted]
+
+
 def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root_end="AUTO", tips_at=None,
-               fit_from=None, outside=None, bridge=2.5, **kw):
+               fit_from=None, outside=None, bridge=2.5, placement=None, **kw):
     """One call from a region of a reference mesh to a Hair Shapes group: flow_lines() over the region, each line
     with its root first (Curves to Hair Shapes' rule: the higher end, or the end on the head where the other hangs
     free; root_end HIGHER, LOWER or TIPS_AT with tips_at=<mesh>), in order across, then walls: "OPEN" a sheet,
@@ -249,25 +286,33 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     several sheets (sheets in the report: the curve count of each). fit_from: the bust the reference was made on, so each point
     moves onto this project's head at the same height over the skin. outside: default True for OPEN walls (the
     sheet's outer face), False otherwise. Returns a dict: group (id), curves (ids), walls (count) and flow_lines'
-    report. Convert afterwards (convert()), as for any group. With several projects in the scene, use() one first."""
+    report. guides= keeps the given order across and from root to tip, one sheet. placement= passes a dict of
+    settings to place_flow() after rooting. Convert afterwards (convert()), as for any group. With several projects
+    in the scene, use() one first."""
     _pkg, get = _mods()
     oc = get("blender.ops_curves")
     root, P = _current()
     head = get("blender.session").head_object(root)
+    guided = kw.get("guides") is not None
     if outside is None:
-        outside = walls == "OPEN"
+        outside = walls == "OPEN" and not guided and not isinstance(mesh, get("blender.flow").Field)
     lines, info = get("blender.flow").trace(mesh, faces, outside=outside, head=head, **kw)
     if not lines:
-        raise ValueError(f"No flow lines on {mesh.name}: {info['why']}")
+        raise ValueError(f"No flow lines on {getattr(mesh, 'name', 'field')}: {info['why']}")
     if fit_from is not None:
         fit = oc.HeadFit(fit_from, head)
         lines = [fit(l) for l in lines]
-    lines = [l for l in (oc.dedupe(l) for l in lines) if len(l) >= 2]
-    lines = oc.roots_first(lines, head, root_end, tips_at)
-    order = oc.order_across(lines)
+    if guided:
+        order = list(range(len(lines)))
+    else:
+        lines = [l for l in (oc.dedupe(l) for l in lines) if len(l) >= 2]
+        lines = oc.roots_first(lines, head, root_end, tips_at)
+        order = oc.order_across(lines)
     flow = get("blender.flow")
     spacing = kw.get("spacing", 0.008)
-    sheets = flow.runs(lines, order, spacing, bridge) if walls != "CLOSED" else [order]
+    sheets = flow.runs(lines, order, spacing, bridge) if walls != "CLOSED" and not guided else [order]
+    if placement:
+        lines = [place_flow(line, **placement) for line in lines]
     make_walls = globals()["walls"]                                 # `walls` here is the argument
     ids, nwalls = [], 0
     with batch():

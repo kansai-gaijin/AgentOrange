@@ -84,9 +84,41 @@ def test_active_face(ref):
     assert all(p.co.x > 1.075 for s in curves for p in s.points)
 
 
+def test_guided(ref):
+    field = shapes.flow_field(ref, texture=False, hair_only=False)
+    pins = [(1.01, 0., .011), (1.02, .001, .066), (1.03, 0., .082)]
+    lines, info = shapes.flow_lines(field, guides=[pins], step=.004)
+    assert len(lines) == 1 and info['guided'] and info["covered"] is None
+    line = lines[0]
+    assert len(line) > 18 and (line[0] - Vector(pins[0])).length < 1e-6
+    assert (line[-1] - Vector(pins[-1])).length < 1e-6
+    assert min((p - Vector((1.02, 0., .066))).length for p in line) < 1e-6
+    assert max(abs(p.y) for p in line) < 1e-6
+    # Repeating the trace with the other end first must keep its direction.
+    reverse, _ = shapes.flow_lines(field, guides=[pins[::-1]], step=.004)
+    assert (reverse[0][0] - line[-1]).length < 1e-6
+    auto, info = shapes.flow_lines(field, spacing=.012)
+    assert auto and not info.get("guided") and info["covered"] > .9
+    for bad in ([pins[0]], [pins[0], pins[0]], [pins[0], (1.06, 0., .05)], [pins[0], (1.09, 0., .05)]):
+        try:
+            shapes.flow_lines(field, guides=[bad], reach=.005)
+        except ValueError as e:
+            assert 'Guide 1' in str(e)
+        else:
+            raise AssertionError("Accepted a missing pin or bridged a gap")
+    guide = shapes._mods()[1]('blender.flow').curve_object([line], 'Pins')
+    bpy.ops.object.select_all(action='DESELECT')
+    guide.select_set(True)
+    ref.select_set(True)
+    bpy.context.view_layer.objects.active = ref
+    result = bpy.ops.hairmesh.flow_curves(guided=True, texture=False, hair_only=False, step=.002)
+    assert result == {'FINISHED'} and len(bpy.context.active_object.data.splines[0].points) >= len(line)
+
+
 if __name__ == "__main__":
     reference = panels()
     test_sampling(reference)
     test_distances()
     test_active_face(reference)
+    test_guided(reference)
     print("Flow checks passed")

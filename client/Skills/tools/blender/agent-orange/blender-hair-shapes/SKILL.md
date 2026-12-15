@@ -264,6 +264,23 @@ ornaments):
     the region. Painted Streaks and Sculpted Grooves still control the direction independently.
   - Use **Keep All** (`keep_all=True`) to keep a point at every tracing step, including tight turns.
     Point Spacing then has no effect. Coverage counts only traces that reach Shortest Line.
+  - A continuous ridge can carry a line round a blunt edge and back up the underside. Pin the ends
+    on the visible face with **Follow Selected Curves** (1.2.84). Select open guide curves, then
+    the reference mesh last, and run Hair Flow Curves. Each spline gives one trace. Its control
+    points snap to the surface in order. Add a pin at a turn or either side of a crossing. Step
+    controls the new samples between pins. All stay. Lower Follow Flow if a neighbouring groove
+    pulls the line sideways. Snap Distance limits how far off the surface the guide can be.
+  - From code, give `flow_lines` or `flow_group` a list of root-first polylines as `guides=`.
+    For a sheet, give them in order across it. The group respects that order and joins all neighbours.
+    For a volume, go round it and use `walls="CLOSED"`. A guided trace has no automatic coverage score.
+    ```python
+    field = S.flow_field(ref, texture=False, hair_only=False)  # sculpted grooves, pins choose the lock
+    guides = [S.reference_path(ref, stroke) for stroke in strokes]  # one list of world rays per line
+    info = S.flow_group(field, "Fringe", guides=guides, step=.002, placement=dict(cap=cap, rise=.012))
+    ```
+    Reuse the field for other sections of the same surface. Read it again after changing the mesh,
+    its placement, texture or mask. For individual root-first lines, `S.place_flow(line, cap=cap,
+    rise=.012, depth=.001)` applies the same Freehand placement controls, keeping every point.
   - Lines start at the region's lowest point (the tip of the longest lock), then always at the spot
     farthest from every line so far. A line stops where it leaves the region, turns more than Max Turn,
     or circles (a bun's coil). A box that cuts across a lock ends its lines at the box: take the whole
