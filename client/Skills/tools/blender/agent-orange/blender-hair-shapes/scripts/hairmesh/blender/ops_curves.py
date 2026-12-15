@@ -8,6 +8,8 @@ hole comes as several splines: Join Gaps puts pieces that meet and run on the sa
 Anchors are the spline's own points (Bezier: its control points); Anchors > 0 resamples each curve to that many,
 evenly along it. The order across is the Fiedler vector of how near the curves lie to each other, so a row of
 curves that bends around the head (a fringe, a back) keeps its order where a straight axis would fold it."""
+import math
+
 import bpy
 import numpy as np
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
@@ -311,8 +313,120 @@ def order_across(lines):
     return o
 
 
+TIE_FILL = 0.7                                                      # the share of a tie's opening its hair fills
+TIE_PASS = 0.5                                                      # nearer the tie than this share of both ends: two locks
+
+
+def tie_frame(tie, surface):
+    """a tie in world space: its centre, the way its hole points away from the head, the radius of its opening and
+    the point of `surface` (the hair cap, or the head) under it. The hole runs along the object's local Z, as
+    hair_shapes.tie() makes it. A mesh's opening reaches to its vertex nearest that axis (a torus: its major radius
+    less the cord's); a mesh with no hole there (a bow, a bead) counts as half its width, and anything else (an Empty
+    marking the spot) as its display size."""
+    M = tie.matrix_world
+    c = M.translation.copy()
+    a = M.to_3x3() @ Vector((0.0, 0.0, 1.0))
+    if a.length < 1e-12:
+        raise ValueError(f'{tie.name} has no size')
+    a.normalize()
+    foot, _n = _surface(surface, c)
+    if foot is None:
+        raise ValueError(f'{surface.name} has no surface under {tie.name}')
+    if (c - foot).dot(a) < 0:                                       # either face of an elastic can be its front
+        a = -a
+    r = 0.0
+    if tie.type == 'MESH' and len(tie.data.vertices):
+        co = np.empty(len(tie.data.vertices) * 3)
+        tie.data.vertices.foreach_get('co', co)
+        off = co.reshape(-1, 3) @ np.array(M.to_3x3()).T
+        rad = np.linalg.norm(off - np.outer(off @ np.array(a), np.array(a)), axis=1)
+        r = float(rad.min())
+        if r < 0.2 * float(rad.max()):
+            r = 0.5 * float(rad.max())
+    elif tie.type == 'EMPTY':
+        r = tie.empty_display_size * max(abs(s) for s in M.to_scale())
+    else:
+        r = 0.5 * max(tie.dimensions)
+    if r <= 0:
+        raise ValueError(f'{tie.name} has no size')
+    return c, a, r, foot
+
+
+def tie_lines(lines, tie):
+    """lines of hair that hangs from a tie (a ponytail, a pigtail, the plume above one), each with its end at the tie
+    first. A trace over a whole plume can run up one lock, past the tie and on down the next: a line that comes
+    nearer the tie between its ends than TIE_PASS of either end's distance is cut there into two locks. And a trace
+    can round a lock's blunt tip and come back up its other side: a line whose two ends both lie nearer the tie than
+    TIE_PASS of its farthest point is cut at that point into two lines to the tip (left whole it is a curve from the
+    root to the root, and the walls to its neighbours fold into a fin)."""
+    c = tie.matrix_world.translation
+    out = []
+    for l in lines:
+        l = [Vector(p) for p in l]
+        d = [(p - c).length for p in l]
+        near = min(range(len(l)), key=d.__getitem__)
+        far = max(range(len(l)), key=d.__getitem__)
+        if 0 < near < len(l) - 1 and d[near] < TIE_PASS * min(d[0], d[-1]):
+            out += [l[near::-1], l[near:]]
+        elif 0 < far < len(l) - 1 and max(d[0], d[-1]) < TIE_PASS * d[far]:
+            out += [l[:far + 1], l[:far - 1:-1]]
+        else:
+            out.append(l if d[0] <= d[-1] else l[::-1])
+    return out
+
+
+def through_tie(lines, tie, surface, fill=TIE_FILL):
+    """hair that hangs from a tie rooted on the scalp: each root-first line gets a root on `surface` (the hair cap,
+    or the head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a
+    reference starts where its hair comes out of the elastic, in mid-air, and hair grows only from the cap; a root
+    dropped straight under each line would take the hair through the elastic's band instead of its hole.
+    The lines keep their places round the lock: its cross-section where the last of them has left the tie (across the
+    way the lock runs there), turned onto the tie's plane, centred and scaled to fill `fill` of the opening (never
+    enlarged), is where they pass the tie, and the same offsets laid on the surface under it are their roots. So walls
+    between neighbours don't cross on the way down and no two roots coincide. Points inside the opening go: the new
+    ones replace them. Long straight spans get points as far apart as the line's own."""
+    c, a, r, foot = tie_frame(tie, surface)
+    kept = []
+    for l in lines:
+        l = [Vector(p) for p in l]
+        k = 0
+        while k < len(l) - 1 and (l[k] - c).length < r:
+            k += 1
+        kept.append(l[k:])
+    if not kept:
+        return []
+    far = max((l[0] - c).length for l in kept)
+    X = [next((p for p in l if (p - c).length >= far - 1e-9), l[-1]) - c for l in kept]
+    u = sum(X, Vector())
+    u = u.normalized() if u.length > 1e-9 else a.copy()
+    E = [x - u * x.dot(u) for x in X]
+    mid = sum(E, Vector()) / len(E)
+    turn = u.rotation_difference(a)
+    E = [turn @ (e - mid) for e in E]
+    E = [e - a * e.dot(a) for e in E]
+    widest = max(e.length for e in E)
+    scale = min(1.0, fill * r / widest) if widest > 1e-9 else 0.0
+
+    def span(p, q, step):
+        """the points after p on the straight way to q, q among them, at most `step` apart"""
+        n = max(1, int(math.ceil((q - p).length / step - 1e-6)))
+        return [p.lerp(q, i / n) for i in range(1, n + 1)]
+
+    out = []
+    for l, e in zip(kept, E):
+        root, _n = _surface(surface, foot + e * scale)
+        inside = c + e * scale
+        seg = [(q - p).length for p, q in zip(l, l[1:])]
+        step = max(float(np.median(seg)) if seg else 0.0, 0.002)
+        new = [root] + span(root, inside, step)
+        if (l[0] - inside).length > DUP:
+            new += span(inside, l[0], step)
+        out.append(new + l[1:])
+    return out
+
+
 class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
-    """Turn the selected curve objects into Hair Shapes curves: a group per object, a curve per spline, root first (the higher end, or the end on the head where the other hangs free; Root End can set it), with walls between neighbours if asked"""
+    """Turn the selected curve objects into Hair Shapes curves: a group per object, a curve per spline, root first (the higher end, or the end on the head where the other hangs free; Root End can set it, or root hair that hangs from a tie on the scalp under it), with walls between neighbours if asked"""
     bl_idname = 'hairmesh.curves_to_shapes'
     bl_label = 'Curves to Hair Shapes'
     bl_options = {'REGISTER', 'UNDO'}
@@ -338,10 +452,13 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                            items=(('AUTO', 'Auto', 'The higher end, or the end on the head where the other hangs free'),
                                   ('HIGHER', 'Higher', 'The higher end: hair that falls from its roots'),
                                   ('LOWER', 'Lower', 'The lower end: hair combed up from the nape'),
-                                  ('TIPS_AT', 'Tips At', 'The end farther from an object: hair gathered into a bun or ponytail, its tips at that object')),
+                                  ('TIPS_AT', 'Tips At', 'The end farther from an object: hair gathered into a bun or ponytail, its tips at that object'),
+                                  ('TIE', 'Hangs From Tie', 'The end at a tie: a ponytail, a pigtail or the plume above one. Each curve gets a root on the scalp under the tie and passes through its opening')),
                            description="Which end of each curve is the root; one way for all of an object's curves, by the vote of its curves")
     tips_at: StringProperty(name='Tips At', default='',
                             description='Root End Tips At: the mesh the hair is gathered into (a bun, a ponytail); each curve ends at its end nearer it')
+    tie: StringProperty(name='Tie', default='',
+                        description='Root End Hangs From Tie: the elastic the hair hangs from, its hole along its local Z (a torus as added, or an Empty at the spot). A curve that passes the tie between its ends is cut there into two')
     hide_source: BoolProperty(name='Hide the Curve Objects', default=True)
 
     @classmethod
@@ -364,6 +481,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         lay.prop(self, 'root_end')
         if self.root_end == 'TIPS_AT':
             lay.prop_search(self, 'tips_at', bpy.data, 'objects')
+        if self.root_end == 'TIE':
+            lay.prop_search(self, 'tie', bpy.data, 'objects')
         lay.prop(self, 'walls')
         col = lay.column()
         col.active = self.walls != 'NONE'
@@ -385,6 +504,10 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             src = None
         fit = HeadFit(src, head) if src is not None else None
         inv = root.matrix_world.inverted()
+        tie = bpy.data.objects.get(self.tie) if self.root_end == 'TIE' else None
+        if self.root_end == 'TIE' and (tie is None or head is None or tie == head):
+            self.report({'WARNING'}, 'Root End Hangs From Tie needs the tie in Tie, and a head in the project')
+            return {'CANCELLED'}
         made, nwalls, short, stubs, merged = [], 0, 0, 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
             lines = []
@@ -398,6 +521,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 continue
             if self.join > 0:
                 lines = join_pieces(lines, self.join)
+            if tie is not None:                                     # before the stubs: a cut can leave one
+                lines = tie_lines(lines, tie)
             if self.stubs > 0 and len(lines) > 2:
                 ln = [sum((b - a).length for a, b in zip(l, l[1:])) for l in lines]
                 cut = self.stubs * float(np.median(ln))
@@ -414,7 +539,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             if self.root_end == 'TIPS_AT' and (target is None or target.type != 'MESH'):
                 self.report({'WARNING'}, 'Root End Tips At needs a mesh in Tips At')
                 return {'CANCELLED'}
-            lines = roots_first(lines, head, self.root_end, target)
+            if tie is None:                                         # (tie_lines set each curve's root at the tie)
+                lines = roots_first(lines, head, self.root_end, target)
             g = G.createGroup(P, None, ob.name)
             cs = []
             order = order_across(lines)
@@ -426,9 +552,18 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                         continue
                     kept.append(i)
                 order = kept
-            for i in order:
+            lines = [lines[i] for i in order]
+            if tie is not None:
+                cap = getattr(context.scene, 'hs_cap', None)        # Hair from Shapes' hair cap, where the scene has one
+                try:
+                    lines = through_tie(lines, tie, cap if cap is not None and cap.type == 'MESH' else head)
+                except ValueError as e:
+                    self.report({'WARNING'}, str(e))
+                    return {'CANCELLED'}
+                lines = [dedupe(l) for l in lines]
+            for line in lines:
                 c = edit.newCurveLook(edit.makeCurve(P, g.id))
-                for p in lines[i]:
+                for p in line:
                     q = inv @ Vector(p)
                     c.anchors.append(edit.newAnchor(P, V3(*coords.from_blender(*q))))
                 cs.append(c)

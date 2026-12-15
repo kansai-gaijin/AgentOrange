@@ -12,9 +12,12 @@ row of walls is a lock), Convert turns the locks into quad meshes, and strands()
   flow_field(mesh, faces=None, ...)   read a reference once and reuse it in flow_lines or flow_group
   place_flow(line, rise=..., ...)     Freehand's Root Rise, Depth and Deeper at Tip on an entire traced line
   flow_group(mesh, name, faces, ...)  one call from a region of a reference to a group: flow lines, roots, order, walls
+  tie_lines(lines, tie)               lines of hair hanging from a tie, the end at the tie first; one passing it is cut
+  through_tie(lines, tie, cap)        root them on the scalp under the tie and take them through its opening
   group(name, parent=None)            a group: what converts to one mesh (a section of the hair)
   curve(group, points)                a curve from root to tip through world points (on or just off the head)
   walls(curves, closed, segs, bulge)  walls between neighbouring curves, in order; closed: a volume lock
+  delete(groups)                      groups removed with their curves, walls, meshes and strands, to make them again
   convert(groups=None)                the ticked groups (or these) converted to quad meshes and confirmed
   strands(groups=None, **hair_args)   hair() on each converted group: live, it follows every conversion
   mirror(group, on=True, axis='x')    the group's symmetry: its curves and walls mirrored across the head
@@ -287,8 +290,37 @@ def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None, relax=0):
     return [root.matrix_world @ Vector(coords.to_blender(p)) for p in lifted]
 
 
+def tie_lines(lines, tie):
+    """Hair that hangs from a tie (a ponytail, a pigtail, the plume above one): each line with its end at the tie
+    first. `tie` is the elastic's object. A trace over a whole plume can run up one lock, past the tie and on down
+    the next: a line that comes much nearer the tie between its ends than at either is cut there into two. One that
+    rounds a lock's tip and comes back up its other side is cut at the tip. Returns the lines, possibly more than
+    came in."""
+    _pkg, get = _mods()
+    return get("blender.ops_curves").tie_lines(lines, tie)
+
+
+def through_tie(lines, tie, cap=None, fill=0.7):
+    """Root hair that hangs from a tie on the scalp: each root-first line gets a root on the cap (or the project's
+    head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a reference
+    starts where it comes out of the elastic, in mid-air, and hair grows only from the cap. The lines keep their
+    places round the lock, scaled to fill `fill` of the opening, so neighbours don't cross and no two roots coincide.
+    `tie`: the elastic, its hole along its local Z (hair_shapes.tie() makes one; an Empty's display size is its
+    opening). Give the lines in order across for walls, as for curve(). Returns the new lines."""
+    if not 0. < fill <= 1.:
+        raise ValueError("Fill must be over 0 and at most 1")
+    _pkg, get = _mods()
+    if cap is None:
+        root, _P = _current()
+        cap = get("blender.session").head_object(root)
+        if cap is None:
+            raise ValueError("Set the project's head, or pass the cap")
+    return get("blender.ops_curves").through_tie(lines, tie, cap, fill)
+
+
 def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root_end="AUTO", tips_at=None,
-               fit_from=None, outside=None, bridge=2.5, placement=None, loop_step=None, **kw):
+               fit_from=None, outside=None, bridge=2.5, placement=None, loop_step=None, tie=None, cap=None,
+               stubs=0., **kw):
     """One call from a region of a reference mesh to a Hair Shapes group: flow_lines() over the region, each line
     with its root first (Curves to Hair Shapes' rule: the higher end, or the end on the head where the other hangs
     free; root_end HIGHER, LOWER or TIPS_AT with tips_at=<mesh>), in order across, then walls: "OPEN" a sheet,
@@ -299,7 +331,14 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     sheet's outer face), False otherwise. Returns a dict: group (id), curves (ids), walls (count) and flow_lines'
     report. guides= keeps the given order across and from root to tip, one sheet. placement= passes a dict of
     settings to place_flow() after rooting. loop_step sets the converted mesh's loop spacing in world units,
-    independently of the tracing step. Convert afterwards, as for any group. With several projects use() one first."""
+    independently of the tracing step. tie=<the elastic's object> is for hair that hangs from a tie (a ponytail, a
+    pigtail, a plume): every line's root is its end at the tie (tie_lines()), then a root on cap= (or the head) under
+    the tie and a point inside its opening go ahead of it (through_tie()). Pieces shorter than min_length that a cut
+    at the tie leaves are dropped. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs) leaves out lines shorter
+    than that share of the median length: on a closed lock a short line's walls to its full-length neighbours
+    stretch into a fin (try 0.4). Convert afterwards, as for any group. With several projects use() one first."""
+    if not 0. <= stubs <= 1.:
+        raise ValueError("Stubs must be between 0 and 1")
     _pkg, get = _mods()
     oc = get("blender.ops_curves")
     root, P = _current()
@@ -317,13 +356,31 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         order = list(range(len(lines)))
     else:
         lines = [l for l in (oc.dedupe(l) for l in lines) if len(l) >= 2]
-        lines = oc.roots_first(lines, head, root_end, tips_at)
+        if tie is not None:
+            least = kw.get("min_length", 0.01)
+            lines = [l for l in oc.tie_lines(lines, tie)
+                     if len(l) >= 2 and sum((q - p).length for p, q in zip(l, l[1:])) >= least]
+            if not lines:
+                raise ValueError(f"No flow line reaches min_length from {tie.name}")
+        else:
+            lines = oc.roots_first(lines, head, root_end, tips_at)
+        if stubs > 0 and len(lines) > 2:
+            import numpy as np
+            lengths = [sum((q - p).length for p, q in zip(l, l[1:])) for l in lines]
+            cut = stubs * float(np.median(lengths))
+            info["stubs"] = sum(x < cut for x in lengths)
+            lines = [l for l, x in zip(lines, lengths) if x >= cut]
         order = oc.order_across(lines)
     flow = get("blender.flow")
     spacing = kw.get("spacing", 0.008)
     sheets = flow.runs(lines, order, spacing, bridge) if walls != "CLOSED" and not guided else [order]
     if placement:
         lines = [place_flow(line, **placement) for line in lines]
+    if tie is not None:
+        surface = cap or head
+        if surface is None:
+            raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
+        lines = [oc.dedupe(l) for l in oc.through_tie(lines, tie, surface)]
     make_walls = globals()["walls"]                                 # `walls` here is the argument
     ids, nwalls = [], 0
     with batch():
@@ -401,6 +458,27 @@ def walls(curves, closed=False, segs=3, bulge=0.15, flip=False):
         s.dirty = True
     _commit(root, P, full=False)
     return [s.id for s in made]
+
+
+def delete(groups):
+    """Delete groups (ids or names) with everything inside them: their curves, walls and sub-groups, their converted
+    meshes, their strands sections and the hair grown on them, as Delete Group in the Hair Shapes Outliner does. For
+    making a section again from scratch. Not inside batch()."""
+    if _batch[0]:
+        raise RuntimeError("Delete groups outside batch()")
+    _pkg, get = _mods()
+    root, P = _current()
+    edit, ops_groups = get("core.edit"), get("blender.ops_groups")
+    if isinstance(groups, (int, str)):
+        groups = [groups]
+    for gid in [_group_id(P, g) for g in groups]:
+        if gid not in P.items or P.items[gid].type != "group":
+            raise KeyError(f"no group {gid!r}")
+        edit.deleteItem(P, gid)
+    edit.dropOrphanServiceCurves(P)
+    get("core.groups").panelsRendered(P, None)
+    get("blender.select").commit(bpy.context, root, P, full=True,
+                                 after_save=lambda: ops_groups.sync_collections(bpy.context, root, P))
 
 
 def mirror(grp, on=True, axis="x"):

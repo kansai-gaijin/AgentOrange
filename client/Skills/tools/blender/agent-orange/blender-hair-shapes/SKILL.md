@@ -213,7 +213,9 @@ ornaments):
   a bun); the curves of one object vote, so they all run the same way. Don't go by the end nearer the
   head: a fringe rests its hem on the forehead while its top stands off the scalp. **Root End** sets it
   when the rule can't: Higher, Lower, or **Tips At** a mesh (the bun or ponytail the hair is gathered
-  into: each curve ends at its end nearer it). Hair combed from the hairline into a bun lies on the head
+  into: each curve ends at its end nearer it). **Hangs From Tie** (1.2.92) is for the hair on the
+  other side of the elastic: each curve starts at the tie and is rooted on the scalp under it (see
+  Flow Lines below). Hair combed from the hairline into a bun lies on the head
   at both ends, its roots above the bun at the parting and below it by the ear, so neither height says
   (the hime pullbacks). On a fan-shaped retopo piece pick the loops of one grid direction only, the
   one that runs into the bun; loops along the piece's long axis take both. The curves are
@@ -303,6 +305,29 @@ ornaments):
     Elsewhere it starts a new sheet. One sheet across a whole region bridged a long side-lock line to a
     short fringe line, and its wall cut across the face. With Open walls, only the outside of the hair is
     used (Outside Only), not its underside. For a lock that needs every side, use walls="CLOSED".
+  - **Hair that hangs from a tie** (1.2.92: a ponytail, a pigtail, the plume above one). Its traced
+    lines start where the hair leaves the elastic, in mid-air, and hair grows only from the cap.
+    Pass the elastic:
+    `S.flow_group(ref, "Pigtail", faces=..., walls="CLOSED", tie=tie, cap=cap, stubs=.4)`.
+    Every line then starts at its end by the tie, gets a root on the cap under the tie and passes
+    through the opening. The lock keeps its cross-section, scaled to fill 70 % of the opening, so
+    walls don't cross on the way down and the roots lie apart. By hand: Curves to Hair Shapes >
+    Root End > **Hangs From Tie**, then pick the tie. The hole runs along the tie's local Z, as
+    `hs.tie` makes it. An Empty at the spot works too, its display size the opening.
+    - A trace over a whole plume can run up one lock, past the tie and on down the next: it is cut at
+      the tie. One that rounds a blunt tip and comes back up the other side is cut at the tip.
+      `S.tie_lines(lines, tie)` does both for your own lines. `S.through_tie(lines, tie, cap)` adds
+      the roots.
+    - `stubs=.4` leaves out lines under 40 % of the median length, as Leave Out Stubs does. A closed
+      plume traced with its stubs, and with a line that went round its tip left whole, grew flat
+      fins beside the tip.
+    - Several locks from one tie (spikes fanned over a pigtail): trace the cluster once with
+      `S.flow_lines` over every face past the tie, then group the lines by where their tips meet.
+      Give each face to the lock of its nearest line and call `flow_group` once per lock. Lines
+      that end on the region's edge, not at a tip, belong to the tail below. On a sculpt this split
+      a plume into its four locks with no lasso.
+    - Comb the scalp sections to end inside the opening, a few millimetres before the tie's plane.
+      The hair that hangs from it starts under them, so nothing shows of its way up from the scalp.
   - On hair2's bust (2 million faces, 4k colour map) the whole hair took about 70 s, a fringe box about
     30 s. The image and the hair mask are kept between calls on the same mesh.
   - The ideas come from vibegameengine/mesh-2-hair (MIT): streaks read from the texture's structure
@@ -355,6 +380,8 @@ From the references, list the sections and the big shapes each one needs:
   or back; where the body is in the way, the hair rests on it and goes on straight. From the back,
   the sheet keeps nearly parallel sides, not a point. Check each guide from the side.
 - **Ties, braids and loose tails:** a braid is three strand tubes, each as wide as one real plait.
+  A tail or plume that hangs from a tie is its own closed lock, rooted on the scalp through the
+  tie (Hangs From Tie, 1.2.92). The scalp sections end inside the tie.
 - **A crown of braids:** it's braids and nothing else.
   - Size and space the braid rings from the references, so that together they cover the scalp.
   - Close any gap by moving or widening the braids. Don't fill it with base shapes under them: those
@@ -844,7 +871,7 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   are neither drawn nor clickable until the collection shows again.
   Deleting a group (Delete Group, X in the Outliner) takes its section and strands along with its
   meshes (before 1.2.30 they stayed behind, empty), so a group drawn again under the same name gets
-  the same names for its hair.
+  the same names for its hair. From code: `S.delete(["Back", "Side"])` (1.2.92), outside `S.batch()`.
 - Its project lives in the .blend (a text block) and saves as `.hairmesh` (File > Export), the
   format HairMesh and the original app read. The separate HairMesh add-on must be off: with it on,
   Hair Shapes stays off (their operators share names), and the sidebar says so.

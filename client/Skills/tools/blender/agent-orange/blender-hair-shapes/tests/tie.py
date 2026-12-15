@@ -1,0 +1,204 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Run with blender -b --factory-startup --python-exit-code 1 -P tests/tie.py."""
+import math
+import sys
+from pathlib import Path
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import shape_tools as shapes
+
+HEAD_CENTRE = Vector((0., 0., 1.5))
+TIE_CENTRE = Vector((.11, 0., 1.52))
+OPENING = .009                       # a torus of major radius 12 mm and a 3 mm cord
+
+
+def scene():
+    bpy.ops.object.select_all(action='SELECT')
+    bpy.ops.object.delete()
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=.09, location=HEAD_CENTRE, segments=48, ring_count=24)
+    head = bpy.context.active_object
+    bpy.ops.mesh.primitive_torus_add(major_radius=.012, minor_radius=.003, location=TIE_CENTRE)
+    tie = bpy.context.active_object
+    tie.rotation_euler = (0., -math.pi / 2, 0.)   # its hole along -X: the head's side, so the frame has to turn it
+    bpy.context.view_layer.update()
+    return head, tie
+
+
+def ring(tie_centre, way, radius=.02, count=8, start=.02, end=.2):
+    """lines round a straight lock that leaves the tie along `way`, in order round it"""
+    way = Vector(way).normalized()
+    side = way.cross(Vector((0., 1., 0.))).normalized()
+    up = side.cross(way)
+    lines = []
+    for i in range(count):
+        a = math.tau * i / count
+        off = (side * math.cos(a) + up * math.sin(a)) * radius
+        lines.append([tie_centre + way * (start + .01 * k) + off for k in range(int(round((end - start) / .01)) + 1)])
+    return lines
+
+
+def on_head(head, p):
+    ok, q, _n, _i = head.closest_point_on_mesh(head.matrix_world.inverted() @ p)
+    return ok and (head.matrix_world @ q - p).length < 1e-6
+
+
+def test_frame(head, tie):
+    oc = shapes._mods()[1]('blender.ops_curves')
+    c, a, r, foot = oc.tie_frame(tie, head)
+    assert (c - TIE_CENTRE).length < 1e-6 and (a - Vector((1., 0., 0.))).length < 1e-5
+    assert abs(r - OPENING) < 2e-4 and on_head(head, foot) and foot.x > .08
+    spot = bpy.data.objects.new("Spot", None)
+    bpy.context.scene.collection.objects.link(spot)
+    spot.location, spot.empty_display_size = TIE_CENTRE, .01
+    bpy.context.view_layer.update()
+    assert abs(oc.tie_frame(spot, head)[2] - .01) < 1e-6
+    bpy.data.objects.remove(spot)
+
+
+def test_lines(tie):
+    down = [TIE_CENTRE + Vector((.01, 0., -.01 * k)) for k in range(1, 12)]
+    up = [TIE_CENTRE + Vector((.01 * k, 0., .01 * k)) for k in range(1, 9)]
+    got = shapes.tie_lines([down[::-1], up, down[::-1] + up], tie)
+    assert len(got) == 4
+    assert got[0] == down and got[1] == up
+    # The pass is cut where it comes nearest the tie: both halves start there.
+    assert got[2][0] == got[3][0] == down[0] and got[2][-1] == down[-1] and got[3][-1] == up[-1]
+    # A trace round the lock's tip and back up its other side: two lines to the tip.
+    back = [p + Vector((0., .004, 0.)) for p in down[-2::-1]]
+    there, again = shapes.tie_lines([down + back], tie)
+    assert there == down and again[0] == back[-1] and again[-1] == down[-1] and len(again) == len(back) + 1
+    # A lock that only curls at its end stays whole.
+    curl = down + [down[-1] + Vector((.005 * k, 0., .004 * k)) for k in range(1, 4)]
+    assert shapes.tie_lines([curl], tie) == [curl]
+
+
+def test_through(head, tie):
+    lines = ring(TIE_CENTRE, (.6, 0., -.8))
+    lines[3] = [TIE_CENTRE.lerp(lines[3][0], .2)] + lines[3]      # one drawn from inside the opening
+    out = shapes.through_tie(lines, tie, head)
+    assert len(out) == len(lines)
+    axis = Vector((1., 0., 0.))
+    angles, roots = [], []
+    for old, new in zip(lines, out):
+        old = old[1:] if old is lines[3] else old
+        assert new[-len(old):] == old and on_head(head, new[0])
+        inside = [p for p in new[:-len(old)] if abs((p - TIE_CENTRE).dot(axis)) < 1e-6]
+        assert len(inside) == 1
+        off = inside[0] - TIE_CENTRE
+        assert abs(off.length - .7 * OPENING) < 3e-4               # a round lock fills the opening's share evenly
+        angles.append(math.atan2(off.z, off.y))
+        roots.append(new[0])
+        steps = [(q - p).length for p, q in zip(new, new[1:])]
+        assert max(steps) < .0101 and min(steps) > 1e-4           # no long straight span, no doubled point
+    turns = [(b - a) % math.tau for a, b in zip(angles, angles[1:] + angles[:1])]
+    assert all(t < math.pi for t in turns) or all(t > math.pi for t in turns)   # still in order round the lock
+    assert min((p - q).length for i, p in enumerate(roots) for q in roots[:i]) > .002
+    # A lock thinner than the opening keeps its size, and one line goes through the middle.
+    thin = shapes.through_tie(ring(TIE_CENTRE, (1., 0., 0.), radius=.002), tie, head)
+    assert all(any(abs((p - TIE_CENTRE).length - .002) < 1e-5 for p in l) for l in thin)
+    single = shapes.through_tie([lines[0]], tie, head)[0]
+    assert any((p - TIE_CENTRE).length < 1e-6 for p in single)
+    for bad in (0., 1.5):
+        try:
+            shapes.through_tie(lines, tie, head, fill=bad)
+        except ValueError:
+            continue
+        raise AssertionError("Accepted a fill outside the opening")
+
+
+def test_group(head, tie):
+    """A traced lock hanging from the tie becomes a closed group rooted on the head."""
+    way = Vector((.6, 0., -.8)).normalized()
+    data = bpy.data.meshes.new("Lock")
+    bm = bmesh.new()
+    turn = Vector((0., 0., 1.)).rotation_difference(way).to_matrix().to_4x4()
+    bmesh.ops.create_cone(bm, cap_ends=False, segments=24, radius1=.02, radius2=.02, depth=.16,
+                          matrix=Matrix.Translation(TIE_CENTRE + way * .11) @ turn)
+    for _ in range(3):
+        bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if abs((e.verts[0].co - e.verts[1].co).dot(way)) > .005],
+                                  cuts=1)
+    bm.to_mesh(data)
+    bm.free()
+    ref = bpy.data.objects.new("Lock", data)
+    bpy.context.scene.collection.objects.link(ref)
+    bpy.context.view_layer.update()
+    shapes.project(head, "Tie test", attach_head=False)
+    info = shapes.flow_group(ref, "Tail", walls="CLOSED", tie=tie, hair_only=False, texture=False, spacing=.012,
+                             min_length=.05)
+    assert len(info["curves"]) >= 6 and info["walls"] == len(info["curves"])
+    _root, project = shapes._current()
+    coords = shapes._mods()[1]('blender.coords')
+    for cid in info["curves"]:
+        first = project.items[cid].anchors[0]
+        assert on_head(head, Vector(coords.to_blender(first.pos)))
+    meshes = shapes.convert([info["group"]])
+    assert meshes and all(len(m.data.polygons) for m in meshes)
+    # A trace with no line as long as asked makes no group.
+    groups = sum(it.type == 'group' for it in project.items.values())
+    try:
+        shapes.flow_group(ref, "Nowhere", walls="CLOSED", tie=tie, hair_only=False, texture=False,
+                          spacing=.012, min_length=.5)
+    except ValueError as e:
+        assert 'min_length' in str(e)
+    else:
+        raise AssertionError("Accepted a trace with no line long enough")
+    assert sum(it.type == 'group' for it in shapes._current()[1].items.values()) == groups
+    # Stubs: with every line as long as the next none goes, and a share over 1 is refused.
+    whole = shapes.flow_group(ref, "Whole", walls="CLOSED", tie=tie, hair_only=False, texture=False, spacing=.012,
+                              min_length=.05, stubs=.4)
+    assert whole["stubs"] == 0 and len(whole["curves"]) == len(info["curves"])
+    try:
+        shapes.flow_group(ref, "Bad", tie=tie, hair_only=False, texture=False, stubs=1.5)
+    except ValueError as e:
+        assert 'Stubs' in str(e)
+    else:
+        raise AssertionError("Accepted a stub share over 1")
+    # Deleting a group takes its curves, its mesh and its collection along.
+    shapes.convert([whole["group"]])
+    assert any(o.get("hairmesh_group") == "Whole" for o in bpy.data.objects)
+    shapes.delete("Whole")
+    _root, project = shapes._current()
+    assert whole["group"] not in project.items and not any(c in project.items for c in whole["curves"])
+    assert not any(o.get("hairmesh_group") == "Whole" for o in bpy.data.objects)
+    assert info["group"] in project.items and any(o.get("hairmesh_group") == "Tail" for o in bpy.data.objects)
+    try:
+        shapes.delete("Whole")
+    except KeyError:
+        pass
+    else:
+        raise AssertionError("Deleted a group that is gone")
+
+
+def test_operator(head, tie):
+    """Curves to Hair Shapes > Root End > Hangs From Tie, as the dialog runs it."""
+    flow = shapes._mods()[1]('blender.flow')
+    lines = ring(TIE_CENTRE, (.6, 0., -.8))
+    lines[2] = lines[2][::-1]                                       # one spline drawn tip first
+    curves = flow.curve_object(lines, "Pigtail")
+    bpy.ops.object.select_all(action='DESELECT')
+    root, project = shapes._current()
+    curves.select_set(True)
+    root.select_set(True)
+    bpy.context.view_layer.objects.active = root
+    before = set(project.items)
+    assert bpy.ops.hairmesh.curves_to_shapes(root_end='TIE', tie="Missing", walls='CLOSED') == {'CANCELLED'}
+    assert bpy.ops.hairmesh.curves_to_shapes(root_end='TIE', tie=tie.name, walls='CLOSED', join=0.) == {'FINISHED'}
+    _root, project = shapes._current()
+    coords = shapes._mods()[1]('blender.coords')
+    made = [it for i, it in project.items.items() if i not in before and it.type == 'curve']
+    assert len(made) == len(lines)
+    assert all(on_head(head, Vector(coords.to_blender(c.anchors[0].pos))) for c in made)
+
+
+if __name__ == "__main__":
+    head_object, tie_object = scene()
+    test_frame(head_object, tie_object)
+    test_lines(tie_object)
+    test_through(head_object, tie_object)
+    test_group(head_object, tie_object)
+    test_operator(head_object, tie_object)
+    print("Tie checks passed")
