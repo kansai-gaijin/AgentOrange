@@ -267,6 +267,24 @@ def test_open_rim():
     assert abs(push(edges, (1.01, 0., 1.), (0., 1., 0.), .02) - 1.02) < 1e-6
 
 
+def test_past_cap_edge():
+    """A side lock can pass the hairline and then fall below the open scalp."""
+    me = bpy.data.meshes.new("Open scalp")
+    me.from_pydata([(-.5, -.5, 1.), (.5, -.5, 1.), (.5, .5, 1.), (-.5, .5, 1.)], [], [(0, 1, 2, 3)])
+    cap = bpy.data.objects.new("Open scalp", me)
+    bpy.context.scene.collection.objects.link(cap)
+    bpy.context.view_layer.update()
+    line = [Vector(p) for p in ((0., 0., 1.1), (.25, 0., 1.1), (.6, 0., 1.), (.7, 0., .94), (.9, .9, .7))]
+    placed = shapes.place_flow(line, cap=cap, rise=.05)
+    assert len(placed) == len(line) and abs(placed[0].z - 1.) < 1e-5
+    assert all((a - b).length < 1e-5 for a, b in zip(line[1:], placed[1:])), placed
+    # Root Rise still lands on the boundary. The shared diagonal remains part of the scalp.
+    outside = shapes.place_flow(line[::-1], cap=cap, rise=.05)
+    assert (outside[0] - Vector((.5, .5, 1.))).length < 1e-5
+    below = shapes.place_flow([line[0], Vector((.1, .1, .96))], cap=cap, rise=.05)
+    assert abs(below[-1].z - 1.) < 1e-5
+
+
 def test_narrow_roots():
     """Retain a fan's closely spaced, distinct columns through conversion."""
     import math
@@ -365,6 +383,7 @@ if __name__ == "__main__":
     test_smooth_depth()
     test_view_clearance()
     test_open_rim()
+    test_past_cap_edge()
     test_narrow_roots()
     test_subset_conversion()
     test_convert_before_idle()

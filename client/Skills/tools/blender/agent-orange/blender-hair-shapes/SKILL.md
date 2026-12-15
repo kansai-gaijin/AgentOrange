@@ -681,8 +681,10 @@ only adds the root of each converted lock and the strands.
       the scalp. Use it along the sides of a pullback. Measured from the head, strokes behind an ear
       can climb over its rim and bulge sideways. A 7–10 mm Max Height measured from the cap kept
       them behind it. Check the rear three-quarter view, where a gap between the nape and back shows
-      most clearly. Overlap those sections by a wall or two. For a fringe or hanging lock beyond the
-      hairline, measure from the head again. From code use `S.reference_path(..., cap=cap)`.
+      most clearly. Overlap those sections by a wall or two. From code use `S.reference_path(..., cap=cap)`.
+      A lock can start on the cap and fall past the hairline. Since 1.2.88 the open edge still
+      catches roots but no longer pulls free tips back to the cap. Measure from the head instead
+      when the length needs to follow the cheek. Check both views, especially below the ear.
     - Draw each section on the reference, about 1 % deep (3.6 mm on a life-size head), and give its strands
       Volume (Combed has it): they fill the hair's thickness down to the head. Draw a layer under it on the
       Head only where the hair underneath flows another way.

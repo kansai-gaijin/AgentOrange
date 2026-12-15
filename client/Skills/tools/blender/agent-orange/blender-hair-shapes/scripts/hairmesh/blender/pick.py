@@ -595,6 +595,16 @@ def head_bvh(P):
     return c[1]
 
 
+def _open_edges(faces, count):
+    """Vertex pairs used once. Shared triangulation diagonals are internal."""
+    faces = np.asarray(faces, dtype=np.int64).reshape(-1, 3)
+    pairs = np.stack((faces, np.roll(faces, -1, axis=1)), axis=-1).reshape(-1, 2)
+    pairs.sort(axis=1)
+    keys, counts = np.unique(pairs[:, 0] * count + pairs[:, 1], return_counts=True)
+    rim = keys[counts == 1]
+    return rim // count, rim % count
+
+
 def head_rim(P):
     """Start and end positions of open edges in model space. Cache with the head triangulation."""
     from ..core import edit
@@ -604,18 +614,12 @@ def head_rim(P):
     saved = P._memo.get('head_rim')
     if saved is not None and saved[0] is tm:
         return saved[1]
-    faces = np.asarray(tm.index, dtype=np.int64).reshape(-1, 3)
-    pairs = np.stack((faces, np.roll(faces, -1, axis=1)), axis=-1).reshape(-1, 2)
-    pairs.sort(axis=1)
-    # Encode each undirected edge once. A shared diagonal must not become a lip.
-    n = len(tm.pos)
-    keys, counts = np.unique(pairs[:, 0] * n + pairs[:, 1], return_counts=True)
-    rim = keys[counts == 1]
+    starts, ends = _open_edges(tm.index, len(tm.pos))
     edges = None
-    if len(rim):
+    if len(starts):
         def positions(ids):
             return np.array([(tm.pos[i].x, tm.pos[i].y, tm.pos[i].z) for i in ids])
-        edges = positions(rim // n), positions(rim % n)
+        edges = positions(starts), positions(ends)
     P._memo['head_rim'] = tm, edges
     return edges
 
@@ -1067,20 +1071,35 @@ def cap_nearest(root, cap):
     me.vertices.foreach_get("co", verts.ravel())
     me.loop_triangles.foreach_get("vertices", tris.ravel())
     key = (tuple(map(tuple, to_model)), hash(verts.tobytes()), hash(tris.tobytes()))
-    tree = _cap_bvh.get(key)
-    if tree is None:
+    saved = _cap_bvh.get(key)
+    if saved is None:
         mat = np.asarray(to_model)
         points = verts @ mat[:3, :3].T + mat[:3, 3]
         if np.linalg.det(mat[:3, :3]) < 0:
             tris = tris[:, ::-1]
         tree = BVHTree.FromPolygons(points.tolist(), tris.tolist(), all_triangles=True)
+        a, b = _open_edges(tris, len(points))
+        start = points[a]
+        edge = points[b] - start
+        size = np.einsum('ij,ij->i', edge, edge)
+        inverse = np.divide(1., size, out=np.zeros_like(size), where=size > 1e-18)
         _cap_bvh.clear()
-        _cap_bvh[key] = tree
+        saved = _cap_bvh[key] = tree, start, edge, inverse
+    tree, start, edge, inverse = saved
 
     def nearest(p):
-        co, n, _index, _distance = tree.find_nearest(Vector(to_blender(p)))
+        query = Vector(to_blender(p))
+        co, n, _index, distance = tree.find_nearest(query)
         if co is None:
             return None
+        if len(start) and distance > UNDER_EPS and (co - query).dot(n) > 0.:
+            # A cap ends at the hairline. Beyond its rim the adjacent face's normal can
+            # classify a free tip as buried, clamping the whole end to one edge vertex.
+            delta = np.asarray(co) - start
+            t = (np.einsum('ij,ij->i', delta, edge) * inverse).clip(0., 1.)
+            delta -= t[:, None] * edge
+            if np.any(np.einsum('ij,ij->i', delta, delta) <= UNDER_EPS ** 2):
+                n = (query - co).normalized()
         return V3(*from_blender(*co)), V3(*from_blender(*n))
     return nearest
 
