@@ -64,6 +64,11 @@ def test_trace():
     placed = shapes.place_flow(flow, cap=cap, depth=.02, rise=.1)
     assert len(placed) == len(flow)
     assert abs(placed[0].z - .96) < .001 and abs(placed[-1].z - 1.18) < .001
+    raised = [p.copy() for p in flow]
+    raised[2].z += .05
+    eased = shapes.place_flow(raised, relax=2)
+    assert len(eased) == len(raised) and flow[0] == eased[0] and flow[-1] == eased[-1]
+    assert flow[2].z < eased[2].z < raised[2].z
     assert all(abs(p.z - 1.05) < .001 for p in limited[1:])
     try:
         shapes.reference_path(ref, rays + [((20, 0, 3), (0, 0, -1))])

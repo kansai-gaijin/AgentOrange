@@ -286,6 +286,12 @@ ornaments):
     for finer loops on that group alone (1.2.85). Check the part from above. A long Root Rise
     can open a wide V. Try a few millimetres where the hair rises steeply on either side.
     Batch new groups, then convert just their ids. Unchanged sections keep their row tables.
+  - Where a raised lock crosses a sweep, the nearest surface can change halfway between two pins.
+    Check the line from the side. If it jumps or doubles back, lower **Conform to Surface**
+    (`conform=.35`, 1.2.86). Pins still land on the mesh. Between them the grooves steer the
+    line with less pull onto the ridge. Snap Distance still applies. For small ripples in a broad
+    lock use `placement=dict(relax=3, rise=.01)`. Relax eases the interior before Root Rise,
+    holding both ends and keeping all the points.
   - Lines start at the region's lowest point (the tip of the longest lock), then always at the spot
     farthest from every line so far. A line stops where it leaves the region, turns more than Max Turn,
     or circles (a bun's coil). A box that cuts across a lock ends its lines at the box: take the whole

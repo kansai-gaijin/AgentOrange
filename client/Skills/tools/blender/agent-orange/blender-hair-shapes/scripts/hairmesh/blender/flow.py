@@ -176,11 +176,11 @@ class Field:
                 break
         return pts
 
-    def guided(self, pins, step, follow, reach):
+    def guided(self, pins, step, follow, reach, conform=1.):
         """A bounded trace through all picked points, in order. Subdivide each span on the actual surface,
         using the field as the Hermite tangent at each end. Never continue round the back of the last pin."""
-        if not 0 <= follow <= 1 or reach <= 0 or step <= 0:
-            raise ValueError("Follow must be 0 to 1, Step and Snap Distance must be positive")
+        if not 0 <= follow <= 1 or not 0 <= conform <= 1 or reach <= 0 or step <= 0:
+            raise ValueError("Follow and Conform must be 0 to 1, Step and Snap Distance must be positive")
 
         def snap(p, label):
             q, _, _, gap = self.bvh.find_nearest(p, reach)
@@ -215,6 +215,10 @@ class Field:
             bend = (tangent(a, n) - n) * (1 - t) - (tangent(b, n) - n) * t
             mid = a.lerp(b, t) + bend * (d.length * t * (1 - t))
             q = snap(mid, f"Span between pins {index} and {index + 1}")
+            # Across an overlapping edge, two consecutive nearest points can hit opposite faces of a
+            # ridge or collapse to the same vertex. Limit the pull, never the pins or the field itself.
+            if conform < 1.:
+                q = mid.lerp(q, conform)
             span(a, q, left, index)
             span(q, b, count - left, index)
 
@@ -294,7 +298,7 @@ def _distances(points, samples):
 def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=None, hair_only=True, spacing=0.008,
           step=0.002, texture=True, groove=0.5, smooth=4, max_turn=60.0, max_lines=300, min_length=0.01,
           anchor_gap=0.01, seed=0, keep_all=False, hair_samples=None, color_tolerance=0.1, include_streaks=True,
-          guides=None, follow=1., reach=0.01):
+          guides=None, follow=1., reach=0.01, conform=1.):
     """Lines along the hair of `mesh`, in world space, and a report.
     faces: polygon indices of the region (or a vertex group name: its faces); box: ((x,y,z), (x,y,z)) world corners, faces
     whose centre lies inside; selected: the mesh's selected faces; none of these: the whole mesh. outside: only faces
@@ -306,6 +310,7 @@ def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=Non
     reference within color_tolerance per channel. Set include_streaks=False to use those colours alone.
     guides: ordered lists of world points, root first. The field fills each span at step resolution, with no
     resampling. follow is how strongly grooves steer the line. reach limits snapping to the selected surface.
+    conform controls the surface pull between pins. The picked pins always snap completely.
     Returns (lines, info): lines a list of lists of world Vectors (unordered ends: Curves to Hair Shapes or
     flow_group() set the roots), info a dict: lines, lengths_cm, covered (share of the region within spacing of a
     line), texture (image name or None), faces, why (set when there are no lines)."""
@@ -326,7 +331,7 @@ def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=Non
         lines = []
         for i, pins in enumerate(guides, start=1):
             try:
-                line = fld.guided(pins, step, follow, reach)
+                line = fld.guided(pins, step, follow, reach, conform)
             except ValueError as exc:
                 raise ValueError(f"Guide {i}: {exc}") from exc
             lines.append(line)
@@ -546,6 +551,9 @@ class HAIRMESH_OT_flow_curves(bpy.types.Operator):
                                      'Trace only between the pins and keep every step')
     follow: FloatProperty(name='Follow Flow', default=1., min=0., max=1.,
                           description='How much the local hair direction steers a trace between its pins')
+    conform: FloatProperty(name='Conform to Surface', default=1., min=0., max=1., subtype='FACTOR',
+                           description='Surface pull between guide points. Lower across ridges or overlapping locks. '
+                                       'Guide points themselves always snap fully')
     reach: FloatProperty(name='Snap Distance', default=.01, min=.0001, soft_max=.1, subtype='DISTANCE', unit='LENGTH',
                          description='Maximum distance from a guide or a span to the reference surface')
 
@@ -575,6 +583,7 @@ class HAIRMESH_OT_flow_curves(bpy.types.Operator):
             layout.prop(self, key)
         if self.guided:
             layout.prop(self, 'follow')
+            layout.prop(self, 'conform')
             layout.prop(self, 'reach')
             return
         for key in ('max_turn', 'spacing', 'min_length', 'keep_all'):
@@ -621,7 +630,7 @@ class HAIRMESH_OT_flow_curves(bpy.types.Operator):
                                 spacing=self.spacing, step=self.step, texture=self.texture, groove=self.groove,
                                 smooth=self.smooth, max_turn=self.max_turn, max_lines=self.max_lines,
                                 min_length=self.min_length, anchor_gap=self.anchor_gap,
-                                guides=guides, follow=self.follow, reach=self.reach)
+                                guides=guides, follow=self.follow, reach=self.reach, conform=self.conform)
         except ValueError as e:
             self.report({'WARNING'}, str(e))
             return {'CANCELLED'}

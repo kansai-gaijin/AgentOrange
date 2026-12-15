@@ -115,10 +115,30 @@ def test_guided(ref):
     assert result == {'FINISHED'} and len(bpy.context.active_object.data.splines[0].points) >= len(line)
 
 
+def test_conform():
+    import numpy as np
+    flow = shapes._mods()[1]('blender.flow')
+    # Two sloping panels meeting at a ridge above the straight chord.
+    xyz = np.array([(x, y, z) for x, z in ((0., 0.), (.01, .004), (.02, 0.)) for y in (0., .01)])
+    tri = np.array([(0, 2, 3), (0, 3, 1), (2, 4, 5), (2, 5, 3)])
+    field = flow.Field(xyz, tri, np.tile((1., 0., 0.), (6, 1)))
+    pins = [(.001, .005, .0004), (.019, .005, .0004)]
+    full, soft = [field.guided(pins, .01, 0., .01, weight) for weight in (1., .3)]
+    assert len(full) == len(soft) == 3 and full[0] == soft[0] and full[2] == soft[2]
+    assert full[1].z > soft[1].z > .0004
+    try:
+        field.guided(pins, .01, 0., .001, 0.)
+    except ValueError as e:
+        assert 'Snap Distance' in str(e)
+    else:
+        raise AssertionError("A relaxed span ignored Snap Distance")
+
+
 if __name__ == "__main__":
     reference = panels()
     test_sampling(reference)
     test_distances()
     test_active_face(reference)
     test_guided(reference)
+    test_conform()
     print("Flow checks passed")

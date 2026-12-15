@@ -252,14 +252,18 @@ def flow_lines(mesh, faces=None, **kw):
     hair_samples=[face_index, ...] adds colours within color_tolerance (0.1 per channel) to the streak mask.
     include_streaks=False uses just the sampled colours. guides=[points, ...] pins each trace to world points
     in order from root to tip. follow=1 uses local hair directions, follow=0 projects straight spans. reach=.01
-    limits the snap distance. All steps stay. Draws nothing and needs no project."""
+    limits the snap distance. Lower conform from 1 to ease across overlapping ridges between pins. All steps
+    stay. Draws nothing and needs no project."""
     _pkg, get = _mods()
     return get("blender.flow").trace(mesh, faces, **kw)
 
 
-def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None):
+def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None, relax=0):
     """Apply Project On Reference's depth and root rise to a root-first flow line. Keep every step.
-    Measure to the project's head, or just the cap to avoid ears. All distances in world units."""
+    Measure to the project's head, or just the cap to avoid ears. All distances in world units.
+    relax smooths the path before placement, preserving both ends and the number of points."""
+    if not isinstance(relax, int) or not 0 <= relax <= 64:
+        raise ValueError("Relax must be an integer from 0 to 64")
     _pkg, get = _mods()
     root, P = _current()
     under = get("blender.pick").reference_under(P, root, cap)
@@ -271,9 +275,12 @@ def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None):
     unit = scale.x
     inv = root.matrix_world.inverted()
     coords, V3 = get("blender.coords"), get("core.vec3").V3
-    pts = [V3(*coords.from_blender(*(inv @ Vector(p)))) for p in line]
-    if len(pts) < 2:
+    path = [inv @ Vector(p) for p in line]
+    if len(path) < 2:
         raise ValueError("Place a line with at least two points")
+    for _ in range(relax):
+        path = [path[0], *[(a + 2 * b + c) * .25 for a, b, c in zip(path, path[1:], path[2:])], path[-1]]
+    pts = [V3(*coords.from_blender(*p)) for p in path]
     normals, gaps = zip(*(under(p) for p in pts))
     lifted = get("core.freehand").liftedAnchors(pts, list(normals), [(p, False) for p in pts],
                                                depth / unit, rise / unit, gaps, deeper / unit)
