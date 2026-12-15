@@ -253,6 +253,15 @@ def test_open_rim():
     edges = pick.head_rim(project)
     assert len(edges[0]) == 4 and pick.head_rim(project) is edges
     assert not pick.rim_clearance(edges, (0., 0., .9), (0., 0., -1.), .02)
+    # Two separate triangles that meet along their full diagonal are still a sheet.
+    split = SimpleNamespace(pos=[tm.pos[i] for i in tm.index], index=list(range(6)))
+    split_project = SimpleNamespace(head=head, _memo={'head_trimesh': ((id(head), head.id), split)})
+    rim = pick.head_rim(split_project)
+    assert len(rim[0]) == 4 and not pick.rim_clearance(rim, (0., 0., .9), (0., 0., -1.), .02)
+    # A real slit is open even if narrower than the intended clearance.
+    split.pos[3] = V(-1., -.9999, 1.)
+    split_project._memo.pop("head_rim")
+    assert len(pick.head_rim(split_project)[0]) == 6
     pts = [V(1.02, y, .9) for y in (-.25, 0., .25)]
     directions = [V(0., 0., -1.)] * len(pts)
     moved = draw.clear_reference(project, pts, directions, [-.1] * len(pts), .02)

@@ -605,6 +605,37 @@ def _open_edges(faces, count):
     return rim // count, rim % count
 
 
+def _rim_segments(start, end):
+    """Unwelded seams have two boundary edges at the same positions. Keep only real openings."""
+    if not len(start):
+        return start, end
+    # Match only the endpoints of candidate edges. Most vertices never enter this test.
+    points, ids = np.unique(np.concatenate((start, end)), axis=0, return_inverse=True)
+    a, b = ids.reshape(2, -1)
+    keys = np.minimum(a, b) * len(points) + np.maximum(a, b)
+    _, first, counts = np.unique(keys, return_index=True, return_counts=True)
+    keep = first[(counts == 1) & (a[first] != b[first])]
+    return start[keep], end[keep]
+
+
+def rim_test(faces, points):
+    """Is the nearest face hit within a given distance of an open edge? None for closed surfaces."""
+    a, b = _open_edges(faces, len(points))
+    start, end = _rim_segments(points[a], points[b])
+    if not len(start):
+        return None
+    edge = end - start
+    size = np.einsum('ij,ij->i', edge, edge)
+    inverse = np.divide(1., size, out=np.zeros_like(size), where=size > 1e-18)
+
+    def near(co, distance):
+        delta = np.asarray(co) - start
+        t = (np.einsum('ij,ij->i', delta, edge) * inverse).clip(0., 1.)
+        delta -= t[:, None] * edge
+        return np.any(np.einsum('ij,ij->i', delta, delta) <= distance ** 2)
+    return near
+
+
 def head_rim(P):
     """Start and end positions of open edges in model space. Cache with the head triangulation."""
     from ..core import edit
@@ -619,7 +650,9 @@ def head_rim(P):
     if len(starts):
         def positions(ids):
             return np.array([(tm.pos[i].x, tm.pos[i].y, tm.pos[i].z) for i in ids])
-        edges = positions(starts), positions(ends)
+        a, b = _rim_segments(positions(starts), positions(ends))
+        if len(a):
+            edges = a, b
     P._memo['head_rim'] = tm, edges
     return edges
 
@@ -1125,27 +1158,19 @@ def cap_nearest(root, cap):
         if np.linalg.det(mat[:3, :3]) < 0:
             tris = tris[:, ::-1]
         tree = BVHTree.FromPolygons(points.tolist(), tris.tolist(), all_triangles=True)
-        a, b = _open_edges(tris, len(points))
-        start = points[a]
-        edge = points[b] - start
-        size = np.einsum('ij,ij->i', edge, edge)
-        inverse = np.divide(1., size, out=np.zeros_like(size), where=size > 1e-18)
         _cap_bvh.clear()
-        saved = _cap_bvh[key] = tree, start, edge, inverse
-    tree, start, edge, inverse = saved
+        saved = _cap_bvh[key] = tree, rim_test(tris, points)
+    tree, rim = saved
 
     def nearest(p):
         query = Vector(to_blender(p))
         co, n, _index, distance = tree.find_nearest(query)
         if co is None:
             return None
-        if len(start) and distance > UNDER_EPS and (co - query).dot(n) > 0.:
+        if rim and distance > UNDER_EPS and (co - query).dot(n) > 0.:
             # A cap ends at the hairline. Beyond its rim the adjacent face's normal can
             # classify a free tip as buried, clamping the whole end to one edge vertex.
-            delta = np.asarray(co) - start
-            t = (np.einsum('ij,ij->i', delta, edge) * inverse).clip(0., 1.)
-            delta -= t[:, None] * edge
-            if np.any(np.einsum('ij,ij->i', delta, delta) <= UNDER_EPS ** 2):
+            if rim(co, UNDER_EPS):
                 n = (query - co).normalized()
         return V3(*from_blender(*co)), V3(*from_blender(*n))
     return nearest

@@ -152,8 +152,15 @@ Then the rules carry through every step:
   into the head. `hs.baby_hair(..., cap=cap)` grows only on the cap.
   - From 1.2.81, Keep Out Of Head checks the distance from the nearest face hit to the open
     edges themselves. Hair hanging past a cut bust can look fine in a report yet bend sharply
-    onto the rim in an older modifier. Inspect it from below. New hair uses version 3 of the
-    node group. Existing modifiers keep their group until you regenerate the hair.
+    onto the rim in an older modifier. Inspect it from below.
+  - **Check the first few points after the roots along a part** (1.2.104). An imported head
+    can have separate rows of vertices at exactly the same positions along a seam. Older
+    versions treated both rows as open edges. Strands could dip through the scalp there
+    and the report could miss them. Keep Out Of Head (group version 4), the reference
+    tools and the report now distinguish these seams from real openings. The original
+    mesh stays untouched. For existing hair, run `hs.update_keep_out(hair_objects)` to
+    update just those modifiers in place, keeping their Head, Cap, Avoid, Margin and Reach.
+    Then run `hs.report(hair_objects, head, cap=cap, render_density=True)` on a saved copy.
 - `hs.report(hair, head, cap=cap)`: `inside` (strands that go into the head) and `off_cap` (roots off the
   cap) must both be 0.
 - **Anything else on the head** (horns, a crown, a helmet) is an obstacle too:

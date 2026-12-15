@@ -266,6 +266,48 @@ def test_open_edge():
     assert result["strands"] > 0 and not result["inside"]
 
 
+def test_split_skin():
+    """Hair crosses a split down the middle of the scalp, then hangs off a real open edge."""
+    me = bpy.data.meshes.new("Split surface")
+    me.from_pydata([(x, y, 0.) for y in (-.05, 0., 0., .05) for x in (-.1, .1)], [],
+                   [(0, 1, 3, 2), (4, 5, 7, 6)])
+    head = bpy.data.objects.new("Split surface", me)
+    bpy.context.scene.collection.objects.link(head)
+    hs.lock("Across seam", [(-.06, 0., .001), (.0, 0., -.007), (.08, 0., .002), (.11, 0., -.012)],
+            radii=.0001, collection="Split section")
+    ob = hs.hair("Over seam", collection="Split section", parent=head, guides=4, points=45,
+                 children=0, trim=0, noise=0, frizz=0, clump=0)
+    md = ob.modifiers["Keep Out Of Head"]
+    md.show_viewport = False
+    raw = hs.report([ob], head)[ob.name]
+    assert raw["inside"] == raw["strands"] > 0, raw
+    md.show_viewport = True
+    fixed = hs.report([ob], head)[ob.name]
+    assert not fixed["inside"], fixed
+    ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    for curve in ev.curves:
+        pts = [p.position.copy() for p in curve.points]
+        assert min(p.z for p in pts if abs(p.x) < .02) > .0004
+        assert pts[-1].x > .109 and pts[-1].z < -.011
+    assert len(me.vertices) == 8 and len(me.polygons) == 2
+
+    # Upgrade in place, even when other hair still uses the previous group.
+    original = md.node_group
+    older = original.copy()
+    older["hs_version"] = 3
+    md.node_group = older
+    ids = {i.name: i.identifier for i in older.interface.items_tree if getattr(i, "in_out", "") == "INPUT"}
+    values = {"Head": head, "Cap": head, "Avoid": None, "Margin": .0007, "Reach": .024}
+    for name, value in values.items():
+        getattr(md.properties.inputs, ids[name]).value = value
+    order = list(ob.modifiers)
+    assert hs.update_keep_out(ob) == 1 and hs.update_keep_out([ob]) == 0
+    assert md.node_group == original and older["hs_version"] == 3 and list(ob.modifiers) == order
+    for name, value in values.items():
+        got = getattr(md.properties.inputs, ids[name]).value
+        assert abs(got - value) < 1e-8 if isinstance(value, float) else got == value
+
+
 hs.lock("Lock", [(0, 0, 0), (0, 0.003, -0.05), (0, 0, -0.1)])
 for kind in ("Duplicate", "Layered", "Switched"):
     test_counts(kind)
@@ -277,4 +319,5 @@ test_filtered()
 test_full_report()
 test_section_roots()
 test_open_edge()
+test_split_skin()
 print("Render-density checks passed")

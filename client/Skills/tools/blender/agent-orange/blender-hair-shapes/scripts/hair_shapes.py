@@ -33,6 +33,7 @@ Hair:
                                      modifier stack, over the material slot, so set it with use_material
   make_controllable(mat)             an older hair material rebuilt in place as a hair_material(), same look
   update_hair_material(mat)          a hair_material() from before 1.2.27 rebuilt with the newer settings, same look
+  update_keep_out(hair)              update existing Keep Out Of Head modifiers, keeping their inputs
   eevee_branch(mat)                  gives an existing hair material its EEVEE output (EEVEE can't draw hair BSDFs)
 Make the shapes (shape_tools.py, as hs.shapes; the Hair Shapes tool, HairMesh by Riel, does the same by hand):
   shapes.project(head)               a Hair Shapes project on the head
@@ -1823,7 +1824,7 @@ def _curves_object(name, parent=None):
 
 
 KEEP_OUT = "AO Keep Out Of Head"
-KEEP_OUT_VERSION = 3
+KEEP_OUT_VERSION = 4
 RIM_DISTANCE = 0.002
 
 
@@ -1938,9 +1939,15 @@ def keep_out_group():
         one.inputs["B"].default_value = 1
         # Averaging an edge selection onto faces loses the boundary. Measure from the nearest
         # face hit to the actual open edges, as in report(). Closed solids have no valid rim.
+        # Imported heads can have two vertex rows along a texture seam. Count faces after
+        # joining coincident vertices only on the rim branch. Surface hits and normals
+        # still use the original geometry, including its split normals.
+        joined = N.new("GeometryNodeMergeByDistance")
+        joined.inputs["Distance"].default_value = 0.0
+        L.new(solid, joined.inputs["Geometry"])
         edges = N.new("GeometryNodeSeparateGeometry")
         edges.domain = "EDGE"
-        L.new(solid, edges.inputs["Geometry"])
+        L.new(joined.outputs["Geometry"], edges.inputs["Geometry"])
         L.new(one.outputs[0], edges.inputs["Selection"])
         rim = N.new("GeometryNodeProximity")
         rim.target_element = "EDGES"
@@ -2046,6 +2053,25 @@ def _keep_out(ob, head, cap=None, avoid=None):
     if avoid is not None:
         vals["Avoid"] = bpy.data.collections[avoid] if isinstance(avoid, str) else avoid
     return _modifier(ob, keep_out_group(), vals, name="Keep Out Of Head")
+
+
+def update_keep_out(hair):
+    """Upgrade only the given hair's older Keep Out Of Head modifiers, in place. Return the number updated."""
+    changed = 0
+    for ob in _expand(hair):
+        for md in ob.modifiers:
+            old = getattr(md, "node_group", None)
+            if not old or not old.name.startswith(KEEP_OUT) or old.get("hs_version", 1) >= KEEP_OUT_VERSION:
+                continue
+            values = {i.name: getattr(md.properties.inputs, i.identifier).value for i in old.interface.items_tree
+                      if getattr(i, "in_out", "") == "INPUT" and i.name in {"Head", "Cap", "Avoid", "Margin", "Reach"}}
+            md.node_group = keep_out_group()
+            for i in md.node_group.interface.items_tree:
+                if getattr(i, "in_out", "") == "INPUT" and i.name in values:
+                    getattr(md.properties.inputs, i.identifier).value = values[i.name]
+            ob.update_tag()
+            changed += 1
+    return changed
 
 
 def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0, density=0, children=60, spread=0.0025, clump=0.55, clump_shape=0.3,
@@ -4027,24 +4053,19 @@ def eevee_hair_settings(scene=None):
 # ---------------------------------------------------------------- checks
 
 def _solid(ob, dg):
-    """(BVH in the object's space, world-to-object matrix, open-edge KD or None) for an inside test."""
-    from mathutils.kdtree import KDTree as _KD
-    import collections
+    """BVH, world-to-object matrix and open-edge test on the same evaluated surface."""
+    if __package__:
+        from .hairmesh.blender.pick import rim_test
+    else:
+        from hairmesh.blender.pick import rim_test
     bvh = BVHTree.FromObject(ob, dg)
-    use = collections.Counter(k for p in ob.data.polygons for k in p.edge_keys)
-    dots = []  # along the open edges (a cut-off bust, eye holes, a horn's base): "inside" means nothing there
-    for (a, b), k in use.items():
-        if k == 1:
-            pa, pb = ob.data.vertices[a].co, ob.data.vertices[b].co
-            steps = max(1, int((pb - pa).length / 0.001))
-            dots += [pa.lerp(pb, s / steps) for s in range(steps + 1)]
-    rim = None
-    if dots:
-        rim = _KD(len(dots))
-        for i, p in enumerate(dots):
-            rim.insert(p, i)
-        rim.balance()
-    return bvh, ob.matrix_world.inverted(), rim
+    evaluated = ob.evaluated_get(dg)
+    me = evaluated.data
+    points = np.empty((len(me.vertices), 3), dtype=np.float32)
+    tris = np.empty((len(me.loop_triangles), 3), dtype=np.int32)
+    me.vertices.foreach_get("co", points.ravel())
+    me.loop_triangles.foreach_get("vertices", tris.ravel())
+    return bvh, evaluated.matrix_world.inverted(), rim_test(tris, points)
 
 
 def _root_index(collection):
@@ -4134,7 +4155,7 @@ def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None, *, r
                         for sb, smi, srim in solids:
                             loc, nor, _i, _d = sb.find_nearest(smi @ p)
                             s = (smi @ p - loc).dot(nor)
-                            if s < -0.0005 and not (srim and srim.find(loc)[2] < RIM_DISTANCE):
+                            if s < -0.0005 and not (srim and srim(loc, RIM_DISTANCE)):
                                 deep = max(deep, -s)
                     if deep:
                         inside += 1
