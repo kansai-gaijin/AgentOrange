@@ -328,6 +328,21 @@ ornaments):
       a plume into its four locks with no lasso.
     - Comb the scalp sections to end inside the opening, a few millimetres before the tie's plane.
       The hair that hangs from it starts under them, so nothing shows of its way up from the scalp.
+    - From the opening each line leaves along the hole, then turns for where its lock starts. Since
+      1.2.94 that way goes round the head, 5 mm off the skin (`S.through_tie(..., clearance=)`). A
+      pigtail's lock that shows only below the ear starts a hand's width down the side of the head,
+      and the straight way there ran through the skull. The head is the project's, or the one in
+      Hair from Shapes > Head. On hair15 all 138 lines of a pigtail found a way round. A lock whose
+      first point lies under the skin is joined straight from as near as the head lets the way come.
+    - A closed lock left with two lines gets one wall, a ribbon (1.2.94). Before, it got no wall and
+      converted to nothing.
+    - Count the strands before growing a traced pigtail. Its locks have many lines, and every wall
+      segment is a column of guides that Density doubles. Hanging Lock's Density 3 gave one lock of
+      25 lines (two segments a wall) 14,400 strands in the viewport at the 10 % share, and a
+      pigtail of 18 locks 86,000 strands and 5.2 million points there. With the rest of the hair
+      that made 10 million points, and a 4 GB card stopped drawing (offscreen pictures came back
+      black until Blender was restarted). With `density=0` and 40 points a strand the same pigtail
+      shows 10,600 strands and 0.4 million points, and still reads full.
   - On hair2's bust (2 million faces, 4k colour map) the whole hair took about 70 s, a fringe box about
     30 s. The image and the hair mask are kept between calls on the same mesh.
   - The ideas come from vibegameengine/mesh-2-hair (MIT): streaks read from the texture's structure

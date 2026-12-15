@@ -302,22 +302,31 @@ def tie_lines(lines, tie):
     return get("blender.ops_curves").tie_lines(lines, tie)
 
 
-def through_tie(lines, tie, cap=None, fill=0.7):
+def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005):
     """Root hair that hangs from a tie on the scalp: each root-first line gets a root on the cap (or the project's
     head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a reference
     starts where it comes out of the elastic, in mid-air, and hair grows only from the cap. The lines keep their
     places round the lock, scaled to fill `fill` of the opening, so neighbours don't cross and no two roots coincide.
+    From the opening each line leaves along the hole, then goes to its first point round the head, `clearance` off
+    the skin: a lock that shows only below the ear no longer runs through the skull to get there. The head is the
+    project's, or the one in Hair from Shapes' Head field when the project was made with attach_head=False.
     `tie`: the elastic, its hole along its local Z (hair_shapes.tie() makes one; an Empty's display size is its
     opening). Give the lines in order across for walls, as for curve(). Returns the new lines."""
     if not 0. < fill <= 1.:
         raise ValueError("Fill must be over 0 and at most 1")
+    if clearance < 0.:
+        raise ValueError("Clearance must be nonnegative")
     _pkg, get = _mods()
+    oc = get("blender.ops_curves")
+    try:
+        head = oc.hair_head(bpy.context, _current()[0])
+    except RuntimeError:                                            # no project: a cap alone still roots the lines
+        head = None
     if cap is None:
-        root, _P = _current()
-        cap = get("blender.session").head_object(root)
+        cap = head
         if cap is None:
             raise ValueError("Set the project's head, or pass the cap")
-    return get("blender.ops_curves").through_tie(lines, tie, cap, fill)
+    return oc.through_tie(lines, tie, cap, fill, head=head, clearance=clearance)
 
 
 def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root_end="AUTO", tips_at=None,
@@ -338,7 +347,9 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     the tie and a point inside its opening go ahead of it (through_tie()). Pieces shorter than min_length that a cut
     at the tie leaves are dropped. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs) leaves out lines shorter
     than that share of the median length: on a closed lock a short line's walls to its full-length neighbours
-    stretch into a fin (try 0.4). Convert afterwards, as for any group. With several projects use() one first."""
+    stretch into a fin (try 0.4). A closed lock left with two lines gets one wall between them, a ribbon (before
+    1.2.94 it got none and converted to nothing). Convert afterwards, as for any group. With several projects use()
+    one first."""
     if not 0. <= stubs <= 1.:
         raise ValueError("Stubs must be between 0 and 1")
     _pkg, get = _mods()
@@ -379,10 +390,11 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     if placement:
         lines = [place_flow(line, **placement) for line in lines]
     if tie is not None:
-        surface = cap or head
+        skull = oc.hair_head(bpy.context, root)                     # (a project that keeps only a copy of its head: the panel's)
+        surface = cap or skull
         if surface is None:
             raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
-        lines = [oc.dedupe(l) for l in oc.through_tie(lines, tie, surface)]
+        lines = [oc.dedupe(l) for l in oc.through_tie(lines, tie, surface, head=skull)]
     make_walls = globals()["walls"]                                 # `walls` here is the argument
     ids, nwalls = [], 0
     with batch():
@@ -390,8 +402,8 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         for run in sheets:
             cs = [curve(g, lines[i]) for i in run]
             ids += cs
-            if walls and len(cs) >= (3 if walls == "CLOSED" else 2):
-                nwalls += len(make_walls(cs, closed=walls == "CLOSED", segs=segs, bulge=bulge))
+            if walls and len(cs) >= 2:                              # two curves can't close: one wall, a ribbon
+                nwalls += len(make_walls(cs, closed=walls == "CLOSED" and len(cs) >= 3, segs=segs, bulge=bulge))
     info.update(group=g, curves=ids, walls=nwalls, sheets=[len(r) for r in sheets])
     return info
 

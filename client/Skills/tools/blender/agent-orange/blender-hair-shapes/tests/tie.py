@@ -110,6 +110,45 @@ def test_through(head, tie):
         raise AssertionError("Accepted a fill outside the opening")
 
 
+def test_round_head(head, tie):
+    """A lock that shows only low on the head's side: its way from the tie goes round the head, not through it."""
+    start = Vector((0., 0., 1.39))                                  # under the head; the straight way there crosses it
+    lines = ring(start, (0., 0., -1.), radius=.008, start=0., end=.08)
+    skin = .09 * math.cos(math.pi / 48) ** 2                        # the sphere's flat faces lie this far in
+    axis = Vector((1., 0., 0.))
+
+    def way(new, old):
+        """the points from the one in the opening to the line's own first point"""
+        pts = new[:len(new) - len(old) + 1]
+        first = next(i for i, p in enumerate(pts) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
+        return pts[first:]
+
+    oc = shapes._mods()[1]('blender.ops_curves')
+    straight = oc.through_tie(lines, tie, head)                     # no head named: straight, as before 1.2.94
+    assert any((p - HEAD_CENTRE).length < skin - .01 for new, old in zip(straight, lines) for p in way(new, old))
+    for clearance in (.005, .012):
+        out = oc.through_tie(lines, tie, head, head=head, clearance=clearance)
+        for new, old in zip(out, lines):
+            assert new[-len(old):] == old and on_head(head, new[0])
+            pts = way(new, old)
+            assert (pts[1] - pts[0]).normalized().dot(axis) > .9    # out of the opening along its hole
+            assert min((p - HEAD_CENTRE).length for p in pts[:-1]) > skin + clearance - 3e-4
+            length = sum((q - p).length for p, q in zip(pts, pts[1:]))
+            assert length < 1.4 * (pts[-1] - pts[0]).length         # drawn taut: no detour
+            steps = [(q - p).length for p, q in zip(new, new[1:])]
+            assert max(steps) < .0101 and min(steps) > 1e-4
+    # A lock that hangs clear of the head goes as straight with the head given as without.
+    clear = ring(TIE_CENTRE, (.6, 0., -.8))
+    a, b = oc.through_tie(clear, tie, head), oc.through_tie(clear, tie, head, head=head)
+    assert all(len(p) == len(q) and max((x - y).length for x, y in zip(p, q)) < 1e-9 for p, q in zip(a, b))
+    try:
+        shapes.through_tie(lines, tie, head, clearance=-.001)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted a negative clearance")
+
+
 def test_group(head, tie):
     """A traced lock hanging from the tie becomes a closed group rooted on the head."""
     way = Vector((.6, 0., -.8)).normalized()
@@ -157,6 +196,17 @@ def test_group(head, tie):
         assert 'Stubs' in str(e)
     else:
         raise AssertionError("Accepted a stub share over 1")
+    # A closed lock traced so coarsely that two lines are left still converts: one wall between them, a ribbon.
+    for spacing in (.04, .05, .06, .08):
+        two = shapes.flow_group(ref, "Two", walls="CLOSED", tie=tie, hair_only=False, texture=False, spacing=spacing,
+                                min_length=.05)
+        if len(two["curves"]) == 2:
+            break
+        shapes.delete(two["group"])
+    assert len(two["curves"]) == 2 and two["walls"] == 1
+    ribbon = [m for m in shapes.convert([two["group"]]) if m.get("hairmesh_group") == "Two"]
+    assert len(ribbon) == 1 and len(ribbon[0].data.polygons)
+    shapes.delete(two["group"])
     # Deleting a group takes its curves, its mesh and its collection along.
     shapes.convert([whole["group"]])
     assert any(o.get("hairmesh_group") == "Whole" for o in bpy.data.objects)
@@ -226,6 +276,7 @@ if __name__ == "__main__":
     test_frame(head_object, tie_object)
     test_lines(tie_object)
     test_through(head_object, tie_object)
+    test_round_head(head_object, tie_object)
     test_group(head_object, tie_object)
     test_collections()
     test_operator(head_object, tie_object)

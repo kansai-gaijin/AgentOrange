@@ -375,7 +375,92 @@ def tie_lines(lines, tie):
     return out
 
 
-def through_tie(lines, tie, surface, fill=TIE_FILL):
+def hair_head(context, root):
+    """the head that hair from a tie is rooted on and kept out of: the project's own, else the one in Hair from
+    Shapes' Head field (a project made without attaching its head keeps only a copy of the surface)"""
+    head = session.head_object(root)
+    if head is None:
+        head = getattr(context.scene, 'hs_surface', None)
+    return head if head is not None and head.type == 'MESH' else None
+
+
+TIE_CLEAR = 0.005                                                   # how far off the head the way from a tie to its lock stays
+TIE_TAUT = 12                                                       # rounds that draw that way taut over the head
+
+
+def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR):
+    """the points after p on the way to q, q among them, at most `step` apart: out of p along `a` at first, turning
+    for q within twice `leave` (hair comes out of an elastic along its hole, not through its band), then straight.
+    Where `head` is in the way the points slide over it `clearance` off the skin, and the way is drawn taut, as hair
+    lies from a pigtail's elastic down the side of the head to where its lock shows. Each step is lifted from just
+    under the skin, never from deep inside, so a mouth bag or a body below the neck can't catch it. None when no way
+    round is found (a hollow that holds the steps): the caller goes straight."""
+    def lift(x):
+        """x, or the point `clearance` over the skin when x lies nearer it (or under it), and the skin's normal there"""
+        if head is None:
+            return x, None
+        s, n = _surface(head, x)
+        if s is None or (x - s).dot(n) >= clearance:
+            return x, None
+        return s + n * clearance, n
+
+    cur, run, pts, held, touched, slow = p, 0.0, [], 0, False, 0
+    best, kept, since = (q - p).length, 0, 0
+    for _ in range(int(6 * ((q - p).length + leave) / step) + 32):
+        d = q - cur
+        if d.length <= step:
+            kept = len(pts)
+            break
+        if run > 2 * leave:                                         # (the turn out of the tie may lead away at first)
+            if d.length < best - 0.25 * step:
+                best, kept, since = d.length, len(pts), 0
+            else:
+                since += 1
+                if since > 6:                                       # as near as the head lets it: q lies under the skin
+                    break                                           # (a lock end resting on the reference's lower shoulder)
+        else:
+            best, kept = d.length, len(pts)
+        t = min(1.0, run / (2 * leave)) if leave > 1e-9 else 1.0
+        way = a.lerp(d.normalized(), t * t * (3 - 2 * t))
+        way = way.normalized() if way.length > 1e-9 else d.normalized()
+        nxt, n = lift(cur + way * step)
+        if n is not None:                                           # the head is in the way: along its skin instead
+            touched = True
+            along = way - n * way.dot(n)
+            if along.length > 1e-6:
+                nxt = lift(cur + along.normalized() * step)[0]
+        moved = (nxt - cur).length
+        slow = slow + 1 if moved < 0.3 * step else 0
+        if slow > 8 or moved < 1e-9:
+            return None
+        run += moved
+        if run <= 2 * leave:
+            held = len(pts) + 1                                     # the turn out of the tie stays as it is
+        pts.append(nxt)
+        cur = nxt
+    else:
+        return None
+    pts = pts[:max(kept, held)]
+    pts.append(q)
+    if touched:
+        for _ in range(TIE_TAUT):
+            for k in range(max(held, 1), len(pts) - 1):
+                pts[k] = lift(pts[k] * 0.5 + (pts[k - 1] + pts[k + 1]) * 0.25)[0]
+    path = [p] + pts
+    at = [0.0]
+    for x, y in zip(path, path[1:]):
+        at.append(at[-1] + (y - x).length)
+    n = max(1, int(math.ceil(at[-1] / step - 1e-6)))
+    out, k = [], 0
+    for i in range(1, n):
+        s = at[-1] * i / n
+        while at[k + 1] < s:
+            k += 1
+        out.append(path[k].lerp(path[k + 1], (s - at[k]) / max(at[k + 1] - at[k], 1e-12)))
+    return out + [q]
+
+
+def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLEAR):
     """hair that hangs from a tie rooted on the scalp: each root-first line gets a root on `surface` (the hair cap,
     or the head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a
     reference starts where its hair comes out of the elastic, in mid-air, and hair grows only from the cap; a root
@@ -384,7 +469,10 @@ def through_tie(lines, tie, surface, fill=TIE_FILL):
     way the lock runs there), turned onto the tie's plane, centred and scaled to fill `fill` of the opening (never
     enlarged), is where they pass the tie, and the same offsets laid on the surface under it are their roots. So walls
     between neighbours don't cross on the way down and no two roots coincide. Points inside the opening go: the new
-    ones replace them. Long straight spans get points as far apart as the line's own."""
+    ones replace them. Long spans get points as far apart as the line's own.
+    From the opening a line leaves along the hole and turns for its first point. With `head` (the head mesh itself, not
+    its cap) that way goes round the head, `clearance` off its skin (1.2.94): a pigtail's lock that shows only below
+    the ear starts a hand's width down the side of the head, and the straight way there ran through the skull."""
     c, a, r, foot = tie_frame(tie, surface)
     kept = []
     for l in lines:
@@ -420,7 +508,8 @@ def through_tie(lines, tie, surface, fill=TIE_FILL):
         step = max(float(np.median(seg)) if seg else 0.0, 0.002)
         new = [root] + span(root, inside, step)
         if (l[0] - inside).length > DUP:
-            new += span(inside, l[0], step)
+            leave = min(r, 0.5 * (l[0] - inside).length)
+            new += _way(inside, l[0], a, leave, step, head, clearance) or span(inside, l[0], step)
         out.append(new + l[1:])
     return out
 
@@ -505,8 +594,10 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         fit = HeadFit(src, head) if src is not None else None
         inv = root.matrix_world.inverted()
         tie = bpy.data.objects.get(self.tie) if self.root_end == 'TIE' else None
-        if self.root_end == 'TIE' and (tie is None or head is None or tie == head):
-            self.report({'WARNING'}, 'Root End Hangs From Tie needs the tie in Tie, and a head in the project')
+        skull = hair_head(context, root) if tie is not None else None
+        if self.root_end == 'TIE' and (tie is None or skull is None or tie == skull):
+            self.report({'WARNING'}, 'Root End Hangs From Tie needs the tie in Tie, and a head: the project\'s, '
+                                     'or the one in Hair from Shapes > Head')
             return {'CANCELLED'}
         made, nwalls, short, stubs, merged = [], 0, 0, 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
@@ -556,7 +647,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             if tie is not None:
                 cap = getattr(context.scene, 'hs_cap', None)        # Hair from Shapes' hair cap, where the scene has one
                 try:
-                    lines = through_tie(lines, tie, cap if cap is not None and cap.type == 'MESH' else head)
+                    lines = through_tie(lines, tie, cap if cap is not None and cap.type == 'MESH' else skull, head=skull)
                 except ValueError as e:
                     self.report({'WARNING'}, str(e))
                     return {'CANCELLED'}
