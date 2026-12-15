@@ -351,8 +351,8 @@ def test_proxy(oc, whole):
     old += [old[-1] + Vector((-.01, 0., 0.)) * k for k in range(1, 10)]
     old += [old[-1] + Vector((0., 0., .01)) * k for k in range(1, 9)]
     inside = lambda p: p.z < CUT - .005 and (p.x / rx) ** 2 + (p.y / ry) ** 2 < .97   # where the body would be
-    bare = oc.rest_on([old], body, CLEAR, 0.)[0]
-    new = oc.rest_on([old], proxy, CLEAR, 0.)[0]
+    bare = oc.rest_on([old], body, CLEAR, 0., 0.)[0]                # (laid, nothing pushed: test_push() has the push)
+    new = oc.rest_on([old], proxy, CLEAR, 0., 0.)[0]
     assert any(inside(p) for p in bare) and not any(inside(p) for p in new)
     assert len(new) == len(old) and abs(length(new) / length(old) - 1.) < .02
     assert min(gap(proxy, p) for p in new) > .9 * CLEAR - 2e-4
@@ -366,7 +366,7 @@ def test_proxy(oc, whole):
     coords, select, Selection = get('blender.coords'), get('blender.select'), get('core.selection').Selection
     gid = shapes.group("Under")
     cid = shapes.curve(gid, old)
-    assert shapes.rest(["Under"], body=proxy)["moved"] == 1
+    assert shapes.rest(["Under"], body=proxy, push=0.)["moved"] == 1
     root, project = shapes._current()
     assert not any(inside(world(root, coords, a.pos)) for a in project.items[cid].anchors)
     count = len(bpy.data.objects)
@@ -379,10 +379,92 @@ def test_proxy(oc, whole):
     bpy.ops.object.select_all(action='DESELECT')
     bpy.context.view_layer.objects.active = shapes._current()[0]
     select.store(bpy.context.scene.hairmesh, Selection([again], []))
-    assert bpy.ops.hairmesh.rest_on_body(body=proxy.name, stack=0.) == {'FINISHED'}
+    assert bpy.ops.hairmesh.rest_on_body(body=proxy.name, stack=0., push=0.) == {'FINISHED'}
     root, project = shapes._current()
     pts = [world(root, coords, a.pos) for c in get('core.groups').curvesIn(project, project.items[again]) for a in c.anchors]
     assert pts and not any(inside(p) for p in pts)
+
+
+def turn(old, new):
+    """the most any step of `new` has turned from the same step of `old`, degrees"""
+    return max(math.degrees((b - a).angle(d - c)) for (a, b), (c, d) in zip(zip(old, old[1:]), zip(new, new[1:])))
+
+
+def test_push(oc, whole):
+    """Hair that only dips into the body is pushed out of it and keeps its shape; hair that meets the skin end-on,
+    or goes through the body, is laid as before."""
+    body = bust("Cut", cut=True)
+    proxy = shapes.collision_proxy(body)
+    bpy.context.view_layer.update()
+    wall = max(p.x for p in (proxy.matrix_world @ v.co for v in proxy.data.vertices) if abs(p.z) < 1e-6)
+    # A curled end: down beside the body under the shoulder's end, round a quarter turn and in through its side.
+    curl = down(wall + .035, bottom=1.3)
+    curl += [Vector((wall + .005 + .03 * math.cos(a), 0., 1.3 - .03 * math.sin(a)))
+             for a in (math.radians(18 * k) for k in range(1, 6))]
+    curl += [curl[-1] + Vector((-.01, 0., 0.)) * k for k in range(1, 4)]
+    deep = -min(gap(proxy, p) for p in curl)
+    assert .02 < deep < .03 and abs(gap(proxy, curl[-1]) + deep) < 1e-9     # its tip ends 2 to 3 cm inside
+    assert min(gap(proxy, p) for p in curl[:-3]) > CLEAR - 1e-4     # and only its last three points are in
+    new = oc.rest_on([curl], proxy, CLEAR, 0.)[0]
+    checked(proxy, curl, new)
+    assert turn(curl, new) < 20.                                    # the curl as it was drawn,
+    assert all(deep + .9 * CLEAR < b.x - a.x < deep + .01 for a, b in zip(curl[-4:], new[-4:]))    # moved out whole by
+    assert all((a - b).length < 1e-9 for a, b in zip(new[:5], curl[:5]))    # as far as it was in; far above, as it hung
+    moved = [(a - b).length for a, b in zip(curl, new)]
+    assert all(b - a < .0035 for a, b in zip(moved, moved[1:]))     # the hair above bends along: no step in it
+    again = oc.rest_on([new], proxy, CLEAR, 0.)[0]
+    assert max((a - b).length for a, b in zip(new, again)) < 1e-6   # at rest: pushed again it stays
+    # Laid instead (push 0) the same end is straightened along the skin.
+    laid = oc.rest_on([curl], proxy, CLEAR, 0., 0.)[0]
+    checked(proxy, curl, laid)
+    assert turn(curl, laid) > 45.
+    # `push` is how far hair may have to go: 6 cm does no more for this curl than the 4 it comes with, 1 cm does for
+    # none of it (it is laid), and with 2 cm it is pushed that far (the point that needed no more is out) and its
+    # tip laid from there.
+    assert oc.REST_PUSH == .04 and deep + 1.15 * CLEAR < oc.REST_PUSH
+    assert max((a - b).length for a, b in zip(oc.rest_on([curl], proxy, CLEAR, 0., .06)[0], new)) < 1e-9
+    assert max((a - b).length for a, b in zip(oc.rest_on([curl], proxy, CLEAR, 0., .01)[0], laid)) < 1e-9
+    part = oc.rest_on([curl], proxy, CLEAR, 0., .02)[0]
+    checked(proxy, curl, part)
+    assert .008 < part[-5].x - curl[-5].x < .013 and laid[-5].x - curl[-5].x < .002
+    # Hair that meets the skin end-on gains nothing by a push: straight down through a shoulder it is laid exactly
+    # as with no push, and so is a lock that ends deep in the shoulder.
+    for line in (down(.12), down(.14, bottom=1.3), down(.10, bottom=1.3)):
+        a, b = oc.rest_on([line], whole, CLEAR, 0.)[0], oc.rest_on([line], whole, CLEAR, 0., 0.)[0]
+        assert len(a) == len(b) and max((p - q).length for p, q in zip(a, b)) < 1e-9
+    # Hair that passes 2 mm from the side of the head is moved off it and bends gently; the rest hangs as it did.
+    brush = down(HEAD_RADIUS + .002, bottom=1.44)
+    assert 0. < min(gap(whole, p) for p in brush) < .003
+    new = oc.rest_on([brush], whole, CLEAR, 0.)[0]
+    checked(whole, brush, new)
+    assert turn(brush, new) < 15. and max((a - b).length for a, b in zip(brush, new)) < .006
+    assert (new[0] - brush[0]).length < 1e-9 and (new[3] - brush[3]).length < 1e-9
+    # From code and from the menu, with Push Out as it comes and at 0.
+    get = shapes._mods()[1]
+    coords, select, Selection = get('blender.coords'), get('blender.select'), get('core.selection').Selection
+    for name, push in (("Curl pushed", None), ("Curl laid", 0.)):
+        gid = shapes.group(name)
+        cid = shapes.curve(gid, curl)
+        info = shapes.rest([gid], body=proxy) if push is None else shapes.rest([gid], body=proxy, push=push)
+        root, project = shapes._current()
+        pts = [world(root, coords, a.pos) for a in project.items[cid].anchors]
+        assert info["moved"] == 1 and len(pts) == len(curl) and min(gap(proxy, p) for p in pts) > .9 * CLEAR - 2e-4
+        assert (turn(curl, pts) < 20.) == (push is None)
+    gid = shapes.group("Curl menu")
+    cid = shapes.curve(gid, curl)
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active = shapes._current()[0]
+    select.store(bpy.context.scene.hairmesh, Selection([gid], []))
+    assert bpy.ops.hairmesh.rest_on_body(body=proxy.name) == {'FINISHED'}
+    root, project = shapes._current()
+    pts = [world(root, coords, a.pos) for a in project.items[cid].anchors]
+    assert turn(curl, pts) < 20. and min(gap(proxy, p) for p in pts) > .9 * CLEAR - 2e-4
+    try:
+        shapes.rest([gid], push=-.01)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted a negative push")
 
 
 if __name__ == "__main__":
@@ -396,4 +478,5 @@ if __name__ == "__main__":
     test_groups(whole_bust)
     test_operator(whole_bust)
     test_proxy(curves, whole_bust)
+    test_push(curves, whole_bust)
     print("Rest checks passed")

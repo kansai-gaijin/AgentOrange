@@ -19,6 +19,7 @@ from ..core import curves as CU, edit, groups as G, walls as W
 from ..core.selection import Selection
 from ..core.vec3 import V3
 from . import coords, select, session
+from .pick import nearest_on, ray_on, reference_matrix
 
 NO_CURVES = 'Select one or more curve objects (Object > Convert > Curve turns mesh edges into one)'
 NO_PROJECT = ('No Hair Shapes project to add to: make one (New Project), or with several in the scene, '
@@ -30,23 +31,29 @@ def curve_objects(context):
 
 
 def _surface(ob, p):
-    """the point of mesh object ob's surface nearest world point p, and its normal there (world)"""
-    ok, q, n, _i = ob.closest_point_on_mesh(ob.matrix_world.inverted() @ p)
+    """the point of mesh object ob's surface nearest world point p, and its normal there (world). ob may be hidden:
+    an object that was hidden when the file opened has no evaluated mesh to ask and an identity matrix_world
+    (pick.nearest_on(), pick.reference_matrix()), and a hair cap, a tie or a collision proxy is often hidden (1.2.100:
+    a pigtail could not be rooted through its tie in a reopened file, 'HairCap has no evaluated mesh data')"""
+    m = reference_matrix(ob)
+    inv = m.inverted()
+    ok, q, n, _i = nearest_on(ob, inv @ p)
     if not ok:
         return None, None
-    return ob.matrix_world @ q, (ob.matrix_world.inverted().transposed().to_3x3() @ n).normalized()
+    return m @ q, (inv.transposed().to_3x3() @ n).normalized()
 
 
 def _hit(ob, origin, d):
     """where the line through world point origin along d meets ob's surface nearest to origin (either way), or None"""
-    inv = ob.matrix_world.inverted()
+    m = reference_matrix(ob)
+    inv = m.inverted()
     o, dl = inv @ origin, (inv.to_3x3() @ d).normalized()
     best = None
     for s in (dl, -dl):
-        ok, q, _n, _i = ob.ray_cast(o, s)
+        ok, q, _n, _i = ray_on(ob, o, s)
         if ok and (best is None or (q - o).length < (best - o).length):
             best = q
-    return None if best is None else ob.matrix_world @ best
+    return None if best is None else m @ best
 
 
 FIT_JUMP = 0.02                                                     # a line hit this far from the nearest point is the far side
@@ -83,7 +90,7 @@ class HeadFit:
     def __init__(self, src, dst):
         self.src, self.dst = src, dst
         me = src.data
-        mw = src.matrix_world
+        mw = reference_matrix(src)
         nm = mw.inverted().transposed().to_3x3()
         idx = range(len(me.vertices))
         if len(me.vertices) > FIT_SAMPLES:
@@ -226,14 +233,15 @@ FREE = 0.008                                                        # an end thi
 
 def head_gap(head, p):
     """how far world point p lies from the head's surface"""
-    ok, q, _n, _i = head.closest_point_on_mesh(head.matrix_world.inverted() @ p)
-    return (head.matrix_world @ q - p).length if ok else 0.0
+    mw = reference_matrix(head)
+    ok, q, _n, _i = nearest_on(head, mw.inverted() @ p)
+    return (mw @ q - p).length if ok else 0.0
 
 
 def _surface_gap(ob, p):
     """distance from world point p to the nearest point on mesh object ob's surface"""
-    mw = ob.matrix_world
-    ok, q, _n, _i = ob.closest_point_on_mesh(mw.inverted() @ Vector(p))
+    mw = reference_matrix(ob)
+    ok, q, _n, _i = nearest_on(ob, mw.inverted() @ Vector(p))
     return (mw @ q - Vector(p)).length if ok else (mw.translation - Vector(p)).length
 
 
@@ -323,7 +331,7 @@ def tie_frame(tie, surface):
     hair_shapes.tie() makes it. A mesh's opening reaches to its vertex nearest that axis (a torus: its major radius
     less the cord's); a mesh with no hole there (a bow, a bead) counts as half its width, and anything else (an Empty
     marking the spot) as its display size."""
-    M = tie.matrix_world
+    M = reference_matrix(tie)                                       # (a hidden tie's matrix_world: _surface())
     c = M.translation.copy()
     a = M.to_3x3() @ Vector((0.0, 0.0, 1.0))
     if a.length < 1e-12:
@@ -359,7 +367,7 @@ def tie_lines(lines, tie):
     can round a lock's blunt tip and come back up its other side: a line whose two ends both lie nearer the tie than
     TIE_PASS of its farthest point is cut at that point into two lines to the tip (left whole it is a curve from the
     root to the root, and the walls to its neighbours fold into a fin)."""
-    c = tie.matrix_world.translation
+    c = reference_matrix(tie).translation
     out = []
     for l in lines:
         l = [Vector(p) for p in l]
@@ -526,9 +534,16 @@ REST_EASE = 0.02                                                    # a turn ont
 REST_ROUNDS = 10                                                    # rounds of that easing
 REST_HEADING = 0.002                                                # an end this far to one side of where the line lands says which way it lies
 REST_STUCK = 3                                                      # steps in a row that get nowhere: the line ends there
+REST_PILE = 0.5                                                     # lines pile where they come down on the body: this much of their way is down
 REST_REACH = 0.03                                                   # Keep Out Of Head's Reach (hair_shapes.keep_out_group): behind the skin within it,
 REST_WELD = 1e-5                                                    # that modifier lifts strands to the front. Vertices this near each other are one
 REST_STEP = 0.01                                                    # a curve gets an anchor this often from where it meets the body
+REST_PUSH = 0.04                                                    # hair that has to go no further than this is pushed out of the body, its shape kept
+REST_SLOPE = 0.3                                                    # to either side of a pushed point the push falls off by this much of how far the hair runs across it
+REST_OUT = 1.15                                                     # pushed hair stands this share of the clearance off the skin: laid afterwards, it touches nothing
+REST_SETTLE = 24                                                    # rounds of pushing a line out
+REST_SAME = 3.0                                                     # a point goes the way the hair next to it is pushed while that is no more than this many times its nearest way out
+REST_GAIN = 0.3                                                     # pushed hair that comes less than this share of the way it was pushed meets the skin end-on: that push is taken back
 
 
 def _body(head):
@@ -558,7 +573,7 @@ def _body(head):
     finally:
         if ev is not None:
             ev.to_mesh_clear()
-    m = np.array(head.matrix_world)
+    m = np.array(reference_matrix(head))                            # (a proxy is kept hidden: _surface())
     co = co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
     tris = tris.reshape(-1, 3).astype(np.int64)
     if np.linalg.det(m[:3, :3]) < 0:                                # (a mirrored head: its faces still face outwards)
@@ -627,7 +642,7 @@ def _body(head):
         if c is None:
             return None
         h = (x - c).dot(n)
-        if h < 0.0 and far < REST_REACH:                            # (at an edge one face can't say which side x is on:
+        if h < 0.0:                                                 # (at an edge one face can't say which side x is on:
             for c2, n2, _i2, _far2 in tree.find_nearest_range(x, far + 1e-6):                # behind them all, or not behind)
                 h2 = (x - c2).dot(n2)
                 if h2 > h:
@@ -658,11 +673,164 @@ def _under(s):
     return s[1] < REST_REACH and s[0] < 0.0 and 0.5 * s[1] + s[0] <= 0.0
 
 
-def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK):
-    """root-first lines that run into `head` laid on its skin from where they meet it, each as long as before
-    (1.2.95). A lock traced off a reference with lower shoulders ends inside this head's, and long hair drawn straight
-    down goes through them; hair rests on the body and goes on. Keep Out Of Head can only press the strands of such
-    hair against the skin where they went in, and it crumples them.
+def _off(s, x):
+    """the way off the skin at x, s being _body()'s at(x): its normal from under it, else straight away from its
+    nearest point"""
+    return s[3] if _under(s) or s[1] < 1e-9 else (x - s[2]) / s[1]
+
+
+def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH):
+    """root-first line l with what dips into the body pushed out of it and its shape kept, as long as it was; None
+    when it hangs clear, or when no push of it holds (it meets the skin end-on, or all of it would have to go
+    further than `push`). Hair deeper in the body than `push` reaches comes back pushed as far as that goes. What
+    still touches the body afterwards is for rest_on() to lay. `body`: _body()'s answer."""
+    at, enters = body
+    touch = REST_TOUCH * clearance
+    under, off = _under, _off
+    count, first = len(l), None
+    for i in range(1, count):                                   # (its root and its way along the head stay: lay())
+        s = at(l[i])
+        if s is None:
+            return None
+        if not (under(s) or s[1] < touch) or under(s) and s[0] < -clearance:
+            first = i
+            break
+    if first is None:
+        return None
+    sizes = [(b - a).length for a, b in zip(l, l[1:])]
+    out = REST_OUT * clearance
+
+    def across(way):
+        """how far along the line each point is, counting only what runs across `way`"""
+        run = [0.0]
+        for a, b in zip(l, l[1:]):
+            step = b - a
+            run.append(run[-1] + (step - way * step.dot(way)).length)
+        return run
+
+    def behind(s):
+        return s[0] < 0.0 and 0.5 * s[1] + s[0] <= 0.0          # (under the skin, however deep)
+
+    def bad(s):
+        return behind(s) or s[1] < touch
+
+    def need(x, way):
+        """how far along `way` from x the skin is cleared, 0.0 where x stands clear; None: further than `push`"""
+        t = 0.0
+        for _ in range(REST_SETTLE):
+            y = x + way * t
+            s = at(y)
+            if behind(s):
+                t += s[1] + out                                 # (the skin is no nearer than that, whichever way)
+            elif s[1] < touch:
+                t += (out - s[1]) / max(way.dot(off(s, y)), 0.25)
+            else:
+                return t
+            if t > push:
+                break
+        return None
+
+    p = list(l)
+    ways, runs, fars, dead = [], [], [], []                     # each way hair is pushed, the line's run across it,
+    of, held = [None] * count, [0.0] * count                    # how far it has moved each point, whether it led
+                                                                # nowhere; of[i]: point i's way
+    for _ in range(REST_SETTLE):
+        more = False
+        for i in range(first, count):
+            g = of[i]
+            if g is not None and dead[g]:
+                continue
+            s = at(p[i])
+            if not bad(s):
+                continue
+            t = None
+            if g is None:                                       # the way the hair next to it is pushed, unless that
+                near = REST_SAME * ((s[1] if behind(s) else 0.0) + out)     # is much the longer way out for it (a
+                for k in (i - 1, i + 1):                        # line that brushes a neck and then meets a shoulder)
+                    g = of[k] if first <= k < count else None
+                    if g is not None and not dead[g]:
+                        t = need(p[i], ways[g])
+                        if t is not None and t <= near:
+                            break
+                    g = t = None
+                if g is None:
+                    hit = enters(p[i - 1], p[i] - p[i - 1])
+                    if hit is not None:
+                        w = hit[1]                              # else out of the skin where the line goes in through it,
+                    elif not behind(s):
+                        w = off(s, p[i])                        # or off it where it only touches
+                    elif i == first or not behind(at(p[i - 1])):
+                        w = s[3]                                # (it slipped in under an edge)
+                    else:
+                        w = None                                # reached through the body: hair is not pushed through
+                    if w is not None and w.length > 1e-9:       # one and out of its far side. It goes the way the
+                        g = len(ways)                           # line came in, or the line is not pushed there
+                        ways.append(w.normalized())
+                        runs.append(across(ways[g]))
+                        fars.append([0.0] * count)
+                        dead.append(False)
+                    elif of[i - 1] is not None and not dead[of[i - 1]]:
+                        g = of[i - 1]
+                    else:
+                        continue
+                of[i] = g
+            if t is None:
+                t = need(p[i], ways[g])
+            if t is None or (p[i] - l[i]).dot(ways[g]) + t > push:      # (deeper: it moves with the hair round
+                continue                                        # it, and is laid from there)
+            if held[i] > 0.0 and (p[i] - l[i]).dot(ways[g]) < REST_GAIN * fars[g][i]:
+                dead[g] = True                                  # pushed, it is still in the skin and came less than
+            else:                                               # that share of the way: the hair meets the skin
+                held[i] = fars[g][i] + t                        # end-on (drawn to its length it is back where it
+            more = True                                         # was), and is laid instead
+        if not more:                                            # (hair still in the skin, deeper than the push
+            break                                               # reaches, stays pushed as far as it went)
+        d = [Vector() for _ in range(count)]
+        for g, way in enumerate(ways):
+            run = runs[g]
+            mine = [(run[i], held[i], min(REST_SLOPE, held[i] / REST_EASE)) for i in range(first, count)
+                    if of[i] == g and held[i] > 0.0]
+            fars[g] = far = [0.0] * count
+            if dead[g] or not mine:
+                continue
+            for j in range(first, count):                       # no point moves much less than the hair next to it:
+                far[j] = min(max(0.0, max(h - slope * abs(run[j] - r) for r, h, slope in mine)),    # the hair bends
+                             REST_SLOPE * (run[j] - run[first - 1]))    # towards a push and away from it, and a curl
+                d[j] += way * far[j]                            # is not flattened. The push falls off across the
+        # hair only: what runs the way it is pushed moves whole (less to one side of it would only shorten the hair,
+        # and drawn to its length again it was half way back). From where the line is held the push grows as slowly.
+        q = l[:first] + [l[i] + d[i] for i in range(first, count)]
+        p = q[:first]
+        for i in range(first, count):                           # as long as it was, each step the way it runs now
+            step = q[i] - q[i - 1]
+            p.append(p[-1] + step * (sizes[i - 1] / step.length) if step.length > 1e-12 else Vector(p[-1]))
+    else:
+        return None                                             # (it never came to rest)
+    return p if any(h > 0.0 and not dead[g] for h, g in zip(held, of) if g is not None) else None
+
+
+def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK, push=REST_PUSH):
+    """root-first lines that run into `head` brought to rest on it, each as long as before (1.2.95). A lock traced
+    off a reference with lower shoulders ends inside this head's, and long hair drawn straight down goes through
+    them; hair rests on the body and goes on. Keep Out Of Head can only press the strands of such hair against the
+    skin where they went in, and it crumples them.
+    Hair that only dips into the body is pushed out of it first and keeps its shape (1.2.100, _pushed()): a styled
+    lock is not a rope, and laid along the skin from where they first touched, a pigtail's curled ends that met a
+    shoulder up to 3.7 cm deep came out straight, up to 8.6 cm from where they were drawn. A point under the skin,
+    or nearer it than the clearance, goes out to REST_OUT of the clearance the way the skin faces where the line
+    went in through it, and the points after it in the skin go that same way (each going its own nearest way out
+    turns a curl that dips in beside a corner of the body into a zigzag), unless that is more than REST_SAME times
+    a point's nearest way out: a line that brushes a neck and then meets a shoulder is pushed out of each its own
+    way. Hair is not pushed through the body and out of its far side. The hair to either side moves along, less by
+    REST_SLOPE of how far it runs across the push (a small push bends the hair over REST_EASE). What runs the way
+    it is pushed moves whole, so a curled end goes out as it was drawn: less to one side of it would only shorten
+    the hair, and drawn to its length again it was half way back. From where the line is held (its root, the
+    scalp) the push grows as slowly. Then the line is drawn to its length again, each step the way it runs once
+    pushed, and what that brings back into the skin is pushed further. Hair that meets the skin end-on gains
+    nothing by it (less than REST_GAIN of the push is left): its push is taken back. A point that would have to go
+    further than `push` is not pushed, and moves with the hair next to it: a lock that ends deeper in the body
+    goes out as far as `push` (pushed 6 cm, one lock of that pigtail stood off the rest). What still touches the
+    body is laid, as below, from where it does (`push` 0: every line is).
     Each line is laid from its root like a strand let down: a step that would go in through the skin, or end nearer
     it than `clearance`, goes along the skin instead. Its own way as far as that runs along the skin, and for the
     part of it that meets the skin end-on the way it was sliding, else toward where the line's own end lies seen
@@ -679,7 +847,9 @@ def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK):
     line lands on the lines that pass under where it comes down (within REST_LANE to either side, on their way from
     where they landed), higher than they lie by `stack` of how far apart the two came down. It is laid as if the
     body stood that much higher, back the way the lock came, so the side of a neck it passes doesn't push it out.
-    Where nothing passes under a line it lies on the skin.
+    Where nothing passes under a line it lies on the skin. Lines pile only where they come down on the body
+    (REST_PILE of their way is down): lines that met its side were piled on a copy of it moved out sideways, and
+    the top of that copy held hair in the air beside the body (1.2.100).
     A root on the scalp, and hair that lies on the head from there, stays as it is: a line is followed from where
     it first stands `clearance` clear of the skin, or first dives deeper than that under it. The opening of a cut
     bust counts as plugged (_body()), which keeps hair out of its hollow; for hair past the end of a shoulder to
@@ -688,16 +858,14 @@ def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK):
     at, enters = head if isinstance(head, tuple) else _body(head)   # (a body read already: _body()'s answer)
     down = Vector((0.0, 0.0, -1.0))
     touch = REST_TOUCH * clearance
-    under = _under
-
-    def off(s, x):
-        """the way off the skin at x: its normal from under it, else straight away from its nearest point"""
-        return s[3] if under(s) or s[1] < 1e-9 else (x - s[2]) / s[1]
+    under, off = _under, _off
 
     def level(v):
         return Vector((v.x, v.y, 0.0))
 
     lines = [[Vector(p) for p in l] for l in lines]
+    if push > 0.0:
+        lines = [_pushed(l, (at, enters), clearance, push) or l for l in lines]
     lean = sum((level(l[-1] - l[(3 * (len(l) - 1)) // 4]) for l in lines), Vector())    # the way the lock's ends lean
 
     def lay(l, raised=None, since=0):
@@ -831,8 +999,8 @@ def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK):
     laid = [lay(l) for l in lines]
     met = [(j, m) for j, (_new, m) in enumerate(laid) if m is not None]
     fall = sum((m[2] for _j, m in met), Vector())
-    if stack > 0.0 and len(met) > 1 and fall.length > 0.5 * len(met):   # (lines that come down every which way make no pile)
-        fall.normalize()
+    if stack > 0.0 and len(met) > 1 and fall.length > 0.5 * len(met) and fall.normalized().dot(down) > REST_PILE:
+        fall.normalize()                                            # (lines that come down every which way make no pile)
         across = fall.orthogonal().normalized()
         flat = np.array((across, fall.cross(across), -fall)).T      # a point @ flat: where it is seen along the fall, and how high
         foot = np.array([m[0] for _j, m in met]) @ flat             # where each line came down
@@ -893,9 +1061,10 @@ def _meets(points, body, clearance):
     return None
 
 
-def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, step=REST_STEP):
-    """Rest On Body: Hair Shapes `curves` of project P laid on mesh object `body` where they run into it (rest_on():
-    together, as one lock that piles where it lies). A curve drawn with few anchors can't follow the skin between
+def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, step=REST_STEP, push=REST_PUSH):
+    """Rest On Body: Hair Shapes `curves` of project P brought to rest on mesh object `body` where they run into it
+    (rest_on(): what only dips into it, no further than `push`, pushed out and its shape kept; the rest laid along
+    the skin, together, as one lock that piles where it lies). A curve drawn with few anchors can't follow the skin between
     them, so from the span before the one where it first meets the body it gets an anchor every `step` along its own
     path (0: none added; a traced curve has them already). Service curves (a disc's ring, a crown's, a junction's)
     and closed curves are left alone, and so is an anchor attached to something or shared with a curve not given.
@@ -939,7 +1108,7 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
         CU.rebuild_dirty(P)
     mine = {c.id for c in cs}
     users = P.anchor_curves()
-    new = rest_on([[world(a.pos) for a in c.anchors] for c in cs], shape, clearance, stack)
+    new = rest_on([[world(a.pos) for a in c.anchors] for c in cs], shape, clearance, stack, push)
     moved, gone, done = [], [], set()
     for c, line in zip(cs, new):
         own = lambda a: a.att is None and all(h.id in mine for h in users.get(a.id, ()))
@@ -987,7 +1156,7 @@ REST_NEED = 'Select the curves to lay on the body, or the groups they are in (th
 
 
 class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
-    """Lay the selected curves, and the curves of the selected groups, on the body where they run into it: hair that goes through a shoulder comes to rest on it and runs on along the skin, as long as it was. The curves are taken together as one lock, which piles up where it lies. A cut bust has no body under it: Make Collision Proxy gives it one to name in Body. Convert again afterwards"""
+    """Bring the selected curves, and the curves of the selected groups, to rest on the body where they run into it. Hair that only dips into it (a curled end that meets a shoulder) is pushed out and keeps its shape; hair that goes through a shoulder is laid on it and runs on along the skin, as long as it was. The curves are taken together as one lock, which piles up where it lies. A cut bust has no body under it: Make Collision Proxy gives it one to name in Body. Convert again afterwards"""
     bl_idname = 'hairmesh.rest_on_body'
     bl_label = 'Rest On Body'
     bl_options = {'REGISTER', 'UNDO'}
@@ -1000,6 +1169,8 @@ class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
                          description='The share of its thickness the lock keeps where it lies down: a curve lands on the curves that pass under it (0: every curve on the skin, a sheet)')
     step: FloatProperty(name='Anchor Step', default=REST_STEP, min=0.0, max=0.05, subtype='DISTANCE', unit='LENGTH',
                         description='From where a curve first meets the body it gets an anchor this often along its path, so it can follow the skin (0: only its own anchors move)')
+    push: FloatProperty(name='Push Out', default=REST_PUSH, min=0.0, max=0.3, subtype='DISTANCE', unit='LENGTH',
+                        description='Hair that has to move no further than this to clear the body is pushed out of it and keeps its shape, the hair next to it bending along. Deeper hair is pushed this far and its end laid along the skin. Hair that meets the skin end-on is laid, not pushed (0: all of it is laid)')
 
     @classmethod
     def poll(cls, context):
@@ -1015,6 +1186,7 @@ class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
         lay.prop(self, 'clearance')
         lay.prop(self, 'stack')
         lay.prop(self, 'step')
+        lay.prop(self, 'push')
 
     def execute(self, context):
         root, P, sel = select.current(context)
@@ -1029,11 +1201,11 @@ class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
         if body is None or body.type != 'MESH':
             self.report({'WARNING'}, "Rest On Body needs a mesh to rest the hair on: name it in Body, or set the project's head")
             return {'CANCELLED'}
-        info = rest_curves(root, P, cs, body, self.clearance, self.stack, self.step)
+        info = rest_curves(root, P, cs, body, self.clearance, self.stack, self.step, self.push)
         if not info['moved'] and not info['added']:
             self.report({'INFO'}, f'No selected curve runs into {body.name}')
             return {'CANCELLED'}
-        msg = f"{info['moved']} of {info['curves']} curve{'s' if info['curves'] != 1 else ''} laid on {body.name}"
+        msg = f"{info['moved']} of {info['curves']} curve{'s' if info['curves'] != 1 else ''} brought to rest on {body.name}"
         if not info['moved']:
             msg = f"Refined the curves near {body.name} without moving them"
         if info['added']:
@@ -1062,7 +1234,7 @@ def collision_proxy(context, head, angle=PROXY_ANGLE, floor=0.0):
         me = bpy.data.meshes.new_from_object(head.evaluated_get(context.evaluated_depsgraph_get()))
     except (AttributeError, RuntimeError):                          # (no scene to evaluate it in: the mesh as it is)
         me = head.data.copy()
-    m = head.matrix_world
+    m = reference_matrix(head)
     bm = bmesh.new()
     bm.from_mesh(me)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=REST_WELD)

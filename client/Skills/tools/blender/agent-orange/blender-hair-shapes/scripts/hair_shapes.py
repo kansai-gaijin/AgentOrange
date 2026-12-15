@@ -186,9 +186,11 @@ def _frame(path, i, up):
 
 
 def _nearest_on(ob, p):
-    """The nearest point on a mesh object to p, in world space."""
-    mw = ob.matrix_world
-    ok, loc, _n, _i = ob.closest_point_on_mesh(mw.inverted() @ Vector(p))
+    """The nearest point on a mesh object to p, in world space. The object can be hidden (a cap mostly is): one
+    that was hidden when the file opened has no evaluated mesh and an identity matrix_world (pick.nearest_on())."""
+    pick = shapes._mods()[1]("blender.pick")
+    mw = pick.reference_matrix(ob)
+    ok, loc, _n, _i = pick.nearest_on(ob, mw.inverted() @ Vector(p))
     return mw @ loc if ok else Vector(p)
 
 

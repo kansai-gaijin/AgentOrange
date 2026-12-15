@@ -100,11 +100,12 @@ def _outside(P, N, T, head):
     C = P[T].mean(1)
     n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
     n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
-    inv = head.matrix_world.inverted()
-    mw = head.matrix_world
+    from .pick import nearest_on, reference_matrix
+    mw = reference_matrix(head)                                     # (a head that was hidden when the file opened)
+    inv = mw.inverted()
     keep = np.zeros(len(T), bool)
     for k, c in enumerate(C):
-        ok, q, _hn, _i = head.closest_point_on_mesh(inv @ Vector(c))
+        ok, q, _hn, _i = nearest_on(head, inv @ Vector(c))
         if ok:
             keep[k] = np.dot(n[k], c - np.array(mw @ q)) > 0
     return keep

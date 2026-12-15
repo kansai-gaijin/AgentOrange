@@ -1009,6 +1009,53 @@ def reference_matrix(ob):
     return reference_matrix(ob.parent) @ ob.matrix_parent_inverse @ ob.matrix_basis
 
 
+_own_trees = {}                                                     # object -> (its mesh's key, a BVHTree of it in its own space)
+
+
+def _own_tree(ob):
+    """a BVH tree of mesh object ob's own mesh (no modifiers), in its space: kept while the mesh keeps its name and
+    size"""
+    import bmesh
+    from mathutils.bvhtree import BVHTree
+    key = _ref_key(ob)
+    kept = _own_trees.get(ob.name_full)
+    if kept is None or kept[0] != key:
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(ob.data)
+            kept = key, BVHTree.FromBMesh(bm)
+        finally:
+            bm.free()
+        if len(_own_trees) > 7:                                     # (a head, its cap, a body: a few at a time)
+            _own_trees.clear()
+        _own_trees[ob.name_full] = kept
+    return kept[1]
+
+
+def nearest_on(ob, p):
+    """ob.closest_point_on_mesh(p), p and the answer in ob's space: (found, point, normal, face). An object that was
+    disabled in viewports when the file opened, or in a collection excluded from the view layer, has not been
+    evaluated (Blender 5.3.1; one with only its eye off, or in a collection hidden in the view layer, has), and
+    Blender raises 'has no evaluated mesh data' for it: a hair cap is hidden most of the time, and so is a
+    collision proxy. Its own mesh answers then, without its modifiers. Its matrix_world is identity too:
+    reference_matrix()."""
+    try:
+        return ob.closest_point_on_mesh(p)
+    except RuntimeError:
+        c, n, i, _d = _own_tree(ob).find_nearest(p)
+        return c is not None, c, n, i
+
+
+def ray_on(ob, origin, direction):
+    """ob.ray_cast(origin, direction) in ob's space: (hit, point, normal, face); for an object Blender has not
+    evaluated, from its own mesh (nearest_on())"""
+    try:
+        return ob.ray_cast(origin, direction)
+    except RuntimeError:
+        c, n, i, _d = _own_tree(ob).ray_cast(origin, direction)
+        return c is not None, c, n, i
+
+
 def reference_span(ob):
     """A bound on the distance through the mesh along any ray, in object space. A hidden reference may
     have no evaluated bound_box. Read the vertices only the first time a stroke uses the far surface."""

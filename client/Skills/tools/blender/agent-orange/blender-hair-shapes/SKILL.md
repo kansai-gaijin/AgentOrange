@@ -351,9 +351,22 @@ ornaments):
   - **Hair that runs into a shoulder** (1.2.95: **Rest On Body**). A lock traced off a reference with
     lower or narrower shoulders ends inside this head's, and long hair drawn straight down goes
     through them. Keep Out Of Head can only press such strands against the skin where they went in,
-    which crumples them. Lay the shapes on the body instead, then convert:
+    which crumples them. Bring the shapes to rest on the body instead, then convert:
     `S.rest(["Tail L 1", "Tail L 2", ...])`. By hand: select the curves or their groups, then
     Object > Hair Shapes > **Rest On Body**.
+    - **A curled end keeps its shape** (1.2.100: Push Out). Hair that only dips into the body is
+      pushed out of it, the way the skin faces where the curve went in. The hair next to it bends
+      along, a curl goes out whole, and the curve stays as long as it was. Before, every curve was
+      laid along the skin from where it first touched, like a limp rope. hair15's curled pigtail
+      ends, up to 37 mm inside the proxy, came out as a straight bundle that hung 4 cm below the
+      lock, moved by up to 86 mm. Pushed, 101 of the left pigtail's 161 curves went out whole (bent
+      by 16 degrees at most, moved up to 31 mm), 13 went out as far as 4 cm and had their ends laid
+      from there, 20 were laid (they met the top of the shoulder end-on, 5 mm deep at most) and 27
+      hung clear.
+    - `push=` (Push Out, 4 cm) is how far a point may have to go. A lock that ends deeper in the
+      body goes out that far, and its end is laid from there. With 6 cm, one lock of that pigtail
+      moved 6 to 7 cm and stood apart from the rest. `push=0` lays everything. Hair that meets the
+      skin end-on (drawn straight down through a shoulder) is always laid.
     - Since 1.2.97, `S.rest` reuses the preview grids of unrelated locks. Rebuilding a whole
       style after settling a few ends used to take longer than solving the contact. For separate
       locks on opposite shoulders, you can put both calls in one `with S.batch():` and convert
@@ -361,15 +374,16 @@ ornaments):
     - A curve can graze the body between anchors. Rest On Body can then add anchors that already
       clear the skin. Since 1.2.98 the menu saves this edit for undo and reopening, even with no
       movement. In the script report, check `added` as well as `moved` before skipping conversion.
-    - Each curve is followed from its root, like a strand let down. Where it meets the skin it runs on
-      along it, 5 mm off (`clearance=`), the way its own end leads, else downhill, and it stays as
-      long as it was. Past the body it hangs on as drawn. A root, and hair that lies on the head from
-      its root, stays where it is. Laid a second time, nothing moves.
+    - A curve that is laid is followed from its root, like a strand let down. Where it meets the skin
+      it runs on along it, 5 mm off (`clearance=`), the way its own end leads, else downhill, and it
+      stays as long as it was. Past the body it hangs on as drawn. A root, and hair that lies on the
+      head from its root, stays where it is. Rested a second time, nothing moves.
     - Give every group of one lock of hair in ONE call (all the groups of a pigtail). The curves pile
       up where they lie, as a rope let down on a table: the side it turns towards ends up on top. A
       curve lands on the curves that pass under it, higher by `stack` (0.6) of how far apart the two
       came down. `stack=0` lays every curve on the skin, a sheet. Lifting the curves that landed
-      behind instead left them on a shelf in mid-air, 6 cm over the shoulder.
+      behind instead left them on a shelf in mid-air, 6 cm over the shoulder. Curves that are only
+      pushed don't depend on each other.
     - Rest after rooting through a tie: `flow_group(tie=)` first, then `S.rest`. A short tip line
       that starts at the shoulder has no way down to it until it has its way from the tie.
     - Hair sags only onto skin that faces up. Off the end of a shoulder it hangs down; it doesn't
@@ -391,6 +405,14 @@ ornaments):
       the bottom edge, scale it flat in Z and move it to the floor. It is shown as wire and left out
       of renders. It is an ordinary mesh: widen it for the arms or give it a chest, and hair rests on
       what it is then. It can stay hidden or disabled in the viewport; Rest On Body still reads it.
+    - Since 1.2.100 that also holds in a file opened with the proxy, the cap or a tie disabled in
+      viewports, or in a collection that is excluded from the view layer. Blender 5.3.1 does not
+      evaluate such an object until it is shown once: its `matrix_world` is identity and
+      `closest_point_on_mesh` raises "has no evaluated mesh data". Rest On Body, Make Collision
+      Proxy, the tie tools, the flow and the checks of roots against a cap now read the mesh itself
+      then (without its modifiers), placed from its own and its parents' saved transforms. An
+      object with only its eye off, or in a collection hidden in the view layer, was evaluated as
+      usual.
     - Simplify by the size of the faces. hair15's head (23,860 triangles) came to 6,578 faces at 5
       degrees with the skin within 0.8 mm, and to 2,595 faces at 10 degrees within 1.8 mm, in 0.2 s.
       A coarse bust with 2 cm faces stayed within 1.5 mm at 5 degrees but moved 5.9 mm at 10. Hair
