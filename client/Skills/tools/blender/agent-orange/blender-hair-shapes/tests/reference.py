@@ -286,6 +286,49 @@ def test_narrow_roots():
         assert sum(v.value == 1 for v in me.attributes['hs_row'].data) == segments + (ob['hairmesh_group'] == 'Fan')
 
 
+def test_subset_conversion():
+    """Temporary ticks restore even on cancellation, without rebuilding existing locks."""
+    _, get = shapes._mods()
+    live = get("blender.live")
+    root, project = shapes._current()
+    step = project.settings.step
+    old = {k: [v.co[:] for v in col.objects[0].data.vertices] for k, col in shapes.sections().items()}
+    with shapes.batch():
+        with shapes.batch():
+            group = shapes.group("Alongside", loop_step=.01)
+            ids = [shapes.curve(group, [(x, 0., 1.), (x, .1, 1.1), (x, .1, 1.2)]) for x in (.2, .21)]
+            shapes.walls(ids)
+    assert project.settings.step == step and project.items[group].conv['step'] == .01
+    original = list(project.settings.convChecked)
+    builds = live.builds.get(root.name, 0)
+    shapes.convert([group])
+    assert project.settings.convChecked == original
+    assert live.builds.get(root.name, 0) == builds
+    for k, points in old.items():
+        assert points == [v.co[:] for v in shapes.sections()[k].objects[0].data.vertices]
+    try:
+        shapes.convert([])
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("Converted an empty selection")
+    assert shapes._current()[1].settings.convChecked == original
+
+
+def test_shared_trunk():
+    from types import SimpleNamespace
+    _, get = shapes._mods()
+    model, edit, walls = (get("core." + name) for name in ("model", "edit", "walls"))
+    p = model.Project()
+    a, b, c, d, e, f = [SimpleNamespace(id=i) for i in range(6)]
+    curves = []
+    for anchors in ([a, b, c], [b, c, d, e], [a, f, e], [d, e, f]):
+        item = edit.makeCurve(p, None)
+        item.anchors = list(anchors)
+        curves.append(item)
+    assert walls.trunkMates(p, curves[0]) == [curves[0], curves[1], curves[3]]
+
+
 if __name__ == "__main__":
     test_fit()
     test_trace()
@@ -294,4 +337,6 @@ if __name__ == "__main__":
     test_view_clearance()
     test_open_rim()
     test_narrow_roots()
+    test_subset_conversion()
+    test_shared_trunk()
     print("Reference checks passed")

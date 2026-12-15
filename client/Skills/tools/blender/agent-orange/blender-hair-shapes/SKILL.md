@@ -281,6 +281,11 @@ ornaments):
     Reuse the field for other sections of the same surface. Read it again after changing the mesh,
     its placement, texture or mask. For individual root-first lines, `S.place_flow(line, cap=cap,
     rise=.012, depth=.001)` applies the same Freehand placement controls, keeping every point.
+  - Step along a trace and Loop Step on a converted wall are separate. A coarse conversion can
+    flatten a narrow part even with Keep All. Pass `loop_step=.002` to `S.group` or `S.flow_group`
+    for finer loops on that group alone (1.2.85). Check the part from above. A long Root Rise
+    can open a wide V. Try a few millimetres where the hair rises steeply on either side.
+    Batch new groups, then convert just their ids. Unchanged sections keep their row tables.
   - Lines start at the region's lowest point (the tip of the longest lock), then always at the spot
     farthest from every line so far. A line stops where it leaves the region, turns more than Max Turn,
     or circles (a bun's coil). A box that cuts across a lock ends its lines at the box: take the whole

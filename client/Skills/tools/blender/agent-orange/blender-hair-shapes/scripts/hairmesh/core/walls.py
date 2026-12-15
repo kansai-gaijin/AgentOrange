@@ -50,10 +50,14 @@ def trunkMates(P, c):
     # port of trunkMates (hair-modeler.clean.html:4241): c and every curve sharing a trunk with it (directly or
     # through others); a click on a trunk picks any one of them
     out = [c]; cs = [h for h in P.curves() if not h.junc and not h.ring and not h.conn]
+    owners = P.anchor_curves()
     i = 0
     while i < len(out):
+        # Only a curve using one of these very anchors can share a run. Keep the original visit order
+        # and sharedRun's handling of repeated anchors, forks and transitive connections.
+        possible = {h.id for a in out[i].anchors for h in owners.get(a.id, ())}
         for h in cs:
-            if h not in out and sharedRun(out[i], h):
+            if h.id in possible and h not in out and sharedRun(out[i], h):
                 out.append(h)
         i += 1
     return out

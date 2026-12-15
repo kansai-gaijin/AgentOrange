@@ -93,14 +93,15 @@ def _current():
     return root, P
 
 
-_batch = [0]
+_batch = [0, None]
 
 
-def _commit(root, P):
+def _commit(root, P, *, full=True):
     if _batch[0]:
+        _batch[1] = _batch[1] or full
         return                                                      # inside batch(): saved once at its end
     _pkg, get = _mods()
-    get("blender.select").commit(bpy.context, root, P, full=True)
+    get("blender.select").commit(bpy.context, root, P, full=full)
 
 
 @contextlib.contextmanager
@@ -117,8 +118,11 @@ def batch():
     finally:
         _batch[0] -= 1
         if not _batch[0]:
+            # New curves and walls are already tracked by live.row_tables. A symmetry edit (or a
+            # batch of untracked changes) still needs the full invalidation.
+            full, _batch[1] = _batch[1] is not False, None
             root, P = _current()
-            _commit(root, P)
+            _commit(root, P, full=full)
 
 
 def project(head, name="hair-project", *, attach_head=True):
@@ -277,7 +281,7 @@ def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None):
 
 
 def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root_end="AUTO", tips_at=None,
-               fit_from=None, outside=None, bridge=2.5, placement=None, **kw):
+               fit_from=None, outside=None, bridge=2.5, placement=None, loop_step=None, **kw):
     """One call from a region of a reference mesh to a Hair Shapes group: flow_lines() over the region, each line
     with its root first (Curves to Hair Shapes' rule: the higher end, or the end on the head where the other hangs
     free; root_end HIGHER, LOWER or TIPS_AT with tips_at=<mesh>), in order across, then walls: "OPEN" a sheet,
@@ -287,8 +291,8 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     moves onto this project's head at the same height over the skin. outside: default True for OPEN walls (the
     sheet's outer face), False otherwise. Returns a dict: group (id), curves (ids), walls (count) and flow_lines'
     report. guides= keeps the given order across and from root to tip, one sheet. placement= passes a dict of
-    settings to place_flow() after rooting. Convert afterwards (convert()), as for any group. With several projects
-    in the scene, use() one first."""
+    settings to place_flow() after rooting. loop_step sets the converted mesh's loop spacing in world units,
+    independently of the tracing step. Convert afterwards, as for any group. With several projects use() one first."""
     _pkg, get = _mods()
     oc = get("blender.ops_curves")
     root, P = _current()
@@ -316,7 +320,7 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     make_walls = globals()["walls"]                                 # `walls` here is the argument
     ids, nwalls = [], 0
     with batch():
-        g = group(name)
+        g = group(name, loop_step=loop_step)
         for run in sheets:
             cs = [curve(g, lines[i]) for i in run]
             ids += cs
@@ -326,14 +330,22 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     return info
 
 
-def group(name, parent=None):
-    """A group (converts to one mesh; ticked for conversion). parent: a group id or name for a sub-group. Returns its id."""
+def group(name, parent=None, *, loop_step=None):
+    """A group (converts to one mesh; ticked for conversion). parent: id or name for a sub-group. loop_step:
+    override Loop Step for only this group, in world units. Returns its id."""
     _pkg, get = _mods()
     root, P = _current()
     if isinstance(parent, str):
         parent = _group_id(P, parent)
-    g = get("core.groups").createGroup(P, parent, name)
-    _commit(root, P)
+    groups = get("core.groups")
+    if loop_step is not None:
+        scale = root.matrix_world.to_scale()
+        if not loop_step > 0 or min(scale) <= 0 or max(scale) > min(scale) * 1.00001:
+            raise ValueError("Use a positive loop step and a uniform, nonzero project scale")
+    g = groups.createGroup(P, parent, name)
+    if loop_step is not None:
+        groups.setGroupConv(P, g, "step", loop_step / scale.x)
+    _commit(root, P, full=False)
     return g.id
 
 
@@ -362,7 +374,7 @@ def curve(grp, points, round=None, smoothing=None):
         q = inv @ Vector(p)
         c.anchors.append(edit.newAnchor(P, V3(*coords.from_blender(*q))))
     get("core.curves").rebuild_dirty(P)
-    _commit(root, P)
+    _commit(root, P, full=False)
     return c.id
 
 
@@ -380,7 +392,7 @@ def walls(curves, closed=False, segs=3, bulge=0.15, flip=False):
     for s in made:
         s.p.update({"segs": segs, "bulge": bulge, "flip": flip})
         s.dirty = True
-    _commit(root, P)
+    _commit(root, P, full=False)
     return [s.id for s in made]
 
 
@@ -406,16 +418,24 @@ def convert(groups=None):
         GR.tickAll(P, False)
         for g in ids:
             GR.tickGroup(P, P.items[g], True)
-        _commit(root, P)
-    with bpy.context.temp_override(active_object=root, object=root):
-        r = bpy.ops.hairmesh.convert()
-        if r != {"FINISHED"}:
-            raise RuntimeError(f"Convert: {r}")
-        bpy.ops.hairmesh.confirm_conversion()
-    if ticked is not None:
-        root, P = _current()
-        P.settings.convChecked[:] = [i for i in ticked if i in P.items]
-        _commit(root, P)
+    try:
+        # The operators read the same project. A temporary change of checkboxes affects neither
+        # the wall grids nor the row tables. Avoid rebuilding every lock twice just to tick and untick.
+        with bpy.context.temp_override(active_object=root, object=root):
+            r = bpy.ops.hairmesh.convert()
+            if r != {"FINISHED"}:
+                raise RuntimeError(f"Convert: {r}")
+            r = bpy.ops.hairmesh.confirm_conversion()
+            if r != {"FINISHED"}:
+                raise RuntimeError(f"Confirm conversion: {r}")
+    finally:
+        if ticked is not None:
+            session = get("blender.session")
+            P = session.get_project(root)
+            restore = [i for i in ticked if i in P.items]
+            if P.settings.convChecked != restore:
+                P.settings.convChecked[:] = restore
+                session.save_project(root, P)
     return [o for o in bpy.data.objects if o.get("hairmesh_type") == "mesh" and o.get("hairmesh_root") == root.name]
 
 
