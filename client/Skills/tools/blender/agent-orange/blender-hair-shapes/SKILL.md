@@ -29,6 +29,22 @@ import sys; sys.path.insert(0, r"<this skill>/scripts"); import hair_shapes as h
 `blender -b -P hair_shapes.py -- --selftest <dir>` builds a test head (bangs, side locks, a pigtail
 into a braid, a mesh strip), converts it and renders before and after. Run it once if you change the script.
 
+**The shapes from code, in order.** Each call does one job and returns what it made. The details are in section 4.
+```python
+S = hs.shapes                                       # shape_tools.py; its docstrings give every argument
+S.projects(); S.use("bangs-hime")                   # an existing scene: see its projects, pick one
+S.project(head, "hair")                             # or a new project on this head
+ref, fit = S.fit_reference(mesh, src_pts, head_pts)   # a hidden copy of the sculpt fitted to the head by 3+ point pairs
+info = S.flow_group(ref, "Bangs", box=(lo, hi))     # a first blockout of one section, straight off the sculpt
+pts = S.reference_path(ref, rays)                   # or trace one stroke yourself, root first
+with S.batch():                                     # many curves at once: saved once, at the end
+    g = S.group("Side L")
+    cs = [S.curve(g, pts) for pts in strokes]
+    S.walls(cs)
+S.convert(["Side L"])                               # after the batch, never inside it
+S.strands(["Side L"], material=mat, parent=head, cap=cap)
+```
+
 ## 1. Measure the references
 Don't eyeball the references; measure them. Eyeballed hair comes out with bangs at the wrong height,
 a crown too wide and braids too long, and in the wrong colour.
@@ -345,7 +361,10 @@ the head lies over hair from lower down.
   thickness all the way, with no kink or step outward. A kink there leaves a dark gap that shows in
   the strands as a split between the side hair and the bangs.
 - What the references show uncovered stays uncovered: ears, the neck, the forehead under a gap in
-  the bangs. Hair passes above and behind a visible ear, not over it.
+  the bangs.
+- **Hair and the ears:** hair never goes into an ear. Where it runs round the ear is the hairstyle's choice, so take
+  it from the references for each section: behind the ear, above it, in front of it or lying over it. Don't push
+  all hair behind the ear.
 - A braid is solid, like a horn. Don't let it pass through another section. Decide from the views
   which one lies on top where they meet, and route the braid over or under with clearance. `stack`
   leaves braids out, so check each braid yourself, in renders from the front, the side and above.
@@ -864,7 +883,8 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
 - **No hair in the ears:** strays and baby hair drift; Keep Out only keeps them out of the skin, so they still lie
   in the ear's bowl and run into the notch before the tragus. `clear_of` drops each strand that comes within 4 mm
   of an ear hull (hime, 2026-12-11). Build the hull from the head's vertices standing out past the skull by the
-  ear; check it by eye in a close side view and a 45° view.
+  ear; check it by eye in a close side view and a 45° view. Use it only on strays and baby hair: on a section that
+  passes close above the ear or lies over it, it deletes the hair that belongs there.
 - **How a lock becomes strands:** each lock gives `guides` strands round its edge, two inner rings
   of guides, and its centre line. Each guide then gets `children` copies around it, so a lock is
   a solid bundle.
