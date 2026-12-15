@@ -110,6 +110,21 @@ def test_through(head, tie):
         raise AssertionError("Accepted a fill outside the opening")
 
 
+def test_sparse_exit(head, tie):
+    # A hand-drawn fall can have samples farther apart than the whole elastic.
+    # Its first point is beside the cord. A direct segment from the opening cuts the cord.
+    line = [TIE_CENTRE + Vector((.0015, 0., -z)) for z in (.016, .050, .086, .125)]
+    path = shapes.through_tie([line], tie, head)[0]
+    assert path[-len(line):] == line and on_head(head, path[0])
+    k = next(i for i, p in enumerate(path) if (p - TIE_CENTRE).length < 1e-6)
+    assert (path[k + 1] - path[k]).normalized().x > .97
+    way = path[k:len(path) - len(line) + 1]
+    for p, q in zip(way, way[1:]):
+        for i in range(11):
+            v = p.lerp(q, i / 10.) - TIE_CENTRE
+            assert math.hypot(v.x, math.hypot(v.y, v.z) - .012) > .003
+
+
 def test_round_head(head, tie):
     """A lock that shows only low on the head's side: its way from the tie goes round the head, not through it."""
     start = Vector((0., 0., 1.39))                                  # under the head; the straight way there crosses it
@@ -276,6 +291,7 @@ if __name__ == "__main__":
     test_frame(head_object, tie_object)
     test_lines(tie_object)
     test_through(head_object, tie_object)
+    test_sparse_exit(head_object, tie_object)
     test_round_head(head_object, tie_object)
     test_group(head_object, tie_object)
     test_collections()

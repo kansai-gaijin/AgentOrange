@@ -336,6 +336,11 @@ ornaments):
       first point lies under the skin is joined straight from as near as the head lets the way come.
     - A closed lock left with two lines gets one wall, a ribbon (1.2.94). Before, it got no wall and
       converted to nothing.
+    - **Wide point spacing at a tie** (1.2.96). On long strokes the usual distance between points
+      can exceed the width of the elastic. The way out now uses shorter steps through the turn,
+      sized to the opening. This keeps a lock that drops beside the cord from cutting through it.
+      The traced points beyond the opening stay in place. Check the exit from the side as well as
+      from the front.
     - Count the strands before growing a traced pigtail. Its locks have many lines, and every wall
       segment is a column of guides that Density doubles. Hanging Lock's Density 3 gave one lock of
       25 lines (two segments a wall) 14,400 strands in the viewport at the 10 % share, and a

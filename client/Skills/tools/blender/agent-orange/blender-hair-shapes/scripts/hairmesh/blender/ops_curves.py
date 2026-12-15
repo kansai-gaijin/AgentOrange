@@ -469,7 +469,7 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
     way the lock runs there), turned onto the tie's plane, centred and scaled to fill `fill` of the opening (never
     enlarged), is where they pass the tie, and the same offsets laid on the surface under it are their roots. So walls
     between neighbours don't cross on the way down and no two roots coincide. Points inside the opening go: the new
-    ones replace them. Long spans get points as far apart as the line's own.
+    ones replace them. Long spans follow the line's spacing, with shorter steps through the turn at the tie.
     From the opening a line leaves along the hole and turns for its first point. With `head` (the head mesh itself, not
     its cap) that way goes round the head, `clearance` off its skin (1.2.94): a pigtail's lock that shows only below
     the ear starts a hand's width down the side of the head, and the straight way there ran through the skull."""
@@ -509,6 +509,9 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
         new = [root] + span(root, inside, step)
         if (l[0] - inside).length > DUP:
             leave = min(r, 0.5 * (l[0] - inside).length)
+            # A sparse stroke can step past the whole turn or go straight through the band.
+            # Resolve the turn at the scale of the opening. Keep the traced points beyond it.
+            step = min(step, max(0.0005, leave / 3), 0.005)
             new += _way(inside, l[0], a, leave, step, head, clearance) or span(inside, l[0], step)
         out.append(new + l[1:])
     return out
