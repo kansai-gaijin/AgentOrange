@@ -320,6 +320,30 @@ def test_subset_conversion():
     assert shapes._current()[1].settings.convChecked == original
 
 
+def test_convert_before_idle():
+    """Converting a new batch while the viewport is waiting for its idle rebuild needs fresh rows."""
+    from unittest.mock import patch
+    _, get = shapes._mods()
+    root, project = shapes._current()
+    live = get("blender.live")
+    live.grids(root, project)
+
+    def defer(context, current):
+        live._lazy.add(current.name)
+        return True
+
+    with patch.object(live, "defer_walls", defer), shapes.batch():
+        group = shapes.group("Before idle", loop_step=.01)
+        ids = [shapes.curve(group, [(x, 0., 1.), (x, .05, 1.1), (x, .1, 1.2)]) for x in (.3, .31, .32)]
+        walls = shapes.walls(ids, segs=4)
+    assert root.name in live._lazy
+    assert not set(walls).intersection(live.grids(root, project)[0])
+    shapes.convert([group])
+    ob = shapes.sections()["Before idle"].objects[0]
+    assert ob.data.polygons and ob["hs_roots"] == 8, (len(ob.data.polygons), ob["hs_roots"])
+    assert root.name not in live._lazy
+
+
 def test_shared_trunk():
     from types import SimpleNamespace
     _, get = shapes._mods()
@@ -343,5 +367,6 @@ if __name__ == "__main__":
     test_open_rim()
     test_narrow_roots()
     test_subset_conversion()
+    test_convert_before_idle()
     test_shared_trunk()
     print("Reference checks passed")

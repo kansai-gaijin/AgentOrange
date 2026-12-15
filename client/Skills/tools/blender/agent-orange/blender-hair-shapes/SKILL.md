@@ -286,6 +286,9 @@ ornaments):
     for finer loops on that group alone (1.2.85). Check the part from above. A long Root Rise
     can open a wide V. Try a few millimetres where the hair rises steeply on either side.
     Batch new groups, then convert just their ids. Unchanged sections keep their row tables.
+    Since 1.2.87 you can convert as soon as the batch ends, even while the viewport is waiting
+    to redraw a large lock. If a group was converted empty in an older build, select that group
+    and convert it again. Its curves and walls still hold the full shape.
   - Where a raised lock crosses a sweep, the nearest surface can change halfway between two pins.
     Check the line from the side. If it jumps or doubles back, lower **Conform to Surface**
     (`conform=.35`, 1.2.86). Pins still land on the mesh. Between them the grooves steer the

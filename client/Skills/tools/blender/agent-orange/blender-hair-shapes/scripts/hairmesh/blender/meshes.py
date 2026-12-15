@@ -297,7 +297,7 @@ def _remove(ob):
 def tables(root, P):
     """the row tables of the session (incremental: live.row_tables) with every wall's grid revision current"""
     from . import live
-    live.grids(root, P)
+    live.grids(root, P, immediate=True)
     return session.state(root, P)['rows'].T
 
 

@@ -863,12 +863,13 @@ def _grid(P, sf, T):
     return d
 
 
-def grids(root, P):
+def grids(root, P, *, immediate=False):
     """The grid of every wall (surfaceData, the twin concatenated; None when the wall has no lock or its grid
     failed), cached per root and recomputed only for the walls whose lock was rebuilt or that are dirty
-    (rebuildSurfaces, 2950-2960). Returns (grids by wall id, the ids whose grid changed or went)."""
+    (rebuildSurfaces, 2950-2960). Returns (grids by wall id, the ids whose grid changed or went).
+    Use immediate for geometry consumers that need the new tables before the preview's idle redraw."""
     st = session.state(root, P)
-    if root.name in _held or root.name in _lazy:
+    if root.name in _held or (root.name in _lazy and not immediate):
         # (lazy: the walls as they are until the editing pauses, defer_walls)
         # (held: the walls as they are until the release — also with no tables yet: the forced draw of the warning of a
         # build from scratch must never start that build again inside it, the review of 4.2c)
