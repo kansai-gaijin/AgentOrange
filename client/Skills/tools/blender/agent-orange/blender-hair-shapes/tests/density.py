@@ -34,6 +34,10 @@ def test_counts(mode):
     # Render-only child generator and a failure while reading evaluated geometry.
     md.show_viewport = False
     assert visible(ob) == 11 and hs._render_strands(ob) == 264
+    assert hs.report([ob])[ob.name]["strands"] == 11
+    check = hs.report([ob.name], render_density=True)[ob.name]
+    assert check["strands"] == check["checked"] == 264
+    assert not md.show_viewport and inputs["viewport"].value == 0.125 and visible(ob) == 11
     try:
         with hs._at_render_density(ob):
             assert md.show_viewport and inputs["viewport"].value == 1
@@ -189,6 +193,24 @@ def test_filtered():
     assert after == hs._render_strands(regular) + hs._render_strands(filtered)
 
 
+def test_full_report():
+    # Even at full viewport density the quick report samples large sections.
+    dense = hs.hair("Dense", guides=4, points=11, trim=0, noise=0, clump=0, frizz=0,
+                    layers=dict(layer1=10, layer2=80, viewport=1.))
+    fine = make("Layered")
+    preview = visible(fine)
+    quick = hs.report([dense])[dense.name]
+    assert quick["checked"] < quick["strands"] == 8800
+    full = hs.report([fine, dense], render_density=True)
+    for ob, n in [(fine, 264), (dense, 8800)]:
+        assert full[ob.name]["strands"] == full[ob.name]["checked"] == n
+    assert visible(fine) == preview
+    # No remaining strands, so no position attribute is required.
+    hs._modifier(fine, hs.keep_share_group(), {"Share": 0., "Seed": 3})
+    empty = hs.report([fine], render_density=True)[fine.name]
+    assert empty["checked"] == empty["strands"] == 0
+
+
 def test_section_roots():
     # The second lock starts at the first one's narrow tip. Comparing against the entire
     # grouping would count the first lock's outer guides as growing backwards.
@@ -252,6 +274,7 @@ test_root_taper()
 test_tie()
 test_mixed()
 test_filtered()
+test_full_report()
 test_section_roots()
 test_open_edge()
 print("Render-density checks passed")

@@ -1191,6 +1191,11 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
 
 ## 7. Check the strands
 - **`hs.report(hair, head, cap=cap)`:**
+  - The quick report checks the preview, sampling large sections. Before delivery use
+    `hs.report(hair, head, cap=cap, render_density=True)` (1.2.99) on a saved copy. It checks
+    every strand at render density, including children hidden in the preview. It restores each
+    section's preview settings before evaluating the next. Check that `checked` equals
+    `strands` and that each section has hair.
   - `inside` must be 0: no strand goes into the head.
   - `off_cap` must be 0: every root is on the cap.
   - `backwards` should be about 0.

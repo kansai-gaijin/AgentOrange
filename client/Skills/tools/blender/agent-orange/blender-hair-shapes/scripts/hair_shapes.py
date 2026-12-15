@@ -4079,14 +4079,15 @@ def _source_section(ob, fallback):
     return fallback
 
 
-def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None):
+def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None, *, render_density=False):
     """Counts and checks on the evaluated hair: strands, length range, how far roots are from the
     surface, and `backwards`: strands whose tip is nearer a lock's start than their root is (should
     be about 0). With the head as `surface`, `inside`: strands that go into it, or into anything in
     `avoid` (horns...), by more than 0.5 mm (must be 0: no hair through the model). With `cap`,
     `off_cap`: strands whose root is more than 1 mm off the hair cap (must be 0: hair grows only
     from the cap). Check direction against each object's own section, using `shapes` as a fallback
-    for hair without a live source."""
+    for hair without a live source. By default, sample the viewport hair. With render_density=True,
+    check every strand at render density, one object at a time, then restore its preview settings."""
     dg = bpy.context.evaluated_depsgraph_get()
     bvh = mi = cap_bvh = cap_mi = None
     rim = None
@@ -4104,21 +4105,20 @@ def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None):
         cap_bvh, cap_mi = BVHTree.FromObject(c, dg), c.matrix_world.inverted()
     fallback = bpy.data.collections.get(shapes) if isinstance(shapes, str) else shapes
     roots = {None: None}
-    out = {}
-    for ob in hair_objects:
-        ob = bpy.data.objects[ob] if isinstance(ob, str) else ob
+
+    def inspect(ob, depsgraph):
         section = _source_section(ob, fallback)
         if section not in roots:
             roots[section] = _root_index(section)
         kd = roots[section]
-        ev = ob.evaluated_get(dg).data
-        pos = ev.attributes["position"].data
-        offs = [c.first_point_index for c in ev.curves] + [len(pos)]
+        ev = ob.evaluated_get(depsgraph).data
         n = len(ev.curves)
-        info = {"strands": n}
+        info = {"strands": n, "checked": 0}
         if n:
+            pos = ev.attributes["position"].data
+            offs = [c.first_point_index for c in ev.curves] + [len(pos)]
             lengths, gaps, backwards, checked, inside, deepest, off_cap = [], [], 0, 0, 0, 0.0, 0
-            step = max(1, n // 4000)
+            step = 1 if render_density else max(1, n // 4000)
             for c in range(0, n, step):
                 a, b = offs[c], offs[c + 1]
                 pts = [ob.matrix_world @ Vector(pos[i].vector) for i in range(a, b)]
@@ -4153,7 +4153,16 @@ def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None):
                 info.update(root_gap_median_m=round(gaps[len(gaps) // 2], 4), root_gap_p95_m=round(gaps[int(len(gaps) * 0.95)], 4))
             if kd:
                 info["backwards"] = backwards
-        out[ob.name] = info
+        return info
+
+    out = {}
+    for ob in hair_objects:
+        ob = bpy.data.objects[ob] if isinstance(ob, str) else ob
+        if render_density:
+            with _at_render_density(ob) as full:
+                out[ob.name] = inspect(ob, full)
+        else:
+            out[ob.name] = inspect(ob, dg)
     return out
 
 
