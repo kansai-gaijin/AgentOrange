@@ -548,16 +548,38 @@ def tie_material(name="Hair elastic", colour=(0.006, 0.005, 0.007), roughness=0.
     return mat
 
 
-def tie(name, center, axis, radius=0.007, thickness=0.0016, material=None):
-    """An elastic at center, its hole along axis (the hair's direction there). Defaults to dark ribbed fabric."""
-    bpy.ops.mesh.primitive_torus_add(major_radius=radius, minor_radius=thickness, major_segments=48, minor_segments=16,
-                                     location=center, generate_uvs=True)
-    ob = bpy.context.active_object
-    ob.name = name
+def _torus(name, radius, thickness, major=48, minor=16):
+    """Mesh data of a smooth torus about Z. UV x goes once round the ring and y once round the cord."""
+    a = np.arange(major) * (math.tau / major)
+    b = np.arange(minor) * (math.tau / minor)
+    ring = radius + thickness * np.cos(b)
+    co = np.stack([np.outer(np.cos(a), ring), np.outer(np.sin(a), ring),
+                   np.tile(thickness * np.sin(b), (major, 1))], axis=-1)
+    i, j = np.meshgrid(np.arange(major), np.arange(minor), indexing="ij")
+    corners = [(0, 0), (1, 0), (1, 1), (0, 1)]                      # outward faces
+    quads = np.stack([((i + di) % major) * minor + (j + dj) % minor for di, dj in corners], axis=-1).reshape(-1, 4)
+    uvs = np.stack([np.stack([(i + di) / major, (j + dj) / minor], axis=-1) for di, dj in corners], axis=-2)
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(co.reshape(-1, 3).tolist(), [], quads.tolist())
+    me.uv_layers.new(name="UVMap").data.foreach_set("uv", uvs.astype(np.float32).ravel())
+    me.polygons.foreach_set("use_smooth", np.ones(len(quads), dtype=bool))
+    me.update()
+    return me
+
+
+def tie(name, center, axis, radius=0.007, thickness=0.0016, material=None, parent=None):
+    """An elastic at center, its hole along axis (the hair's direction there). Defaults to dark ribbed fabric.
+    parent: the head. The tie follows it and sits beside its hair in the Outliner. Without one it joins the active
+    collection, and a hidden reference collection would hide it too. The selection and the mode are left alone."""
+    ob = bpy.data.objects.new(name, _torus(name, radius, thickness))
+    ob.location = center
     ob.rotation_mode = "QUATERNION"
     ob.rotation_quaternion = Vector((0, 0, 1)).rotation_difference(Vector(axis).normalized())
-    for face in ob.data.polygons:
-        face.use_smooth = True
+    if parent is not None:
+        ob.parent = parent
+        ob.matrix_parent_inverse = parent.matrix_world.inverted()   # center and axis stay in world space
+    for collection in (parent.users_collection if parent is not None else ()) or (bpy.context.collection,):
+        collection.objects.link(ob)
     if material is None:
         material = next((m for m in bpy.data.materials if m.get("hs_default_elastic") and not m.library), None)
         if material is None:

@@ -104,7 +104,9 @@ def _commit(root, P, *, full=True):
         _batch[1] = _batch[1] or full
         return                                                      # inside batch(): saved once at its end
     _pkg, get = _mods()
-    get("blender.select").commit(bpy.context, root, P, full=full)
+    groups = get("blender.ops_groups")                              # each group's collection, as after a panel operator
+    get("blender.select").commit(bpy.context, root, P, full=full,
+                                 after_save=lambda: groups.sync_collections(bpy.context, root, P))
 
 
 @contextlib.contextmanager
@@ -468,7 +470,7 @@ def delete(groups):
         raise RuntimeError("Delete groups outside batch()")
     _pkg, get = _mods()
     root, P = _current()
-    edit, ops_groups = get("core.edit"), get("blender.ops_groups")
+    edit = get("core.edit")
     if isinstance(groups, (int, str)):
         groups = [groups]
     for gid in [_group_id(P, g) for g in groups]:
@@ -477,8 +479,7 @@ def delete(groups):
         edit.deleteItem(P, gid)
     edit.dropOrphanServiceCurves(P)
     get("core.groups").panelsRendered(P, None)
-    get("blender.select").commit(bpy.context, root, P, full=True,
-                                 after_save=lambda: ops_groups.sync_collections(bpy.context, root, P))
+    _commit(root, P)                                                # (its sync_collections takes the sections and the hair)
 
 
 def mirror(grp, on=True, axis="x"):

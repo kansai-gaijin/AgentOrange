@@ -111,6 +111,19 @@ def sync_collections(context, root, P):
     for gid, col in cols.items():                                   # a name a collection gone above (or renamed since) still held: taken now
         if gid is not None and col.name != names[gid] and bpy.data.collections.get(names[gid]) is None:   # (held by something not ours: left)
             col.name = names[gid]
+    # (1.2.93) a group's live walls and converted meshes made before its collection waited in the root's: a group made
+    # from code (shape_tools did not sync before) kept an empty collection beside them (hair2's mirrored side bang,
+    # every section of hair15). A collection that holds objects is left alone: where the user put them stays
+    waiting = {}
+    for ob in root_col.objects:
+        if ob.get('hairmesh_root') == root.name and ob.get('hairmesh_type') in ('live', 'mesh'):
+            waiting.setdefault(ob.get('hairmesh_group_id'), []).append(ob)
+    for gid in seen:
+        col = cols[gid]
+        if col is not root_col and not col.objects:
+            for ob in waiting.get(gid, ()):
+                root_col.objects.unlink(ob)
+                col.objects.link(ob)
     from . import roots
     roots.drop_sections(root, P)                                    # (1.2.30: a group gone takes its strands along, as its meshes)
     return cols

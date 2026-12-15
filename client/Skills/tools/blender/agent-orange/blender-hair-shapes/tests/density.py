@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 import bpy
+from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import hair_shapes as hs
@@ -129,6 +130,36 @@ def test_tie():
     c = hs.tie("Custom", (0., 0., 0.), (1., 0., 0.), material=custom)
     assert c.active_material == custom and c.color[:3] == colour
     assert not any(n.type == "BUMP" for n in custom.node_tree.nodes)
+    # The torus: a cord of the given thickness round the ring, faces outward, UVs within the unit square.
+    radius, thickness = .007, .0016
+    for v in a.data.vertices:
+        on_ring = Vector((v.co.x, v.co.y, 0.)).normalized() * radius
+        assert abs((v.co - on_ring).length - thickness) < 1e-6
+    for f in a.data.polygons:
+        on_ring = Vector((f.center.x, f.center.y, 0.)).normalized() * radius
+        assert f.normal.dot(f.center - on_ring) > 0.
+    uv = [d.uv for d in a.data.uv_layers.active.data]
+    assert min(min(p) for p in uv) == 0. and max(max(p) for p in uv) == 1.
+    # A tie is built as data: the selection, the active object and a mesh being edited stay as they are.
+    bpy.ops.mesh.primitive_cube_add(location=(.3, 0., 0.))
+    cube = bpy.context.active_object
+    bpy.ops.object.mode_set(mode='EDIT')
+    axis = Vector((1., 0., 1.)).normalized()
+    d = hs.tie("While editing", (0., 0., .2), axis, parent=cube)
+    assert bpy.context.active_object == cube and cube.mode == 'EDIT' and cube.select_get() and not d.select_get()
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert len(cube.data.vertices) == 8 and len(d.data.vertices) == 48 * 16
+    # With a parent the tie follows it, shares its collection, and still stands where it was asked.
+    bpy.context.view_layer.update()
+    assert d.parent == cube and d.users_collection == cube.users_collection
+    assert (d.matrix_world.translation - Vector((0., 0., .2))).length < 1e-6
+    assert (d.matrix_world.to_3x3() @ Vector((0., 0., 1.)) - axis).length < 1e-6
+    hidden = bpy.data.collections.new("Hidden reference")
+    bpy.context.scene.collection.children.link(hidden)
+    bpy.context.view_layer.active_layer_collection = bpy.context.view_layer.layer_collection.children[hidden.name]
+    assert hs.tie("Loose", (0., 0., 0.), (0., 0., 1.)).users_collection == (hidden,)
+    assert hs.tie("Held", (0., 0., 0.), (0., 0., 1.), parent=cube).users_collection == cube.users_collection
+    bpy.context.view_layer.active_layer_collection = bpy.context.view_layer.layer_collection
 
 
 def test_mixed():

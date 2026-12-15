@@ -569,6 +569,11 @@ Build all of this in one collection, `HairShapes`.
   "Band", colour=(0.08, 0.02, 0.04), ribs=0)` for a smooth band in a different colour.
   In Blender 5.3 a material's display colour alone can leave the shader white in a render.
   The helper sets both colours. Passing your own material uses it unchanged.
+  Pass `parent=head` (1.2.93): the tie follows the head and sits beside its hair in the Outliner.
+  Without it the tie joins the active collection. On hair15 that was the reference mesh's collection.
+  From 1.2.93 a tie is built as mesh data, so the selection and the active object stay as they are.
+  Before, it ran Blender's Add Torus. With a mesh in Edit Mode that added the torus to the mesh being
+  edited, then renamed and turned that object.
 - `hs.strip(name, root_points, tip_points, rows)`: a mesh sheet with its root edge creased.
   - It suits flat sections that lie on the head, where a round tube would stand too far off it; you
     can also sculpt it further.
@@ -872,6 +877,11 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   Deleting a group (Delete Group, X in the Outliner) takes its section and strands along with its
   meshes (before 1.2.30 they stayed behind, empty), so a group drawn again under the same name gets
   the same names for its hair. From code: `S.delete(["Back", "Side"])` (1.2.92), outside `S.batch()`.
+  Each group has a collection of its own name under the project's, holding its live walls and its
+  converted mesh. Before 1.2.93 a group made from code left both loose in the project's collection,
+  beside an empty collection for the group once a panel operator ran. They now land in the group's
+  collection, and ones left loose by an older version move in at the next change to the project.
+  A group collection that already holds objects is left as it is.
 - Its project lives in the .blend (a text block) and saves as `.hairmesh` (File > Export), the
   format HairMesh and the original app read. The separate HairMesh add-on must be off: with it on,
   Hair Shapes stays off (their operators share names), and the sidebar says so.

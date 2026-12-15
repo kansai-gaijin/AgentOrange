@@ -173,6 +173,33 @@ def test_group(head, tie):
         raise AssertionError("Deleted a group that is gone")
 
 
+def test_collections():
+    """A group made from code has its own collection, with its live walls and its converted mesh in it."""
+    root, project = shapes._current()
+    ops_groups = shapes._mods()[1]('blender.ops_groups')
+    root_col = ops_groups.root_collection(bpy.context, root)
+    gid = next(i for i, it in project.items.items() if it.type == 'group' and it.name == "Tail")
+    col = ops_groups.collection_of(root_col, gid)
+    assert col is not None and col is not root_col and col.name == "Tail"
+    mine = [o for o in bpy.data.objects if o.get('hairmesh_root') == root.name and o.get('hairmesh_group_id') == gid]
+    assert sorted(o.get('hairmesh_type') for o in mine) == ['live', 'mesh']
+    assert all(o.users_collection == (col,) for o in mine)
+    # Objects left in the project's collection beside an empty group collection move in at the next change.
+    for o in mine:
+        col.objects.unlink(o)
+        root_col.objects.link(o)
+    later = shapes.group("Later")
+    assert all(o.users_collection == (col,) for o in mine)
+    # A collection that holds objects is left alone: a mesh the user moved out stays where they put it.
+    mesh = next(o for o in mine if o.get('hairmesh_type') == 'mesh')
+    col.objects.unlink(mesh)
+    root_col.objects.link(mesh)
+    shapes.delete(later)
+    assert mesh.users_collection == (root_col,) and ops_groups.collection_of(root_col, later) is None
+    root_col.objects.unlink(mesh)
+    col.objects.link(mesh)
+
+
 def test_operator(head, tie):
     """Curves to Hair Shapes > Root End > Hangs From Tie, as the dialog runs it."""
     flow = shapes._mods()[1]('blender.flow')
@@ -200,5 +227,6 @@ if __name__ == "__main__":
     test_lines(tie_object)
     test_through(head_object, tie_object)
     test_group(head_object, tie_object)
+    test_collections()
     test_operator(head_object, tie_object)
     print("Tie checks passed")
