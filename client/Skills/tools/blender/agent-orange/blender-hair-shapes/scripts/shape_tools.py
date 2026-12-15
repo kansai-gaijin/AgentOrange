@@ -232,7 +232,9 @@ def flow_lines(mesh, faces=None, **kw):
     lengths_cm, covered, texture, faces, why). faces: polygon indices or a vertex group name; box=((x,y,z),(x,y,z))
     world corners; selected=True its selected faces; outside=True only faces turned away from head= (sheets, not
     locks); spacing (0.008), step (0.002), texture (True), groove (0.5), smooth (4), max_turn (60 degrees),
-    min_length (0.01), anchor_gap (0.01), max_lines (300). Draws nothing and needs no project."""
+    min_length (0.01), anchor_gap (0.01), max_lines (300). keep_all=True skips resampling. With Hair Only,
+    hair_samples=[face_index, ...] adds colours within color_tolerance (0.1 per channel) to the streak mask.
+    include_streaks=False uses just the sampled colours. Draws nothing and needs no project."""
     _pkg, get = _mods()
     return get("blender.flow").trace(mesh, faces, **kw)
 

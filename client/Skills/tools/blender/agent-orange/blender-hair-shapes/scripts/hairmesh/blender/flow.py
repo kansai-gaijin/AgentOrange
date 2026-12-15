@@ -14,9 +14,10 @@ import math
 
 import bpy
 import numpy as np
-from bpy.props import BoolProperty, FloatProperty, IntProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
 
 from ..core import flowfield as FF
 
@@ -58,6 +59,7 @@ def image_tensor(img, sigma=3.0):
 
 
 def _mesh_arrays(ob):
+    from .pick import reference_matrix
     dg = bpy.context.evaluated_depsgraph_get()
     ev = ob.evaluated_get(dg)
     me = ev.to_mesh()
@@ -83,9 +85,11 @@ def _mesh_arrays(ob):
         me.polygons.foreach_get('select', ps)
     finally:
         ev.to_mesh_clear()
-    M = np.array(ob.matrix_world)
+    # As with Project On Reference, a hidden static sculpt may not have an evaluated transform.
+    world = reference_matrix(ob)
+    M = np.array(world)
     P = co.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
-    Nm = np.array(ob.matrix_world.inverted().transposed().to_3x3())
+    Nm = np.array(world.inverted_safe().transposed().to_3x3())
     N = vn.reshape(-1, 3) @ Nm.T
     N /= np.maximum(np.linalg.norm(N, axis=1), 1e-12)[:, None]
     return P, N, tv.reshape(-1, 3), tl.reshape(-1, 3), tp, uv, ps
@@ -210,16 +214,48 @@ def hair_mask(mesh, P, T, TL, UV, img):
     return _HAIR[key]
 
 
+def _colour_faces(img, UV, TL, TP, samples, tolerance):
+    """Include triangle centres close to any picked face's base colour, even where there are no bright streaks.
+    Sample either side of a UV seam independently. Use the median on a polygon split into several triangles."""
+    if not 0 <= tolerance <= 1:
+        raise ValueError("Colour Tolerance must be between 0 and 1")
+    if not samples or any(i < 0 or not np.any(TP == i) for i in samples):
+        raise ValueError("Pick a hair face on the reference to sample its colour")
+    w, h = img.size
+    pixels = np.empty(w * h * img.channels, np.float32)
+    img.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(h, w, -1)
+    uv = (UV[TL].mean(axis=1) % 1.0) * (w, h)
+    x, y = uv.astype(np.int64).T
+    rgb = pixels[y, x, :min(3, img.channels)]
+    match = np.zeros(len(TP), bool)
+    for index in samples:
+        swatch = np.median(rgb[TP == index], axis=0)
+        match |= (np.abs(rgb - swatch) <= tolerance).all(axis=1)
+    return match
+
+
+def _distances(points, samples):
+    """Nearest trace sample for each surface probe, without allocating a probes x steps x 3 array."""
+    tree = KDTree(len(points))
+    for i, p in enumerate(points):
+        tree.insert(p, i)
+    tree.balance()
+    return np.fromiter((tree.find(q)[2] for q in samples), float, count=len(samples))
+
+
 def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=None, hair_only=True, spacing=0.008,
           step=0.002, texture=True, groove=0.5, smooth=4, max_turn=60.0, max_lines=300, min_length=0.01,
-          anchor_gap=0.01, seed=0):
+          anchor_gap=0.01, seed=0, keep_all=False, hair_samples=None, color_tolerance=0.1, include_streaks=True):
     """Lines along the hair of `mesh`, in world space, and a report.
     faces: polygon indices of the region (or a vertex group name: its faces); box: ((x,y,z), (x,y,z)) world corners, faces
     whose centre lies inside; selected: the mesh's selected faces; none of these: the whole mesh. outside: only faces
     that face away from `head` (the outside of a sheet; leave it off for a lock, which needs every side).
     spacing: how far apart the lines lie; step: the tracing step; texture: read the colour map's painted streaks;
     groove: the weight of the sculpted grooves (0 off); max_turn: degrees one step may turn before a line stops;
-    min_length: shorter lines are left out; anchor_gap: the lines' points, about this far apart.
+    min_length: shorter lines are left out; anchor_gap: the lines' points, about this far apart. keep_all: retain
+    every integration step instead. With Hair Only, hair_samples (polygon indices) includes colours picked on the
+    reference within color_tolerance per channel. Set include_streaks=False to use those colours alone.
     Returns (lines, info): lines a list of lists of world Vectors (unordered ends: Curves to Hair Shapes or
     flow_group() set the roots), info a dict: lines, lengths_cm, covered (share of the region within spacing of a
     line), texture (image name or None), faces, why (set when there are no lines)."""
@@ -227,7 +263,12 @@ def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=Non
     if mesh is None or mesh.type != 'MESH':
         info["why"] = "not a mesh"
         return [], info
+    if spacing <= 0 or step <= 0 or (not keep_all and anchor_gap <= 0):
+        raise ValueError("Spacing, Step and Point Spacing must be positive")
     P, N, T, TL, TP, UV, PS = _mesh_arrays(mesh)
+    if not len(T):
+        info["why"] = "the mesh has no faces"
+        return [], info
     keep = np.ones(len(T), bool)
     if isinstance(faces, str):
         vg = mesh.vertex_groups.get(faces)
@@ -253,9 +294,19 @@ def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=Non
     img = base_image(mesh) if (texture or hair_only) and UV is not None else None
     if img is not None and img.size[0] == 0:
         img = None
+    if hair_only and (hair_samples is not None or not include_streaks) and img is None:
+        info["why"] = "sampling a hair colour needs UVs and a base colour image"
+        return [], info
     if hair_only and img is not None:
-        hm = hair_mask(mesh, P, T, TL, UV, img)
-        keep &= hm[T].all(1)
+        mask = np.zeros(len(T), bool)
+        if hair_samples is not None or not include_streaks:
+            samples = [] if hair_samples is None else list(hair_samples)
+            mask |= _colour_faces(img, UV, TL, TP, samples, color_tolerance)
+            info["sampled_faces"] = int(np.count_nonzero(mask & keep))
+        if include_streaks:
+            hm = hair_mask(mesh, P, T, TL, UV, img)
+            mask |= hm[T].all(1)
+        keep &= mask
         info["hair_only"] = True
     if outside:
         if head is None:
@@ -284,7 +335,9 @@ def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=Non
     _S, area = _sample(P, T, 1, rng)
     count = int(min(40000, max(2000, area / (spacing / 3) ** 2)))
     S, _a = _sample(P, T, count, rng)
+    probes = S.tolist()
     dist = np.full(len(S), np.inf)
+    covered = np.zeros(len(S), bool)
     lines, why_stop = [], ""
     order_first = int(np.argmin(S[:, 2]))                           # the lowest point: a hanging tip
     max_len = 2.0
@@ -300,20 +353,19 @@ def trace(mesh, faces=None, *, box=None, selected=False, outside=False, head=Non
         fw = fld.trace(loc, a, step, math.radians(max_turn), max_len)
         bw = fld.trace(loc, -a, step, math.radians(max_turn), max_len)
         pts = bw[::-1] + fw[1:]
-        L = np.array([tuple(p) for p in pts])
-        for k in range(0, len(S), 8192):
-            chunk = S[k:k + 8192]
-            dd = np.sqrt(((chunk[:, None, :] - L[None, :, :]) ** 2).sum(2)).min(1)
-            dist[k:k + 8192] = np.minimum(dist[k:k + 8192], dd)
+        dd = _distances(pts, probes)
+        np.minimum(dist, dd, out=dist)
         dist[i] = 0
-        length = float(np.linalg.norm(np.diff(L, axis=0), axis=1).sum()) if len(L) > 1 else 0.0
-        if length >= min_length:
-            lines.append(_resample(pts, anchor_gap))
+        length = sum((q - p).length for p, q in zip(pts, pts[1:]))
+        if length > 0 and length >= min_length:
+            lines.append(pts if keep_all else _resample(pts, anchor_gap))
+            # Rejected seeds can stop reseeding but must never count towards coverage.
+            covered |= dd < spacing
             info["lengths_cm"].append(round(length * 100, 1))
     else:
         why_stop = f"stopped at max_lines={max_lines}"
     info["lines"] = len(lines)
-    info["covered"] = round(float((dist < spacing).mean()), 3)
+    info["covered"] = round(float(covered.mean()), 3)
     if why_stop:
         info["note"] = why_stop
     if not lines:
@@ -383,6 +435,13 @@ class HAIRMESH_OT_flow_curves(bpy.types.Operator):
                           description="Only the faces that face away from the project's head: the outside of a sheet of hair, not its underside (off for a lock: it needs every side)")
     hair_only: BoolProperty(name='Hair Only', default=True,
                             description="Leave out what the colour map shows as skin: no painted streaks there (a face, a bust)")
+    mask_source: EnumProperty(name='Identify Hair', items=(
+        ('STREAKS', 'Painted Streaks', 'Find hair by the contrast of streaks in its colour map'),
+        ('BOTH', 'Streaks + Active Colour', 'Also include the colour of the last active face, for low-contrast locks'),
+        ('COLOR', 'Active Colour', 'Use only the colour picked on the last active face in Edit Mode')),
+        default='STREAKS')
+    color_tolerance: FloatProperty(name='Colour Tolerance', default=0.1, min=0., max=1.,
+                                   description='How far a colour can be from the sampled face in each image channel')
     texture: BoolProperty(name='Painted Streaks', default=True,
                           description="Read the way the hair runs from the strokes painted in the mesh's colour map")
     groove: FloatProperty(name='Sculpted Grooves', default=0.5, min=0.0, max=4.0,
@@ -393,6 +452,8 @@ class HAIRMESH_OT_flow_curves(bpy.types.Operator):
     min_length: FloatProperty(name='Shortest Line', default=0.01, min=0.0, max=0.5, subtype='DISTANCE', unit='LENGTH')
     anchor_gap: FloatProperty(name='Point Spacing', default=0.01, min=0.001, max=0.1, subtype='DISTANCE', unit='LENGTH',
                               description='The lines get a point about this far apart')
+    keep_all: BoolProperty(name='Keep All', default=False,
+                           description='Keep every traced step as a point and ignore Point Spacing')
     max_lines: IntProperty(name='Most Lines', default=300, min=1, max=5000)
 
     @classmethod
@@ -403,25 +464,58 @@ class HAIRMESH_OT_flow_curves(bpy.types.Operator):
             return False
         return True
 
+    def invoke(self, context, event):
+        # A mask that found no locks has no Adjust Last Operation panel.
+        return context.window_manager.invoke_props_dialog(self, width=360)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.use_property_split = True
+        layout.prop(self, 'outside')
+        layout.prop(self, 'hair_only')
+        if self.hair_only:
+            layout.prop(self, 'mask_source')
+            if self.mask_source != 'STREAKS':
+                layout.prop(self, 'color_tolerance')
+        layout.separator()
+        for key in ('texture', 'groove', 'smooth', 'max_turn', 'spacing', 'step', 'min_length', 'keep_all'):
+            layout.prop(self, key)
+        if not self.keep_all:
+            layout.prop(self, 'anchor_gap')
+        layout.prop(self, 'max_lines')
+
     def execute(self, context):
         ob = context.active_object
         selected = False
         if ob.mode == 'EDIT':
             ob.update_from_editmode()
             selected = any(p.select for p in ob.data.polygons)
-            bpy.ops.object.mode_set(mode='OBJECT')
         head = _project_head(context) if self.outside else None
         if self.outside and head is None:
             self.report({'WARNING'}, "Outside Only needs a Hair Shapes project with a head")
             return {'CANCELLED'}
-        lines, info = trace(ob, selected=selected, outside=self.outside, head=head, hair_only=self.hair_only,
-                            spacing=self.spacing,
-                            step=self.step, texture=self.texture, groove=self.groove, smooth=self.smooth,
-                            max_turn=self.max_turn, max_lines=self.max_lines, min_length=self.min_length,
-                            anchor_gap=self.anchor_gap)
+        samples = None
+        if self.hair_only and self.mask_source != 'STREAKS':
+            index = ob.data.polygons.active
+            if index < 0:
+                self.report({'WARNING'}, "Make a hair face active in Edit Mode to sample its colour")
+                return {'CANCELLED'}
+            samples = [index]
+        try:
+            lines, info = trace(ob, selected=selected, outside=self.outside, head=head, hair_only=self.hair_only,
+                                hair_samples=samples, color_tolerance=self.color_tolerance,
+                                include_streaks=self.mask_source != 'COLOR', keep_all=self.keep_all,
+                                spacing=self.spacing, step=self.step, texture=self.texture, groove=self.groove,
+                                smooth=self.smooth, max_turn=self.max_turn, max_lines=self.max_lines,
+                                min_length=self.min_length, anchor_gap=self.anchor_gap)
+        except ValueError as e:
+            self.report({'WARNING'}, str(e))
+            return {'CANCELLED'}
         if not lines:
             self.report({'WARNING'}, f'No lines: {info["why"]}')
             return {'CANCELLED'}
+        if ob.mode == 'EDIT':
+            bpy.ops.object.mode_set(mode='OBJECT')
         cob = curve_object(lines, f'{ob.name} Flow', context.collection)
         for o in context.selected_objects:
             o.select_set(False)

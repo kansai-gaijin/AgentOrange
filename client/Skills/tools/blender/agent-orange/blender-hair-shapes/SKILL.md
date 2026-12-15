@@ -255,6 +255,15 @@ ornaments):
   - **Hair Only** (on) leaves out skin. On the hair2 bust it removed the whole face and bust and kept
     every lock: skin has no painted streaks. Bright bands along the edges of the colour map's UV islands,
     and patches under 3 cm² (painted lashes, a lip line), go too. A mesh of hair alone is kept whole.
+  - Dark or flat paint can hide an entire sculpted lock from Hair Only. In Edit Mode make a face
+    inside the lock active. Return to Object Mode for the full mesh, run Hair Flow Curves and set
+    **Identify Hair** to **Streaks + Active Colour** in the dialog (1.2.83).
+    **Active Colour** alone also excludes distracting painted detail on the face. Colour Tolerance
+    compares each base image channel separately. From code pass `hair_samples=[face_index, ...]`
+    from reference ray hits and optionally `color_tolerance=0.08, include_streaks=False`. This picks
+    the region. Painted Streaks and Sculpted Grooves still control the direction independently.
+  - Use **Keep All** (`keep_all=True`) to keep a point at every tracing step, including tight turns.
+    Point Spacing then has no effect. Coverage counts only traces that reach Shortest Line.
   - Lines start at the region's lowest point (the tip of the longest lock), then always at the spot
     farthest from every line so far. A line stops where it leaves the region, turns more than Max Turn,
     or circles (a bun's coil). A box that cuts across a lock ends its lines at the box: take the whole
