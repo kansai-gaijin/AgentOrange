@@ -125,6 +125,47 @@ def test_sparse_exit(head, tie):
             assert math.hypot(v.x, math.hypot(v.y, v.z) - .012) > .003
 
 
+def test_join(head, tie):
+    """Hair reaches a vertical lock from the side. Ease into its direction without moving the trace."""
+    start = TIE_CENTRE + Vector((.022, .045, -.021))
+    line = [start + Vector((0., 0., -.012 * i)) for i in range(8)]
+    new = shapes.through_tie([line], tie, head)[0]
+    assert new[-len(line):] == line and on_head(head, new[0])
+    k = next(i for i, p in enumerate(new) if (p - TIE_CENTRE).length < 1e-6)
+    way = new[k:len(new) - len(line) + 1]
+    assert (way[1] - way[0]).normalized().x > .97
+    assert max((q - p).length for p, q in zip(way, way[1:])) < .0031
+    turns = [math.degrees((b - a).angle(c - b)) for a, b, c in zip(way, way[1:], way[2:] + line[1:2])]
+    assert turns[-1] < 15 and max(turns[-8:]) < 23, turns
+    assert sum((b - a).length for a, b in zip(way, way[1:])) < 1.35 * (start - TIE_CENTRE).length
+
+    # The straight approach clears the underside of a ledge. The rounded one would hit it.
+    oc = shapes._mods()[1]('blender.ops_curves')
+    me = bpy.data.meshes.new("Ledge")
+    me.from_pydata([(-.1, -.1, .008), (-.1, .1, .008), (.1, .1, .008), (.1, -.1, .008)], [], [(0, 1, 2, 3)])
+    ledge = bpy.data.objects.new("Ledge", me)
+    bpy.context.scene.collection.objects.link(ledge)
+    bpy.context.view_layer.update()
+    args = (Vector(), Vector((.07, 0., 0.)), Vector((1., 0., 0.)), .01, .003)
+    tangent = Vector((0., 0., -.02))
+    assert max(p.z for p in oc._way(*args, tangent=tangent)) > .008
+    assert oc._way(*args, ledge, tangent=tangent) == oc._way(*args, ledge)
+
+
+def test_cross_section(head, tie):
+    """Two samplings of the same slanted lock must pass the opening in the same places."""
+    def opening(step):
+        lines = [[TIE_CENTRE + Vector((.022, .01 + .01 * i / 15, -.021 - step * j))
+                  for j in range(round(.084 / step) + 1)] for i in range(16)]
+        paths = shapes.through_tie(lines, tie, head)
+        assert all(path[-len(line):] == line for line, path in zip(lines, paths))
+        return [next(p for p in path if abs(p.x - TIE_CENTRE.x) < 1e-6) for path in paths]
+
+    coarse, fine = opening(.012), opening(.003)
+    assert max((a - b).length for a, b in zip(coarse, coarse[1:])) < .001
+    assert max((a - b).length for a, b in zip(coarse, fine)) < 1e-6
+
+
 def test_round_head(head, tie):
     """A lock that shows only low on the head's side: its way from the tie goes round the head, not through it."""
     start = Vector((0., 0., 1.39))                                  # under the head; the straight way there crosses it
@@ -388,6 +429,8 @@ if __name__ == "__main__":
     test_lines(tie_object)
     test_through(head_object, tie_object)
     test_sparse_exit(head_object, tie_object)
+    test_join(head_object, tie_object)
+    test_cross_section(head_object, tie_object)
     test_round_head(head_object, tie_object)
     test_group(head_object, tie_object)
     test_collections()

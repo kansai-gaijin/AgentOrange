@@ -436,9 +436,10 @@ TIE_CLEAR = 0.005                                                   # how far of
 TIE_TAUT = 12                                                       # rounds that draw that way taut over the head
 
 
-def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR):
+def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR, tangent=None):
     """the points after p on the way to q, q among them, at most `step` apart: out of p along `a` at first, turning
-    for q within twice `leave` (hair comes out of an elastic along its hole, not through its band), then straight.
+    for q within twice `leave` (hair comes out of an elastic along its hole, not through its band). A free span
+    turns into the first segment of the traced lock as it arrives.
     Where `head` is in the way the points slide over it `clearance` off the skin, and the way is drawn taut, as hair
     lies from a pigtail's elastic down the side of the head to where its lock shows. Each step is lifted from just
     under the skin, never from deep inside, so a mouth bag or a body below the neck can't catch it. None when no way
@@ -482,7 +483,7 @@ def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR):
         if slow > 8 or moved < 1e-9:
             return None
         run += moved
-        if run <= 2 * leave:
+        if run <= 2 * leave + step * 1e-4:
             held = len(pts) + 1                                     # the turn out of the tie stays as it is
         pts.append(nxt)
         cur = nxt
@@ -495,6 +496,30 @@ def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR):
             for k in range(max(held, 1), len(pts) - 1):
                 pts[k] = lift(pts[k] * 0.5 + (pts[k - 1] + pts[k + 1]) * 0.25)[0]
     path = [p] + pts
+    if not touched and tangent is not None and tangent.length > DUP and leave > DUP:
+        # Keep the turn at the cord. Ease only the last few radii of the free approach.
+        # A cubic with its first handle on the chord and its last along the trace preserves
+        # both endpoints. Leave a taut route, a reversal or a bend into the skin alone.
+        first = max(held, len(path) - 1 - math.ceil(5 * leave / step))
+        start = path[first]
+        chord = q - start
+        direction = tangent.normalized()
+        cosine = chord.normalized().dot(direction)
+        # Neighbouring lines can start at different distances. Fade the correction out
+        # as the free span shortens or the trace doubles back, to avoid a step in the wall.
+        strength = min(1., (q - p).length / leave - 2.5, chord.length / step - 3., 1. + 3. * cosine)
+        if strength > 0. and cosine < .9999:
+            handle = direction * (chord.length * (1. + .35 * (1. - cosine)))
+            samples = 3 * (len(path) - 1 - first)
+            arc = []
+            for i in range(1, samples):
+                t = i / samples
+                x = start + chord * t + (chord - handle) * (strength * t * t * (1. - t))
+                if lift(x)[1] is not None:
+                    break
+                arc.append(x)
+            else:
+                path[first + 1:-1] = arc
     at = [0.0]
     for x, y in zip(path, path[1:]):
         at.append(at[-1] + (y - x).length)
@@ -532,7 +557,28 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
     if not kept:
         return []
     far = max((l[0] - c).length for l in kept)
-    X = [next((p for p in l if (p - c).length >= far - 1e-9), l[-1]) - c for l in kept]
+
+    def at_opening(line):
+        # Measure the whole cross-section at one radius. Taking the next sampled
+        # point can put two neighbours a full stroke interval apart in the tie.
+        v = line[0] - c
+        if v.length >= far:
+            return v
+        for point in line[1:]:
+            w = point - c
+            if w.length >= far:
+                d = w - v
+                if d.length_squared < 1e-18:
+                    return w
+                # Exit of the segment v + t*d from the sphere centred on the tie.
+                dot = v.dot(d)
+                disc = dot * dot + d.length_squared * (far * far - v.length_squared)
+                t = (math.sqrt(max(0., disc)) - dot) / d.length_squared
+                return v.lerp(w, min(1., max(0., t)))
+            v = w
+        return v
+
+    X = [at_opening(l) for l in kept]
     u = sum(X, Vector())
     u = u.normalized() if u.length > 1e-9 else a.copy()
     E = [x - u * x.dot(u) for x in X]
@@ -560,7 +606,8 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
             # A sparse stroke can step past the whole turn or go straight through the band.
             # Resolve the turn at the scale of the opening. Keep the traced points beyond it.
             step = min(step, max(0.0005, leave / 3), 0.005)
-            new += _way(inside, l[0], a, leave, step, head, clearance) or span(inside, l[0], step)
+            tangent = l[1] - l[0] if len(l) > 1 else None
+            new += _way(inside, l[0], a, leave, step, head, clearance, tangent) or span(inside, l[0], step)
         out.append(new + l[1:])
     return out
 

@@ -379,6 +379,18 @@ ornaments):
       sized to the opening. This keeps a lock that drops beside the cord from cutting through it.
       The traced points beyond the opening stay in place. Check the exit from the side as well as
       from the front.
+    - **A hard corner where the hanging lock first shows** (1.2.105). A trace can start on the
+      far side of the tail and head straight down. The route from the elastic used to meet it
+      from the side. Inspect the outside of the tail in profile. Through Tie now rounds the
+      approach into the first traced segment where there is room. It keeps the turn through the
+      opening and every point of the trace outside it. A route drawn taut over skin stays put,
+      as does a straight span where the rounded approach would run into the head. To update
+      an existing trace, use Through Tie again on the original lines and reconvert that lock.
+    - If a row bunches up in the elastic, compare the spacing of its neighbours through
+      the opening. A cross-section taken at the next sample on each line could skip ahead
+      by an entire stroke interval on one side. Since 1.2.105 the opening uses the point
+      where each segment crosses the same radius from the tie. Sparse and dense samples
+      of the same straight lock now pass through the same places.
     - Count the strands before growing a traced pigtail. Its locks have many lines, and every wall
       segment is a column of guides that Density doubles. Hanging Lock's Density 3 gave one lock of
       25 lines (two segments a wall) 14,400 strands in the viewport at the 10 % share, and a

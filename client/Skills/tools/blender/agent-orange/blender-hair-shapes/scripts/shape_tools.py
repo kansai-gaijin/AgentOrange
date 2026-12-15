@@ -310,7 +310,7 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005):
     starts where it comes out of the elastic, in mid-air, and hair grows only from the cap. The lines keep their
     places round the lock, scaled to fill `fill` of the opening, so neighbours don't cross and no two roots coincide.
     From the opening each line leaves along the hole, then goes to its first point round the head, `clearance` off
-    the skin: a lock that shows only below the ear no longer runs through the skull to get there. The head is the
+    the skin. Where there is room, it bends to meet the direction of the first traced segment. The head is the
     project's, or the one in Hair from Shapes' Head field when the project was made with attach_head=False.
     `tie`: the elastic, its hole along its local Z (hair_shapes.tie() makes one; an Empty's display size is its
     opening). Give the lines in order across for walls, as for curve(). Returns the new lines."""
