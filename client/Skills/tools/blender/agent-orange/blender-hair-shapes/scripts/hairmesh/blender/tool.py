@@ -2654,7 +2654,9 @@ def menu_items(context):
         items += [('sep',), c['convert'], c['confirm'], c['cancel'], c['live'], c['baked']]
     else:                                                           # (no project in the scene: dimmed, never gone; their tooltips say why)
         items += [('sep',), *(dim_op(act(k), False) for k in ('convert', 'confirm', 'cancel_conv', 'view_live', 'view_baked'))]
-    items += [('sep',), ('op', 'hairmesh.curves_to_shapes', 'Curves to Hair Shapes', 'CURVE_DATA', {})]   # (1.2.39; dimmed without curve objects selected)
+    items += [('sep',), ('op', 'hairmesh.curves_to_shapes', 'Curves to Hair Shapes', 'CURVE_DATA', {}),   # (1.2.39; dimmed without curve objects selected)
+              ('op', 'hairmesh.rest_on_body', 'Rest On Body', 'MOD_SHRINKWRAP', {}),   # (1.2.95: the selected curves and groups)
+              ('op', 'hairmesh.collision_proxy', 'Make Collision Proxy', 'MESH_CYLINDER', {})]   # (1.2.95: a body for a cut bust)
     items += [('sep',), ('op', 'hairmesh.hide_selected', 'Hide Selected', 'HIDE_ON', {}), ('op', 'hairmesh.hide_unselected', 'Hide Unselected', 'HIDE_ON', {}),
               ('op', 'hairmesh.reveal_hidden', 'Reveal Hidden', 'HIDE_OFF', {}), ('sep',), MENU_OP, OUTLINER_OP]
     return items

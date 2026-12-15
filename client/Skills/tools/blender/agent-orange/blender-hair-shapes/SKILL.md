@@ -343,6 +343,54 @@ ornaments):
       that made 10 million points, and a 4 GB card stopped drawing (offscreen pictures came back
       black until Blender was restarted). With `density=0` and 40 points a strand the same pigtail
       shows 10,600 strands and 0.4 million points, and still reads full.
+  - **Hair that runs into a shoulder** (1.2.95: **Rest On Body**). A lock traced off a reference with
+    lower or narrower shoulders ends inside this head's, and long hair drawn straight down goes
+    through them. Keep Out Of Head can only press such strands against the skin where they went in,
+    which crumples them. Lay the shapes on the body instead, then convert:
+    `S.rest(["Tail L 1", "Tail L 2", ...])`. By hand: select the curves or their groups, then
+    Object > Hair Shapes > **Rest On Body**.
+    - Each curve is followed from its root, like a strand let down. Where it meets the skin it runs on
+      along it, 5 mm off (`clearance=`), the way its own end leads, else downhill, and it stays as
+      long as it was. Past the body it hangs on as drawn. A root, and hair that lies on the head from
+      its root, stays where it is. Laid a second time, nothing moves.
+    - Give every group of one lock of hair in ONE call (all the groups of a pigtail). The curves pile
+      up where they lie, as a rope let down on a table: the side it turns towards ends up on top. A
+      curve lands on the curves that pass under it, higher by `stack` (0.6) of how far apart the two
+      came down. `stack=0` lays every curve on the skin, a sheet. Lifting the curves that landed
+      behind instead left them on a shelf in mid-air, 6 cm over the shoulder.
+    - Rest after rooting through a tie: `flow_group(tie=)` first, then `S.rest`. A short tip line
+      that starts at the shoulder has no way down to it until it has its way from the tie.
+    - Hair sags only onto skin that faces up. Off the end of a shoulder it hangs down; it doesn't
+      cling round to the underside.
+    - **A cut bust needs a body under it: Make Collision Proxy** (1.2.95). A bust ends under the
+      shoulders, and hair that hangs past the end of one turns in under it, where the upper arm and
+      the chest would be. On hair15 (a bust 28 cm across) the tips of 2 of a pigtail's 18 locks did,
+      and `report()` counted 775 of their strands as inside the head, up to 51 mm deep.
+      `proxy = S.collision_proxy()` (Object > Hair Shapes > **Make Collision Proxy**) makes the
+      stand-in, then `S.rest(groups, body=proxy)` (by hand: its name in the **Body** field). On
+      hair15, with a proxy made by hand the same way: 44 of 161 curves moved, nothing above the jaw,
+      a second call moved none, and `report()` found 0 strands inside in all 18 locks. The tool's
+      own proxy would have moved 3 more curves. Hair that reaches the shoulder lies on it; hair past
+      its end hangs straight down beside the body, to its full length.
+    - The proxy is a copy of the head, a mesh of its own, so the head is not changed. Its seams are
+      welded, faces within 5 degrees of each other are made one (`angle=`, Simplify; Decimate's
+      Planar), and its open bottom edge is continued straight down to the floor (`floor=`, world Z).
+      The same by hand: duplicate the head, Decimate as low as the silhouette allows, apply, extrude
+      the bottom edge, scale it flat in Z and move it to the floor. It is shown as wire and left out
+      of renders. It is an ordinary mesh: widen it for the arms or give it a chest, and hair rests on
+      what it is then. It can stay hidden or disabled in the viewport; Rest On Body still reads it.
+    - Simplify by the size of the faces. hair15's head (23,860 triangles) came to 6,578 faces at 5
+      degrees with the skin within 0.8 mm, and to 2,595 faces at 10 degrees within 1.8 mm, in 0.2 s.
+      A coarse bust with 2 cm faces stayed within 1.5 mm at 5 degrees but moved 5.9 mm at 10. Hair
+      lies 5 mm off the proxy, so keep it within a millimetre or two of the skin.
+    - Weld before decimating by hand. hair15's head has 254 doubled vertices along its seams, and a
+      proxy decimated without welding opened into 10 cracks along them. Rest On Body counts vertices
+      that coincide as one and plugs every opening 3 cm deep behind the skin, so hair rested on that
+      proxy as well; the tool's own proxy has one open edge, the ring on the floor.
+    - `body=` takes any mesh. When the hair will sit on a full body, rest it on that body.
+    - A curve drawn with few anchors gets one every centimetre from where it first meets the body
+      (`step=`, Anchor Step; 0 adds none), so it can follow the skin between them.
+    - It is no physics bake: where the hair hangs free it keeps the shape it was drawn in.
   - On hair2's bust (2 million faces, 4k colour map) the whole hair took about 70 s, a fringe box about
     30 s. The image and the hair mask are kept between calls on the same mesh.
   - The ideas come from vibegameengine/mesh-2-hair (MIT): streaks read from the texture's structure

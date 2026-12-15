@@ -514,6 +514,621 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
     return out
 
 
+REST_CLEAR = 0.005                                                  # how far off the skin a line that rests on the body lies
+REST_TOUCH = 0.9                                                    # nearer the skin than this share of that, a point touches it
+REST_STACK = 0.6                                                    # the share of its thickness a lock keeps where it lies on the skin
+REST_LANE = 0.01                                                    # a line lands on the lines that pass under it within this far to either side
+REST_SAG = 2.0                                                      # hair lying on skin that faces up stays on it while it is no further off than this many steps
+REST_EASE = 0.02                                                    # a turn onto the skin or off it is eased over this much of the line, either side
+REST_ROUNDS = 10                                                    # rounds of that easing
+REST_HEADING = 0.002                                                # an end this far to one side of where the line lands says which way it lies
+REST_STUCK = 3                                                      # steps in a row that get nowhere: the line ends there
+REST_REACH = 0.03                                                   # Keep Out Of Head's Reach (hair_shapes.keep_out_group): behind the skin within it,
+REST_WELD = 1e-5                                                    # that modifier lifts strands to the front. Vertices this near each other are one
+REST_STEP = 0.01                                                    # a curve gets an anchor this often from where it meets the body
+
+
+def _body(head):
+    """mesh object `head` as a body for hair to rest on, in world space: at(x) -> (height, distance, point, normal)
+    of x against the nearest skin (the height along that face's normal, negative behind it), and enters(a, d) -> the
+    point where the step d from a goes in through the skin from its front and the normal there, else None.
+    A bust is cut off under the shoulders and a head at the neck, and through such an opening a line could turn in
+    under the skin without crossing it: into the hollow of the bust, and near its edge to where Keep Out Of Head
+    lifts the strands through the shell to its front. So each opening is plugged. From its edge a wall goes in
+    behind the skin, REST_REACH deep, straight in where that leads out of the opening and along the opening where
+    it would lead into the hollow; the wall's far edge is closed to its middle. Hair that hangs past the end of a
+    shoulder goes on down beside the bust, and what turns in under it stays out of the hollow and of that
+    modifier's reach. Vertices that coincide count as one, so an unwelded seam is no opening."""
+    from mathutils.bvhtree import BVHTree
+    try:
+        ev = head.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        me = ev.to_mesh()
+    except (AttributeError, RuntimeError):                          # (no scene to evaluate it in: the mesh as it is)
+        ev, me = None, head.data
+    try:
+        me.calc_loop_triangles()
+        count = len(me.vertices)
+        co = np.empty(count * 3)
+        me.vertices.foreach_get('co', co)
+        tris = np.empty(len(me.loop_triangles) * 3, np.int32)
+        me.loop_triangles.foreach_get('vertices', tris)
+    finally:
+        if ev is not None:
+            ev.to_mesh_clear()
+    m = np.array(head.matrix_world)
+    co = co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
+    tris = tris.reshape(-1, 3).astype(np.int64)
+    if np.linalg.det(m[:3, :3]) < 0:                                # (a mirrored head: its faces still face outwards)
+        tris = tris[:, ::-1]
+    verts, faces = co, tris
+    one = np.unique(np.round(co / REST_WELD).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)
+    ends = np.stack((tris, np.roll(tris, -1, axis=1)), axis=-1).reshape(-1, 2)      # each triangle's edges, the way it runs
+    a, b = one[ends[:, 0]], one[ends[:, 1]]
+    _keys, where, uses = np.unique(np.minimum(a, b) * (int(one.max()) + 1) + np.maximum(a, b), return_inverse=True,
+                                   return_counts=True)
+    once = np.nonzero((uses[where.reshape(-1)] == 1) & (a != b))[0]
+    if len(once):
+        a, b, pa, pb = a[once], b[once], co[ends[once, 0]], co[ends[once, 1]]
+        t = tris[once // 3]
+        n = np.cross(co[t[:, 1]] - co[t[:, 0]], co[t[:, 2]] - co[t[:, 0]])
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-18)[:, None]
+        back = np.zeros((int(one.max()) + 1, 3))                    # the way in behind the skin at each vertex of an edge:
+        np.add.at(back, a, -n)                                      # the same for both edges that meet there, so the wall has no gaps
+        np.add.at(back, b, -n)
+        size = np.linalg.norm(back, axis=1)
+        ia = np.where(size[a, None] > 1e-6, back[a] / np.maximum(size[a, None], 1e-18), -n) * REST_REACH
+        ib = np.where(size[b, None] > 1e-6, back[b] / np.maximum(size[b, None], 1e-18), -n) * REST_REACH
+        k = np.arange(len(once))
+        a2, b2 = count + k, count + len(once) + k
+        near, loop = {}, {}
+        for u, v in zip(a.tolist(), b.tolist()):
+            near.setdefault(u, []).append(v)
+            near.setdefault(v, []).append(u)
+        for u in near:                                              # each opening: the edges that hang together
+            if u in loop:
+                continue
+            loop[u], todo = u, [u]
+            while todo:
+                for v in near[todo.pop()]:
+                    if v not in loop:
+                        loop[v] = u
+                        todo.append(v)
+        of = np.array([loop[u] for u in a.tolist()])
+        long = np.linalg.norm(pb - pa, axis=1)
+        for u in set(loop.values()):                                # a wall that would lead in through its opening
+            mine = of == u                                          # runs along it instead
+            middle = ((pa[mine] + pb[mine]) * 0.5 * long[mine, None]).sum(axis=0) / max(float(long[mine].sum()), 1e-18)
+            out = np.cross(pa[mine] - pb[mine], middle - pb[mine]).sum(axis=0)      # the way out of the opening
+            if np.linalg.norm(out) > 1e-12:
+                out /= np.linalg.norm(out)
+                for wall in (ia, ib):
+                    wall[mine] -= np.minimum(wall[mine] @ out, 0.0)[:, None] * out
+        qa, qb = pa + ia, pb + ib
+        long = np.linalg.norm(qb - qa, axis=1)
+        middles, caps = [], []
+        for u in set(loop.values()):
+            mine = of == u
+            middles.append(((qa[mine] + qb[mine]) * 0.5 * long[mine, None]).sum(axis=0)
+                           / max(float(long[mine].sum()), 1e-18))
+            mid = np.full(int(mine.sum()), count + 2 * len(once) + len(middles) - 1)
+            caps.append(np.stack((b2[mine], a2[mine], mid), axis=1))
+        verts = np.concatenate((co, qa, qb, np.array(middles)))
+        plug = np.concatenate([np.stack((ends[once, 1], ends[once, 0], a2), axis=1),               # (against the edge:
+                               np.stack((ends[once, 1], a2, b2), axis=1)] + caps)                 # facing out)
+        area = np.linalg.norm(np.cross(verts[plug[:, 1]] - verts[plug[:, 0]], verts[plug[:, 2]] - verts[plug[:, 0]]), axis=1)
+        faces = np.concatenate((tris, plug[area > 1e-12]))          # (a wall of no width has no side to be on)
+    tree = BVHTree.FromPolygons(verts.tolist(), faces.tolist(), all_triangles=True)
+
+    def at(x):
+        c, n, _i, far = tree.find_nearest(x)
+        if c is None:
+            return None
+        h = (x - c).dot(n)
+        if h < 0.0 and far < REST_REACH:                            # (at an edge one face can't say which side x is on:
+            for c2, n2, _i2, _far2 in tree.find_nearest_range(x, far + 1e-6):                # behind them all, or not behind)
+                h2 = (x - c2).dot(n2)
+                if h2 > h:
+                    h, c, n = h2, c2, n2
+        return h, far, c, n
+
+    def enters(a, d):
+        size = d.length
+        if size < 1e-12:
+            return None
+        way, done = d / size, 0.0
+        for _ in range(4):                                          # (out through a fold first: look on)
+            if done >= size:
+                break
+            c, n, _i, far = tree.ray_cast(a + way * done, way, size - done)
+            if c is None:
+                break
+            if n.dot(way) < 0:
+                return c, n
+            done += far + 1e-6
+        return None
+    return at, enters
+
+
+def _under(s):
+    """at()'s answer for a point behind the skin as Keep Out Of Head takes it: within reach of its nearest face and
+    mostly behind it"""
+    return s[1] < REST_REACH and s[0] < 0.0 and 0.5 * s[1] + s[0] <= 0.0
+
+
+def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK):
+    """root-first lines that run into `head` laid on its skin from where they meet it, each as long as before
+    (1.2.95). A lock traced off a reference with lower shoulders ends inside this head's, and long hair drawn straight
+    down goes through them; hair rests on the body and goes on. Keep Out Of Head can only press the strands of such
+    hair against the skin where they went in, and it crumples them.
+    Each line is laid from its root like a strand let down: a step that would go in through the skin, or end nearer
+    it than `clearance`, goes along the skin instead. Its own way as far as that runs along the skin, and for the
+    part of it that meets the skin end-on the way it was sliding, else toward where the line's own end lies seen
+    from above (the tips' curl turns hair that lands on a shoulder; the slope under it must not, or a pigtail's ends
+    curled in towards the neck would all turn out down the shoulder), else the way the lock's ends lean, else
+    downhill. Once it lies on the skin a line stays on it, as hair sags onto what is under it, until the skin falls
+    away further than REST_SAG steps (less the steeper it is, and not at all where it faces down: hair hangs off the
+    end of a shoulder, it doesn't cling round it); from there the rest of it is carried along as it was drawn, so
+    it keeps its shape past the body. The turn onto the skin and the one off it are eased over REST_EASE either
+    side, as hair bends before it lies, and the line moves up along itself by what the eased turns cut off, so it
+    stays as long as it was.
+    The lines are one lock, and a lock that lies down keeps `stack` of its thickness (0: every line on the skin, a
+    sheet), turning the way a rope does that is let down on a table: the side it turns towards ends up on top. A
+    line lands on the lines that pass under where it comes down (within REST_LANE to either side, on their way from
+    where they landed), higher than they lie by `stack` of how far apart the two came down. It is laid as if the
+    body stood that much higher, back the way the lock came, so the side of a neck it passes doesn't push it out.
+    Where nothing passes under a line it lies on the skin.
+    A root on the scalp, and hair that lies on the head from there, stays as it is: a line is followed from where
+    it first stands `clearance` clear of the skin, or first dives deeper than that under it. The opening of a cut
+    bust counts as plugged (_body()), which keeps hair out of its hollow; for hair past the end of a shoulder to
+    hang on down beside a body, rest it on a collision proxy (collision_proxy()). A line that gets nowhere for
+    REST_STUCK steps (the crease where shoulder meets neck) ends there."""
+    at, enters = head if isinstance(head, tuple) else _body(head)   # (a body read already: _body()'s answer)
+    down = Vector((0.0, 0.0, -1.0))
+    touch = REST_TOUCH * clearance
+    under = _under
+
+    def off(s, x):
+        """the way off the skin at x: its normal from under it, else straight away from its nearest point"""
+        return s[3] if under(s) or s[1] < 1e-9 else (x - s[2]) / s[1]
+
+    def level(v):
+        return Vector((v.x, v.y, 0.0))
+
+    lines = [[Vector(p) for p in l] for l in lines]
+    lean = sum((level(l[-1] - l[(3 * (len(l) - 1)) // 4]) for l in lines), Vector())    # the way the lock's ends lean
+
+    def lay(l, raised=None, since=0):
+        """line l laid on the body, from point `since` on as if the body stood `raised` higher (the hair it lies
+        on): its points, and where it first landed on the skin (the point before, the way it went on from there,
+        the way it came, that point's number), or None. Hair that only brushes past the side of a head or a neck
+        has not landed."""
+        up = [None]                                                 # the first point laid on the raised body
+
+        def skin(x, i):
+            s = at(x)
+            if up[0] is None or i < up[0]:
+                return s
+            r = at(x - raised)                                      # the body and the hair on it: under either is
+            if r is None:                                           # under, else the nearer one (under a chin the
+                return s                                            # raised body alone would leave the real one bare)
+            r = r[0], r[1], r[2] + raised, r[3]
+            return r if s is None or under(r) or not under(s) and r[1] <= s[1] else s
+
+        def into(a, d, i):
+            hit = enters(a, d)
+            if up[0] is None or i < up[0]:
+                return hit
+            r = enters(a - raised, d)
+            if r is None:
+                return hit
+            r = r[0] + raised, r[1]
+            return r if hit is None or (r[0] - a).length <= (hit[0] - a).length else hit
+
+        def near(s, sag):
+            """under the skin, or touching it; lying on it, also within `sag` over skin that faces up (hair sags
+            down onto a shoulder, never up against the underside of a chin)"""
+            return s is not None and (under(s) or s[1] < touch + sag * max(0.0, -s[3].dot(down)))
+
+        def lift(x, i, sag=0.0):
+            s = skin(x, i)
+            return s[2] + off(s, x) * clearance if near(s, sag) else x
+
+        sizes = [(q - p).length for p, q in zip(l, l[1:])]
+        new, clear, first, slide, turns, stuck, met = [l[0]], False, 0, None, [], 0, None
+        for i in range(1, len(l)):
+            d, size = l[i] - l[i - 1], sizes[i - 1]
+            x = new[-1] + d
+            if size < 1e-9:
+                new.append(x)
+                continue
+            if raised is not None and up[0] is None and clear and i >= since:
+                up[0] = i                                           # (its root, and its way along the head, on the head as it is)
+            s = skin(x, i)
+            touches = near(s, 0.0 if slide is None else REST_SAG * size)    # (lying on the skin it sags onto it)
+            if not clear:
+                if touches and not (under(s) and s[0] < -clearance):
+                    new.append(x)                                   # on the head from its root: as it is
+                    continue
+                clear, first = True, len(new)
+            hit = into(new[-1], d, i)
+            if hit is not None:
+                c, n = hit
+            elif touches:
+                c, n = s[2], off(s, x)
+            else:
+                if slide is not None:
+                    turns.append(len(new))
+                    slide = None
+                new.append(x)
+                continue
+            along = d - n * d.dot(n)
+            lack = size - along.length                              # the part of the step that met the skin end-on
+            if lack > 1e-9:
+                for to in (slide, level(l[-1] - l[i - 1]), lean, down):
+                    if to is None or to.length < REST_HEADING:
+                        continue
+                    to = to - n * to.dot(n)
+                    if to.length > 1e-6:
+                        to.normalize()
+                        along = along - to * min(along.dot(to), 0.0) + to * lack     # (the slant of a step that came
+                        break                                                       # down on the skin can't turn it back)
+            y = c + n * clearance
+            if along.length > 1e-9:
+                y = new[-1] + along.normalized() * size
+                for _ in range(3):                                  # onto the skin, and still a step long
+                    y = lift(y, i, REST_SAG * size)
+                    step = y - new[-1]
+                    if step.length < 1e-9:
+                        break
+                    y = new[-1] + step * (size / step.length)
+                y = lift(y, i, REST_SAG * size)
+            hit = into(new[-1], y - new[-1], i)                     # (over a ridge into the fold behind it: as far as the fold)
+            if hit is not None:
+                y = lift(hit[0] + hit[1] * clearance, i)
+            step = y - new[-1]
+            stuck = stuck + 1 if step.length < 0.3 * size else 0
+            if stuck >= REST_STUCK:
+                del new[len(new) - (stuck - 1):]
+                break
+            if slide is None:
+                turns.append(len(new))
+                if met is None and step.length > 1e-9 and -d.dot(n) >= 0.5 * size:
+                    met = new[-1].copy(), step.normalized(), d / size, i
+            slide = step.normalized() if step.length > 1e-9 else slide
+            new.append(y)
+        for k in turns:                                             # ease each turn onto the skin and off it
+            if k >= len(new):
+                continue
+            lo = hi = k
+            run = 0.0
+            while lo > first and run < REST_EASE:
+                run += (new[lo] - new[lo - 1]).length
+                lo -= 1
+            run = 0.0
+            while hi < len(new) - 1 and run < REST_EASE:
+                run += (new[hi + 1] - new[hi]).length
+                hi += 1
+            for _ in range(REST_ROUNDS):
+                for j in range(lo + 1, hi):
+                    new[j] = lift(new[j] * 0.5 + (new[j - 1] + new[j + 1]) * 0.25, j)
+        if turns:                                                   # an eased turn cuts its corner: the line moves up
+            path, far = new[first:], [0.0]                          # along itself, and its end goes on straight
+            for p, q in zip(path, path[1:]):
+                far.append(far[-1] + (q - p).length)
+            new, k, run = new[:first + 1], 0, 0.0
+            for size in sizes[first:first + len(path) - 1]:
+                run += size
+                while k < len(path) - 2 and far[k + 1] < run:
+                    k += 1
+                span = far[k + 1] - far[k]
+                new.append(lift(path[k].lerp(path[k + 1], (run - far[k]) / span), len(new)) if span > 1e-9
+                           else path[k + 1])
+        return new, met
+
+    laid = [lay(l) for l in lines]
+    met = [(j, m) for j, (_new, m) in enumerate(laid) if m is not None]
+    fall = sum((m[2] for _j, m in met), Vector())
+    if stack > 0.0 and len(met) > 1 and fall.length > 0.5 * len(met):   # (lines that come down every which way make no pile)
+        fall.normalize()
+        across = fall.orthogonal().normalized()
+        flat = np.array((across, fall.cross(across), -fall)).T      # a point @ flat: where it is seen along the fall, and how high
+        foot = np.array([m[0] for _j, m in met]) @ flat             # where each line came down
+        way = np.array([m[1] for _j, m in met]) @ flat[:, :2]       # and the way it went on from there
+        a, b, of = [], [], []
+        for t, (j, m) in enumerate(met):                            # the part of each that lies, piece by piece
+            path = np.array(laid[j][0][max(m[3] - 1, 0):]) @ flat
+            a.append(path[:-1])
+            b.append(path[1:])
+            of.append(np.full(len(path) - 1, t))
+        a, b, of = np.concatenate(a), np.concatenate(b), np.concatenate(of)
+        run = b - a
+        long = np.maximum((run[:, :2] ** 2).sum(axis=1), 1e-18)
+        count = len(met)
+        below = np.zeros((count, count))                            # below[t, k]: how squarely line k passes under where t came down
+        for t in range(count):
+            share = np.clip(((foot[t, :2] - a[:, :2]) * run[:, :2]).sum(axis=1) / long, 0.0, 1.0)
+            near = a + run * share[:, None]
+            far = np.linalg.norm(near[:, :2] - foot[t, :2], axis=1)
+            ok = (far < 2.0 * REST_LANE) & (np.abs(near[:, 2] - foot[t, 2]) < REST_REACH) & (of != t)
+            np.maximum.at(below[t], of[ok], np.clip(2.0 - far[ok] / REST_LANE, 0.0, 1.0))
+        apart = foot[:, None, :2] - foot[None, :, :2]               # apart[t, k]: from where k came down to where t did
+        below[(apart * way[None, :, :]).sum(axis=2) <= 0.0] = 0.0   # (k went on the other way: it is not under t)
+        both = (below > 0.0) & (below.T > 0.0)                      # (two lines that cross each other's landing: neither is the lower)
+        below[both] = 0.0
+        apart = np.linalg.norm(apart, axis=2) * stack
+        rise, most = np.zeros(count), float(apart.max())
+        for _ in range(count):                                      # each on the highest of what is under it
+            new = np.minimum((below * (rise[None, :] + apart)).max(axis=1), most)
+            if (new <= rise + 1e-6).all():
+                break
+            rise = np.maximum(rise, new)
+        for t, (j, m) in enumerate(met):
+            if rise[t] > 1e-4:                                      # (it lands that much sooner)
+                l, i, back = lines[j], m[3], 2.0 * float(rise[t])
+                while i > 1 and back > 0.0:
+                    i -= 1
+                    back -= (l[i] - l[i - 1]).length
+                laid[j] = lay(l, fall * -float(rise[t]), i - 1)
+    return [new for new, _met in laid]
+
+
+def _meets(points, body, clearance):
+    """the number of the first of world `points` (a curve from its root, finely) at which the curve runs into the
+    body, as rest_on() takes it: past its root and the hair that lies on the head from there. None: it hangs clear"""
+    at, enters = body
+    clear, touch = False, REST_TOUCH * clearance
+    for k in range(1, len(points)):
+        s = at(points[k])
+        low = s is not None and _under(s)
+        touches = low or s is not None and s[1] < touch
+        if not clear:
+            if touches and not (low and s[0] < -clearance):
+                continue
+            clear = True
+        if touches or enters(points[k - 1], points[k] - points[k - 1]) is not None:
+            return k
+    return None
+
+
+def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, step=REST_STEP):
+    """Rest On Body: Hair Shapes `curves` of project P laid on mesh object `body` where they run into it (rest_on():
+    together, as one lock that piles where it lies). A curve drawn with few anchors can't follow the skin between
+    them, so from the span before the one where it first meets the body it gets an anchor every `step` along its own
+    path (0: none added; a traced curve has them already). Service curves (a disc's ring, a crown's, a junction's)
+    and closed curves are left alone, and so is an anchor attached to something or shared with a curve not given.
+    A curve that gets nowhere on the skin loses the anchors past where it stopped. Distances in world units.
+    Returns a report: curves (taken), moved (changed), added (anchors), cut (curves that lost their end)."""
+    cs = [c for c in dict.fromkeys(curves)
+          if edit._serviceOwner(c) is None and not c.closed and len(c.anchors) >= 2]
+    info = {'curves': len(cs), 'moved': 0, 'added': 0, 'cut': 0, 'changed': []}
+    if not cs:
+        return info
+    m = root.matrix_world
+    inv = m.inverted()
+    world = lambda v: m @ Vector(coords.to_blender(v))
+    shape = _body(body)
+    CU.rebuild_dirty(P)
+    if step > 0.0:
+        for c in cs:
+            if c.dirty:                                             # (anchors put into a curve welded along it)
+                CU.rebuildCurve(P, c)
+            pts = [world(x.p) for x in c.samples]
+            k = _meets(pts, shape, clearance)
+            if k is None:
+                continue
+            for seg in range(len(c.anchors) - 2, max(c.samples[k].seg - 1, 0) - 1, -1):
+                span = [world(x.p) for x in c.samples if x.seg == seg] + [world(c.anchors[seg + 1].pos)]
+                far = [0.0]
+                for a, b in zip(span, span[1:]):
+                    far.append(far[-1] + (b - a).length)
+                count = int(math.ceil(far[-1] / step - 1e-6)) - 1
+                if far[-1] <= 1.5 * step or count < 1:
+                    continue
+                for j in range(count, 0, -1):                       # from the far end: the span keeps its number
+                    run, i = far[-1] * j / (count + 1), 0
+                    while i < len(far) - 2 and far[i + 1] < run:
+                        i += 1
+                    x = span[i].lerp(span[i + 1], (run - far[i]) / max(far[i + 1] - far[i], 1e-12))
+                    edit.insertAnchorAt(P, c, seg, V3(*coords.from_blender(*(inv @ x))))
+                    info['added'] += 1
+        CU.rebuild_dirty(P)
+    mine = {c.id for c in cs}
+    users = P.anchor_curves()
+    new = rest_on([[world(a.pos) for a in c.anchors] for c in cs], shape, clearance, stack)
+    moved, gone, done = [], [], set()
+    for c, line in zip(cs, new):
+        own = lambda a: a.att is None and all(h.id in mine for h in users.get(a.id, ()))
+        changed = False
+        for a, x in zip(c.anchors, line):
+            if a.id in done or not own(a):
+                continue
+            done.add(a.id)
+            if (world(a.pos) - x).length > 1e-7:
+                a.pos.copy(V3(*coords.from_blender(*(inv @ x))))
+                moved.append(a)
+                changed = True
+        extra = [a for a in c.anchors[len(line):] if own(a) and len(users.get(a.id, ())) == 1]
+        if extra and len(line) >= 2:
+            gone += extra
+            info['cut'] += 1
+            changed = True
+        if changed:
+            info['moved'] += 1
+            info['changed'].append(c.id)
+    if gone:
+        edit.deleteAnchors(P, gone, False)
+    if moved:
+        CU.markAnchorsDirty(P, moved)
+        P.rev += 1
+    CU.rebuild_dirty(P)
+    info['changed'] = [i for i in info['changed'] if i in P.items]
+    return info
+
+
+def rest_targets(P, sel):
+    """what Rest On Body acts on: the selected curves, and the curves inside the selected groups"""
+    out = []
+    for i in sel.items:
+        it = P.items.get(i)
+        if it is not None and it.type == 'curve':
+            out.append(it)
+        elif it is not None and it.type == 'group':
+            out += G.curvesIn(P, it)
+    return list(dict.fromkeys(out))
+
+
+REST_NEED = 'Select the curves to lay on the body, or the groups they are in (the Hair Shapes selection)'
+
+
+class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
+    """Lay the selected curves, and the curves of the selected groups, on the body where they run into it: hair that goes through a shoulder comes to rest on it and runs on along the skin, as long as it was. The curves are taken together as one lock, which piles up where it lies. A cut bust has no body under it: Make Collision Proxy gives it one to name in Body. Convert again afterwards"""
+    bl_idname = 'hairmesh.rest_on_body'
+    bl_label = 'Rest On Body'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    body: StringProperty(name='Body', default='',
+                         description="The mesh the hair rests on: a body with its shoulders, or the collision proxy made for a cut bust. Empty: the project's head, or the one in Hair from Shapes > Head")
+    clearance: FloatProperty(name='Clearance', default=REST_CLEAR, min=0.0005, max=0.05, subtype='DISTANCE', unit='LENGTH',
+                             description='How far off the skin a curve lies where it rests on it')
+    stack: FloatProperty(name='Keep Thickness', default=REST_STACK, min=0.0, max=1.0, subtype='FACTOR',
+                         description='The share of its thickness the lock keeps where it lies down: a curve lands on the curves that pass under it (0: every curve on the skin, a sheet)')
+    step: FloatProperty(name='Anchor Step', default=REST_STEP, min=0.0, max=0.05, subtype='DISTANCE', unit='LENGTH',
+                        description='From where a curve first meets the body it gets an anchor this often along its path, so it can follow the skin (0: only its own anchors move)')
+
+    @classmethod
+    def poll(cls, context):
+        if session.find_root(context) is None:
+            cls.poll_message_set(NO_PROJECT)
+            return False
+        return True
+
+    def draw(self, context):
+        lay = self.layout
+        lay.use_property_split = True
+        lay.prop_search(self, 'body', bpy.data, 'objects')
+        lay.prop(self, 'clearance')
+        lay.prop(self, 'stack')
+        lay.prop(self, 'step')
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        if P is None:
+            self.report({'WARNING'}, NO_PROJECT)
+            return {'CANCELLED'}
+        cs = rest_targets(P, sel)
+        if not cs:
+            self.report({'INFO'}, REST_NEED)
+            return {'CANCELLED'}
+        body = bpy.data.objects.get(self.body) if self.body else hair_head(context, root)
+        if body is None or body.type != 'MESH':
+            self.report({'WARNING'}, "Rest On Body needs a mesh to rest the hair on: name it in Body, or set the project's head")
+            return {'CANCELLED'}
+        info = rest_curves(root, P, cs, body, self.clearance, self.stack, self.step)
+        if not info['moved']:
+            self.report({'INFO'}, f'No selected curve runs into {body.name}')
+            return {'CANCELLED'}
+        msg = f"{info['moved']} of {info['curves']} curve{'s' if info['curves'] != 1 else ''} laid on {body.name}"
+        if info['added']:
+            msg += f" ({info['added']} anchor{'s' if info['added'] != 1 else ''} added)"
+        if info['cut']:
+            msg += f" ({info['cut']} ended where the skin held {'them' if info['cut'] != 1 else 'it'})"
+        sel = sel.prune(P)
+        return select.commit(context, root, P, sel=sel, report=self.report, msg=msg, touch=info['changed'])
+
+
+PROXY_ANGLE = math.radians(5.0)                                     # faces this near to flat become one in a collision proxy
+
+
+def collision_proxy(context, head, angle=PROXY_ANGLE, floor=0.0):
+    """Make Collision Proxy (1.2.95): a stand-in for the whole body, for Rest On Body to rest hair on. A bust ends
+    under the shoulders, and hair that hangs past the end of one can turn in under it, where the upper arm and the
+    chest would be; the plug of _body() only keeps it out of the hollow. The proxy is a copy of mesh object `head`
+    as it shows, a mesh object of its own (the head is not changed): vertices that coincide welded (an unwelded seam
+    would open into a crack), faces within `angle` of each other made one (Decimate's Planar: fewer faces, the same
+    silhouette; 0 keeps every face), and its open bottom edge continued straight down to the floor, world height
+    `floor`. Of several openings that is the one that reaches lowest, where the body was cut off; a closed mesh, or
+    one that reaches the floor, gets no more than the copy. Shown as wire and left out of renders. Give it to Rest
+    On Body as the body: the hair then rests on it in place of the head. Returns the object."""
+    import bmesh
+    try:
+        me = bpy.data.meshes.new_from_object(head.evaluated_get(context.evaluated_depsgraph_get()))
+    except (AttributeError, RuntimeError):                          # (no scene to evaluate it in: the mesh as it is)
+        me = head.data.copy()
+    m = head.matrix_world
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=REST_WELD)
+    if angle > 0.0:
+        bmesh.ops.dissolve_limit(bm, angle_limit=angle, verts=bm.verts, edges=bm.edges)
+    low, seen = None, set()
+    for e in bm.edges:                                              # each opening: the open edges that hang together
+        if not e.is_boundary or e in seen:
+            continue
+        ring, todo = [], [e]
+        seen.add(e)
+        while todo:
+            x = todo.pop()
+            ring.append(x)
+            for v in x.verts:
+                for y in v.link_edges:
+                    if y.is_boundary and y not in seen:
+                        seen.add(y)
+                        todo.append(y)
+        z = min((m @ v.co).z for x in ring for v in x.verts)
+        if low is None or z < low[0]:
+            low = z, ring
+    if low is not None and low[0] > floor + 1e-6:
+        inv = m.inverted()
+        for v in bmesh.ops.extrude_edge_only(bm, edges=low[1])['geom']:
+            if isinstance(v, bmesh.types.BMVert):                   # the new edge: straight under the old one, on the floor
+                x = m @ v.co
+                x.z = floor
+                v.co = inv @ x
+    bm.to_mesh(me)
+    bm.free()
+    me.name = f'{head.name} Collision Proxy'
+    ob = bpy.data.objects.new(me.name, me)
+    context.scene.collection.objects.link(ob)
+    ob.matrix_world = m.copy()
+    ob.display_type = 'WIRE'
+    ob.hide_render = True
+    return ob
+
+
+class HAIRMESH_OT_collision_proxy(bpy.types.Operator):
+    """Make a collision proxy of the head for Rest On Body: a lighter copy of it, a mesh of its own, with its open bottom edge continued straight down to the floor. A cut bust then stands for a whole body, and hair past the end of a shoulder hangs beside it instead of turning in under the bust. The head is not changed. Name the proxy in Rest On Body's Body field"""
+    bl_idname = 'hairmesh.collision_proxy'
+    bl_label = 'Make Collision Proxy'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    head: StringProperty(name='Head', default='',
+                         description="The mesh to copy: a bust cut off under the shoulders, a head cut off at the neck. Empty: the project's head, or the one in Hair from Shapes > Head")
+    angle: FloatProperty(name='Simplify', default=PROXY_ANGLE, min=0.0, max=math.radians(30.0), subtype='ANGLE',
+                         description="Faces within this angle of each other become one, as Decimate's Planar does: fewer faces, the same silhouette (0 keeps every face)")
+    floor: FloatProperty(name='Floor', default=0.0, subtype='DISTANCE', unit='LENGTH',
+                         description='The height the proxy goes down to (world Z)')
+
+    def draw(self, context):
+        lay = self.layout
+        lay.use_property_split = True
+        lay.prop_search(self, 'head', bpy.data, 'objects')
+        lay.prop(self, 'angle')
+        lay.prop(self, 'floor')
+
+    def execute(self, context):
+        if self.head:
+            head = bpy.data.objects.get(self.head)
+        else:
+            root = session.find_root(context)
+            head = hair_head(context, root) if root is not None else getattr(context.scene, 'hs_surface', None)
+        if head is None or head.type != 'MESH':
+            self.report({'WARNING'}, "Make Collision Proxy needs the head to copy: name it in Head, or set the project's head")
+            return {'CANCELLED'}
+        ob = collision_proxy(context, head, self.angle, self.floor)
+        self.report({'INFO'}, f"{ob.name}: {len(ob.data.polygons)} faces. Name it in Rest On Body's Body field")
+        return {'FINISHED'}
+
+
 class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
     """Turn the selected curve objects into Hair Shapes curves: a group per object, a curve per spline, root first (the higher end, or the end on the head where the other hangs free; Root End can set it, or root hair that hangs from a tie on the scalp under it), with walls between neighbours if asked"""
     bl_idname = 'hairmesh.curves_to_shapes'
@@ -690,9 +1305,13 @@ def menu_func_convert(self, context):
 
 def register():
     bpy.utils.register_class(HAIRMESH_OT_curves_to_shapes)
+    bpy.utils.register_class(HAIRMESH_OT_rest_on_body)
+    bpy.utils.register_class(HAIRMESH_OT_collision_proxy)
     bpy.types.VIEW3D_MT_object_convert.append(menu_func_convert)
 
 
 def unregister():
     bpy.types.VIEW3D_MT_object_convert.remove(menu_func_convert)
+    bpy.utils.unregister_class(HAIRMESH_OT_collision_proxy)
+    bpy.utils.unregister_class(HAIRMESH_OT_rest_on_body)
     bpy.utils.unregister_class(HAIRMESH_OT_curves_to_shapes)

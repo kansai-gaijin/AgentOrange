@@ -14,6 +14,8 @@ row of walls is a lock), Convert turns the locks into quad meshes, and strands()
   flow_group(mesh, name, faces, ...)  one call from a region of a reference to a group: flow lines, roots, order, walls
   tie_lines(lines, tie)               lines of hair hanging from a tie, the end at the tie first; one passing it is cut
   through_tie(lines, tie, cap)        root them on the scalp under the tie and take them through its opening
+  rest(groups, body=None, ...)        Rest On Body: curves that run into a shoulder laid on it, as long as they were
+  collision_proxy(head=None, ...)     Make Collision Proxy: a cut bust continued to the floor, the body for rest()
   group(name, parent=None)            a group: what converts to one mesh (a section of the hair)
   curve(group, points)                a curve from root to tip through world points (on or just off the head)
   walls(curves, closed, segs, bulge)  walls between neighbouring curves, in order; closed: a volume lock
@@ -406,6 +408,63 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
                 nwalls += len(make_walls(cs, closed=walls == "CLOSED" and len(cs) >= 3, segs=segs, bulge=bulge))
     info.update(group=g, curves=ids, walls=nwalls, sheets=[len(r) for r in sheets])
     return info
+
+
+def rest(groups, body=None, *, clearance=0.005, stack=0.6, step=0.01):
+    """Rest On Body from code: the curves of `groups` (ids or names, sub-groups included) laid on `body` where they
+    run into it. A lock traced off a reference with lower shoulders ends inside this head's, and long hair drawn
+    straight down goes through them; here each curve comes to rest on the skin where it meets it and runs on along
+    it, `clearance` off, as long as it was (the way its own end leads, else downhill). Past the body it hangs on as
+    it was drawn. Give every group of one lock of hair in ONE call (all the groups of a pigtail): the curves are
+    taken together, and where they lie down they pile up, keeping `stack` of the lock's thickness (a curve lands on
+    the curves that pass under it; 0 puts every curve on the skin, a sheet). body: a mesh with the shoulders;
+    default the project's head (or the one in Hair from Shapes' Head field). A cut bust has no body under its
+    open edge, and hair past a shoulder's end can turn in under it: pass body=collision_proxy(), the bust
+    continued to the floor. From where a curve first meets the body it gets an anchor every `step` (0: none
+    added), so a curve drawn with few anchors can follow the skin. Roots, and hair that lies on the head from
+    its root, stay. Convert the groups afterwards (again, if they were converted).
+    Returns a report: curves, moved, added (anchors), cut (curves the skin held, shortened), changed (ids)."""
+    if not clearance > 0. or not 0. <= stack <= 1. or step < 0.:
+        raise ValueError("Use a positive clearance, a stack from 0 to 1 and a nonnegative step")
+    _pkg, get = _mods()
+    oc = get("blender.ops_curves")
+    root, P = _current()
+    if isinstance(groups, (int, str)):
+        groups = [groups]
+    cs = []
+    for gid in [_group_id(P, g) for g in groups]:
+        if gid not in P.items or P.items[gid].type != "group":
+            raise KeyError(f"no group {gid!r}")
+        cs += get("core.groups").curvesIn(P, P.items[gid])
+    if body is None:
+        body = oc.hair_head(bpy.context, root)
+    if body is None or body.type != 'MESH':
+        raise ValueError("Set the project's head, or pass the body the hair rests on")
+    info = oc.rest_curves(root, P, cs, body, clearance, stack, step)
+    if info["moved"] or info["added"]:
+        _commit(root, P)
+    return info
+
+
+def collision_proxy(head=None, *, angle=5., floor=0.):
+    """Make Collision Proxy from code: a stand-in for the whole body, to give rest() as body. A copy of `head` as a
+    mesh object of its own named "<head> Collision Proxy" (the head is not changed): seams welded, faces within
+    `angle` degrees of each other made one (Decimate's Planar: fewer faces, the same silhouette; 0 keeps every face),
+    and its open bottom edge (of several openings the one that reaches lowest) continued straight down to the
+    floor, world height `floor`. Hair past the end of a cut bust's shoulder then hangs beside the body instead of
+    turning in under the bust. It is shown as wire and left out of renders, and it is an ordinary mesh: edit it
+    (wider for the arms, a chest) and hair rests on what it is then. head: default the project's head (or the one
+    in Hair from Shapes' Head field). Returns the object."""
+    import math
+    if not 0. <= angle <= 30.:
+        raise ValueError("Use an angle from 0 to 30 degrees")
+    _pkg, get = _mods()
+    oc = get("blender.ops_curves")
+    if head is None:
+        head = oc.hair_head(bpy.context, _current()[0])
+    if getattr(head, "type", None) != 'MESH':
+        raise ValueError("Set the project's head, or pass the head to copy")
+    return oc.collision_proxy(bpy.context, head, math.radians(angle), floor)
 
 
 def group(name, parent=None, *, loop_step=None):

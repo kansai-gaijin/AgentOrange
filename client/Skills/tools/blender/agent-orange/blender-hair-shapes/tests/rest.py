@@ -1,0 +1,373 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Run with blender -b --factory-startup --python-exit-code 1 -P tests/rest.py."""
+import math
+import sys
+from pathlib import Path
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import shape_tools as shapes
+
+HEAD_CENTRE = Vector((0., 0., 1.5))
+HEAD_RADIUS = .09
+SHOULDERS = Vector((0., 0., 1.36))
+RADII = Vector((.2, .1, .07))        # the shoulders: an ellipsoid, its ends at x = -0.2 and 0.2
+CUT = 1.33                           # a bust is cut off here: the shoulders open below
+CLEAR = .005
+
+
+def bust(name, cut=False, seam=False):
+    """a head on shoulders, one mesh. cut: the shoulders are open below CUT. seam: the shoulders' top is split
+    along y = 0 on the +x side, an unwelded seam (two rows of vertices in one place)"""
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=HEAD_RADIUS, matrix=Matrix.Translation(HEAD_CENTRE))
+    made = bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=32, radius=1.,
+                                     matrix=Matrix.Translation(SHOULDERS) @ Matrix.Diagonal((*RADII, 1.)))
+    if cut:
+        low = [f for f in bm.faces if all(v in made['verts'] for v in f.verts) and f.calc_center_median().z < CUT]
+        bmesh.ops.delete(bm, geom=low, context='FACES')
+    if seam:
+        line = [e for e in bm.edges if all(abs(v.co.y) < 1e-7 and v.co.x > .01 and v.co.z > SHOULDERS.z + .01
+                                           and abs(v.co.z - HEAD_CENTRE.z) > HEAD_RADIUS + 1e-4 for v in e.verts)]
+        assert len(line) > 4
+        bmesh.ops.split_edges(bm, edges=line)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    data = bpy.data.meshes.new(name)
+    bm.to_mesh(data)
+    bm.free()
+    ob = bpy.data.objects.new(name, data)
+    bpy.context.scene.collection.objects.link(ob)
+    bpy.context.view_layer.update()
+    return ob
+
+
+def gap(body, p):
+    """how far p stands off the body's nearest face: negative behind it"""
+    ok, q, n, _i = body.closest_point_on_mesh(body.matrix_world.inverted() @ p)
+    assert ok
+    d = p - body.matrix_world @ q
+    return d.length if d.dot(n) >= 0 else -d.length
+
+
+def length(line):
+    return sum((b - a).length for a, b in zip(line, line[1:]))
+
+
+def down(x, y=0., top=1.62, bottom=1.2, step=.01):
+    return [Vector((x, y, top - step * k)) for k in range(int(round((top - bottom) / step)) + 1)]
+
+
+def checked(body, old, new, least=.9 * CLEAR):
+    """a laid line: as many points, as long, its steps much as they were, nowhere nearer the skin than asked"""
+    assert len(new) == len(old)
+    assert abs(length(new) / length(old) - 1.) < .01
+    for (a, b), (c, d) in zip(zip(old, old[1:]), zip(new, new[1:])):
+        assert .6 * (b - a).length < (d - c).length < 1.1 * (b - a).length
+    assert min(gap(body, p) for p in new) > least - 2e-4
+
+
+def test_lines(oc, body):
+    """One line at a time: down a shoulder, the way its own end leads, clear of the body, and from the scalp."""
+    # Straight down through the shoulder: it lands, slides off the end and hangs on from there.
+    old = down(.12)
+    assert min(gap(body, p) for p in old) < -.02
+    new = oc.rest_on([old], body, CLEAR, 0.)[0]
+    checked(body, old, new)
+    high = [k for k, p in enumerate(old) if p.z > 1.45]
+    assert all((new[k] - old[k]).length < 1e-9 for k in high)       # as drawn down to where it lands
+    assert new[-1].x > RADII.x and new[-1].z < SHOULDERS.z          # off the shoulder's end, below its widest
+    tail = new[-5:]
+    assert max(p.x for p in tail) - min(p.x for p in tail) < .004   # hanging: it does not cling round the end
+    assert all(b.z < a.z for a, b in zip(tail, tail[1:]))
+    # Laid again it stays as it is.
+    again = oc.rest_on([new], body, CLEAR, 0.)[0]
+    assert max((a - b).length for a, b in zip(new, again)) < 1e-6
+    # Its end curled in towards the neck: it lies in that way, up the slope.
+    curl = down(.13, bottom=1.45)
+    curl += [curl[-1] + Vector((-.006, 0., -.008)) * k for k in range(1, 7)]
+    assert gap(body, curl[-1]) < -.01
+    new = oc.rest_on([curl], body, CLEAR, 0.)[0]
+    checked(body, curl, new)
+    assert new[-1].x < .115 and abs(gap(body, new[-1]) - CLEAR) < 1e-3
+    # A line that hangs clear of the body comes back as it went in.
+    clear = down(.3)
+    assert oc.rest_on([clear], body, CLEAR, .6)[0] == clear
+    # A root on the scalp, and hair that lies on the head from there, stays; below, it rests on the shoulder.
+    arc = [HEAD_CENTRE + Vector((math.cos(a), 0., math.sin(a))) * HEAD_RADIUS
+           for a in (math.radians(60 - 6 * k) for k in range(11))]
+    scalp = arc + [arc[-1] + Vector((.0005, 0., -.01 * k)) for k in range(1, 26)]
+    new = oc.rest_on([scalp], body, CLEAR, 0.)[0]
+    assert len(new) == len(scalp) and all((a - b).length < 1e-9 for a, b in zip(new[:len(arc)], arc))
+    assert min(gap(body, p) for p in new[len(arc) + 3:]) > .9 * CLEAR - 2e-4
+    assert abs(length(new) / length(scalp) - 1.) < .01
+
+
+def test_pile(oc, body):
+    """Lines that land one behind the other: flat with no stack, piled with it, the one that lands ahead on top."""
+    old = [down(x, bottom=1.3) for x in (.10, .11, .12, .13, .14)]
+
+    def lying(new):
+        """how far off the skin each line lies, a few steps after it lands"""
+        out = []
+        for a, b in zip(old, new):
+            first = next(k for k, (p, q) in enumerate(zip(a, b)) if (p - q).length > 1e-6)
+            out.append(gap(body, b[first + 4]))
+        return out
+
+    flat = oc.rest_on(old, body, CLEAR, 0.)
+    for a, b in zip(old, flat):
+        checked(body, a, b)
+    assert max(lying(flat)) < CLEAR + 1e-3
+    piled = oc.rest_on(old, body, CLEAR, .6)
+    for a, b in zip(old, piled):
+        checked(body, a, b)
+    heights = lying(piled)
+    assert heights[0] < CLEAR + 1e-3                                # nothing passes under the line that lands behind all
+    assert all(b > a + .002 for a, b in zip(heights, heights[1:]))  # each on the ones that pass under it
+    assert heights[-1] < .6 * .04 + CLEAR + 1e-3                    # at most the share of how far apart they came down
+
+
+def keep_out_moves(body, edges, p):
+    """Keep Out Of Head's own test (hair_shapes.keep_out_group): would it take p for inside and move it?"""
+    ok, q, n, _i = body.closest_point_on_mesh(body.matrix_world.inverted() @ p)
+    c = body.matrix_world @ q
+    h, d = (p - c).dot(n), (p - c).length
+    if not (h < .0005 and d < .03 and .5 * d + h <= .0005):
+        return False
+    for a, b in edges:                                              # (not near an open edge)
+        t = max(0., min(1., (c - a).dot(b - a) / max((b - a).length_squared, 1e-18)))
+        if (c - a - (b - a) * t).length < .002:
+            return False
+    return True
+
+
+def test_cut(oc):
+    """A bust cut off under the shoulders: hair that turns in under the shell stays out of Keep Out Of Head's reach,
+    and an unwelded seam is no opening."""
+    body = bust("Cut", cut=True)
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    edges = [(e.verts[0].co.copy(), e.verts[1].co.copy()) for e in bm.edges if e.is_boundary]
+    bm.free()
+    assert len(edges) > 8
+    # Past the shoulder's end, in under the cut and up inside the shell.
+    old = down(.215, bottom=1.31)
+    old += [old[-1] + Vector((-.01, 0., 0.)) * k for k in range(1, 10)]
+    old += [old[-1] + Vector((0., 0., .01)) * k for k in range(1, 9)]
+    assert any(keep_out_moves(body, edges, p) for p in old)         # as drawn its end lies just under the skin
+    new = oc.rest_on([old], body, CLEAR, 0.)[0]
+    assert not any(keep_out_moves(body, edges, p) for p in new)
+    hollow = lambda p: p.z > CUT + .001 and sum(((p - SHOULDERS)[k] / RADII[k]) ** 2 for k in range(3)) < 1.
+    assert any(hollow(p) for p in old) and not any(hollow(p) for p in new)   # nor into the hollow of the bust
+    assert len(new) == len(old) and abs(length(new) / length(old) - 1.) < .02
+    assert all((a - b).length < 1e-9 for a, b in zip(new[:30], old[:30]))   # past the shoulder it hangs as drawn
+    # The same shoulders with a seam where the line lands: laid as on the whole ones.
+    whole, seamed = bust("Whole"), bust("Seamed", seam=True)
+    assert len(seamed.data.vertices) > len(whole.data.vertices)
+    line = down(.12)
+    a, b = oc.rest_on([line], whole, CLEAR, 0.)[0], oc.rest_on([line], seamed, CLEAR, 0.)[0]
+    assert len(a) == len(b) and max((p - q).length for p, q in zip(a, b)) < 1e-6
+    for ob in (body, whole, seamed):
+        bpy.data.objects.remove(ob)
+    bpy.context.view_layer.update()
+
+
+def ring(x, radius=.015, count=6, bottom=1.25):
+    """lines round a lock that hangs straight down at x, in order round it"""
+    return [down(x + radius * math.cos(math.tau * i / count), radius * math.sin(math.tau * i / count), bottom=bottom)
+            for i in range(count)]
+
+
+def world(root, coords, v):
+    return root.matrix_world @ Vector(coords.to_blender(v))
+
+
+def test_groups(body):
+    """shapes.rest(): the curves of a group laid on the project's head, and a curve of few anchors given more."""
+    shapes.project(body, "Rest test", attach_head=False)
+    coords = shapes._mods()[1]('blender.coords')
+    with shapes.batch():
+        tail = shapes.group("Tail")
+        ids = [shapes.curve(tail, line) for line in ring(.13)]
+        shapes.walls(ids, closed=True)
+    info = shapes.rest(["Tail"])
+    assert info["curves"] == info["moved"] == len(ids) and info["added"] == 0 and info["cut"] == 0
+    root, project = shapes._current()
+    for cid in ids:
+        pts = [world(root, coords, a.pos) for a in project.items[cid].anchors]
+        assert len(pts) == 38 and min(gap(body, p) for p in pts) > .9 * CLEAR - 2e-4
+        assert abs(length(pts) / .37 - 1.) < .01
+    meshes = [m for m in shapes.convert([tail]) if m.get("hairmesh_group") == "Tail"]
+    assert meshes and all(len(m.data.polygons) for m in meshes)
+    assert shapes.rest("Tail")["moved"] == 0                        # laid already: nothing runs into the body
+    # Three anchors through the shoulder: anchors are added from the span before the one that meets it.
+    sparse = shapes.group("Sparse")
+    cid = shapes.curve(sparse, [Vector((.12, 0., 1.6)), Vector((.12, 0., 1.45)), Vector((.12, 0., 1.25))])
+    kept = shapes.rest([sparse], step=0.)
+    root, project = shapes._current()
+    assert kept["added"] == 0 and kept["moved"] == 1 and len(project.items[cid].anchors) == 3
+    shapes.delete(sparse)
+    sparse = shapes.group("Sparse")
+    cid = shapes.curve(sparse, [Vector((.12, 0., 1.6)), Vector((.12, 0., 1.45)), Vector((.12, 0., 1.25))])
+    info = shapes.rest([sparse])
+    root, project = shapes._current()
+    curve = project.items[cid]
+    assert info["added"] > 20 and info["moved"] == 1 and len(curve.anchors) == 3 + info["added"]
+    assert min(gap(body, world(root, coords, s.p)) for s in curve.samples) > .5 * CLEAR   # between its anchors too
+    assert abs(length([world(root, coords, a.pos) for a in curve.anchors]) / .35 - 1.) < .02
+    # A group that hangs clear is left as it is, and so are bad settings.
+    with shapes.batch():
+        free = shapes.group("Free")
+        far = shapes.curve(free, down(.3))
+    before = [a.pos.clone() for a in shapes._current()[1].items[far].anchors]
+    info = shapes.rest([free])
+    assert info["moved"] == 0 and info["added"] == 0
+    after = shapes._current()[1].items[far].anchors
+    assert len(after) == len(before) and all(a.pos.distanceTo(b) < 1e-12 for a, b in zip(after, before))
+    for bad in ({"clearance": 0.}, {"stack": 1.5}, {"step": -.01}):
+        try:
+            shapes.rest([free], **bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"Accepted {bad}")
+    try:
+        shapes.rest(["Nowhere"])
+    except KeyError:
+        pass
+    else:
+        raise AssertionError("Rested a group that does not exist")
+
+
+def test_operator(body):
+    """Rest On Body on the Hair Shapes selection: a group's curves, as the menu runs it."""
+    get = shapes._mods()[1]
+    select, Selection = get('blender.select'), get('core.selection').Selection
+    with shapes.batch():
+        gid = shapes.group("Menu")
+        ids = [shapes.curve(gid, line) for line in ring(-.13)]      # the other shoulder
+    root, project = shapes._current()
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active = root
+    hm = bpy.context.scene.hairmesh
+    select.store(hm, Selection([], []))
+    assert bpy.ops.hairmesh.rest_on_body() == {'CANCELLED'}         # nothing of the Hair Shapes selected
+    select.store(hm, Selection([gid], []))
+    assert bpy.ops.hairmesh.rest_on_body(body="Missing") == {'CANCELLED'}
+    assert bpy.ops.hairmesh.rest_on_body(stack=0.) == {'FINISHED'}
+    root, project = shapes._current()
+    coords = get('blender.coords')
+    for cid in ids:
+        pts = [world(root, coords, a.pos) for a in project.items[cid].anchors]
+        assert min(gap(body, p) for p in pts) > .9 * CLEAR - 2e-4, min(gap(body, p) for p in pts)
+        assert pts[-1].z < SHOULDERS.z and abs(length(pts) / .37 - 1.) < .01, (pts[-1], length(pts))
+    assert bpy.ops.hairmesh.rest_on_body(stack=0.) == {'CANCELLED'}  # laid already
+    select.store(hm, Selection([ids[0]], []))                       # one curve, on a body named in Body
+    assert bpy.ops.hairmesh.rest_on_body(body=body.name, clearance=.01) == {'FINISHED'}
+    pts = [world(root, coords, a.pos) for a in shapes._current()[1].items[ids[0]].anchors]
+    assert min(gap(body, p) for p in pts[20:]) > .009 - 2e-4
+
+
+def open_edges(ob):
+    """a mesh object's open edges, as pairs of world points"""
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    out = [tuple(ob.matrix_world @ v.co for v in e.verts) for e in bm.edges if e.is_boundary]
+    bm.free()
+    return out
+
+
+def test_proxy(oc, whole):
+    """Make Collision Proxy: a cut bust continued to the floor as a mesh of its own, and hair rested on it hangs
+    beside the body where on the bust alone it turns in under the shoulder."""
+    body = bust("Cut", cut=True, seam=True)
+    before = [v.co.copy() for v in body.data.vertices]
+    faces, seamed = len(body.data.polygons), len(open_edges(body))
+    exact = shapes.collision_proxy(body, angle=0.)
+    assert exact.name == "Cut Collision Proxy" and exact.type == 'MESH' and exact.data is not body.data
+    assert exact.display_type == 'WIRE' and exact.hide_render
+    assert len(body.data.polygons) == faces and all(a == v.co for a, v in zip(before, body.data.vertices))   # the bust as it was
+    ring = open_edges(exact)                                        # its seam welded: open only where it stands on the floor
+    assert len(ring) == 64 < seamed and all(abs(p.z) < 1e-6 for e in ring for p in e)
+    assert len(exact.data.polygons) == faces + 64                   # every face of the bust, and the column's
+    rx, ry = max(abs(p.x) for e in ring for p in e), max(abs(p.y) for e in ring for p in e)
+    assert .15 < rx < RADII.x and .07 < ry < RADII.y                # the outline of the cut, straight down
+    for f in exact.data.polygons:                                   # the column faces out
+        if f.center.z < 1.3:
+            assert f.normal.dot(Vector((f.center.x / rx ** 2, f.center.y / ry ** 2, 0.))) > 0.
+    # As it comes (faces within 5 degrees made one): fewer faces, the same silhouette.
+    proxy = shapes.collision_proxy(body)
+    bpy.context.view_layer.update()
+    assert len(proxy.data.polygons) < .6 * len(exact.data.polygons) and len(open_edges(proxy)) <= 64
+    assert max(abs(gap(proxy, body.matrix_world @ v.co)) for v in body.data.vertices) < .002
+    raised = shapes.collision_proxy(body, floor=.5)
+    assert abs(min((raised.matrix_world @ v.co).z for v in raised.data.vertices) - .5) < 1e-6
+    # A closed body is only copied, and a head that stands elsewhere keeps its proxy under it.
+    copy = shapes.collision_proxy(whole)
+    assert not open_edges(copy) and min(v.co.z for v in copy.data.vertices) > SHOULDERS.z - RADII.z - 1e-6
+    moved = bust("Moved", cut=True)
+    moved.location, moved.rotation_euler.z = (.3, -.2, .25), .7
+    bpy.context.view_layer.update()
+    under = shapes.collision_proxy(moved)
+    low = [under.matrix_world @ v.co for v in under.data.vertices]
+    assert abs(min(p.z for p in low)) < 1e-6 and all(abs(p.z) < 1e-6 or p.z > 1.5 for p in low)
+    assert (under.matrix_world.translation - moved.matrix_world.translation).length < 1e-9
+    for bad in (lambda: shapes.collision_proxy(body, angle=45.), lambda: shapes.collision_proxy(3)):
+        try:
+            bad()
+        except ValueError:
+            continue
+        raise AssertionError("Accepted a bad angle or head")
+    # Past the shoulder's end and in under the cut: on the bust alone the line ends up under it, on the proxy beside it.
+    old = down(.215, bottom=1.31)
+    old += [old[-1] + Vector((-.01, 0., 0.)) * k for k in range(1, 10)]
+    old += [old[-1] + Vector((0., 0., .01)) * k for k in range(1, 9)]
+    inside = lambda p: p.z < CUT - .005 and (p.x / rx) ** 2 + (p.y / ry) ** 2 < .97   # where the body would be
+    bare = oc.rest_on([old], body, CLEAR, 0.)[0]
+    new = oc.rest_on([old], proxy, CLEAR, 0.)[0]
+    assert any(inside(p) for p in bare) and not any(inside(p) for p in new)
+    assert len(new) == len(old) and abs(length(new) / length(old) - 1.) < .02
+    assert min(gap(proxy, p) for p in new) > .9 * CLEAR - 2e-4
+    assert all((a - b).length < 1e-9 for a, b in zip(new[:30], old[:30]))   # down to there it hangs as drawn
+    # Hair that stays on the shoulders lies on the exact copy as on the bust itself.
+    line = down(.12, bottom=1.4)
+    a, b = oc.rest_on([line], body, CLEAR, 0.)[0], oc.rest_on([line], exact, CLEAR, 0.)[0]
+    assert len(a) == len(b) and max((p - q).length for p, q in zip(a, b)) < 1e-5
+    # From code and from the menu: a group rested on the proxy named as the body.
+    get = shapes._mods()[1]
+    coords, select, Selection = get('blender.coords'), get('blender.select'), get('core.selection').Selection
+    gid = shapes.group("Under")
+    cid = shapes.curve(gid, old)
+    assert shapes.rest(["Under"], body=proxy)["moved"] == 1
+    root, project = shapes._current()
+    assert not any(inside(world(root, coords, a.pos)) for a in project.items[cid].anchors)
+    count = len(bpy.data.objects)
+    assert bpy.ops.hairmesh.collision_proxy(head="Missing") == {'CANCELLED'}
+    assert bpy.ops.hairmesh.collision_proxy(head=body.name, floor=.1) == {'FINISHED'} and len(bpy.data.objects) == count + 1
+    assert bpy.ops.hairmesh.collision_proxy() == {'FINISHED'}       # the project's head
+    assert bpy.data.objects.get(f"{whole.name} Collision Proxy.001") is not None
+    again = shapes.group("Under again")
+    shapes.curve(again, old)
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active = shapes._current()[0]
+    select.store(bpy.context.scene.hairmesh, Selection([again], []))
+    assert bpy.ops.hairmesh.rest_on_body(body=proxy.name, stack=0.) == {'FINISHED'}
+    root, project = shapes._current()
+    pts = [world(root, coords, a.pos) for c in get('core.groups').curvesIn(project, project.items[again]) for a in c.anchors]
+    assert pts and not any(inside(p) for p in pts)
+
+
+if __name__ == "__main__":
+    bpy.ops.object.select_all(action='SELECT')
+    bpy.ops.object.delete()
+    curves = shapes._mods()[1]('blender.ops_curves')
+    whole_bust = bust("Bust")
+    test_lines(curves, whole_bust)
+    test_pile(curves, whole_bust)
+    test_cut(curves)
+    test_groups(whole_bust)
+    test_operator(whole_bust)
+    test_proxy(curves, whole_bust)
+    print("Rest checks passed")
