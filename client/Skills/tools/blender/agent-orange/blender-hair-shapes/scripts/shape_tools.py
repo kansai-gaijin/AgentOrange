@@ -442,7 +442,9 @@ def rest(groups, body=None, *, clearance=0.005, stack=0.6, step=0.01):
         raise ValueError("Set the project's head, or pass the body the hair rests on")
     info = oc.rest_curves(root, P, cs, body, clearance, stack, step)
     if info["moved"] or info["added"]:
-        _commit(root, P)
+        # rest_curves resamples the affected curves, including those with extra anchors.
+        # row_tables sees the new sample lists and follows shared anchors to linked locks.
+        _commit(root, P, full=False)
     return info
 
 

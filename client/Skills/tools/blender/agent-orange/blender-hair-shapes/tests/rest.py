@@ -193,9 +193,25 @@ def test_groups(body):
         tail = shapes.group("Tail")
         ids = [shapes.curve(tail, line) for line in ring(.13)]
         shapes.walls(ids, closed=True)
+        other = shapes.group("Beside the shoulder")
+        free_ids = [shapes.curve(other, line) for line in ring(.3)]
+        shapes.walls(free_ids, closed=True)
+    root, project = shapes._current()
+    live = shapes._mods()[1]('blender.live')
+    before = dict(live.grids(root, project, immediate=True)[0])
     info = shapes.rest(["Tail"])
     assert info["curves"] == info["moved"] == len(ids) and info["added"] == 0 and info["cut"] == 0
     root, project = shapes._current()
+    after = live.grids(root, project, immediate=True)[0]
+    # Only the resting lock needs new grids. Check all of them against a fresh build.
+    assert len(before) == len(after) == len(ids) + len(free_ids)
+    for wall in project.surfaces():
+        assert (after[wall.id] is before[wall.id]) == (wall.a in free_ids)
+    live.invalidate_rows(root)
+    fresh = live.grids(root, project, immediate=True)[0]
+    for key, grid in after.items():
+        assert grid.faces == fresh[key].faces
+        assert [v.toArray() for v in grid.pos] == [v.toArray() for v in fresh[key].pos]
     for cid in ids:
         pts = [world(root, coords, a.pos) for a in project.items[cid].anchors]
         assert len(pts) == 38 and min(gap(body, p) for p in pts) > .9 * CLEAR - 2e-4

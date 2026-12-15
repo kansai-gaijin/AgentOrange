@@ -354,6 +354,10 @@ ornaments):
     which crumples them. Lay the shapes on the body instead, then convert:
     `S.rest(["Tail L 1", "Tail L 2", ...])`. By hand: select the curves or their groups, then
     Object > Hair Shapes > **Rest On Body**.
+    - Since 1.2.97, `S.rest` reuses the preview grids of unrelated locks. Rebuilding a whole
+      style after settling a few ends used to take longer than solving the contact. For separate
+      locks on opposite shoulders, you can put both calls in one `with S.batch():` and convert
+      after it. Keep the layers that should pile up together in the same `S.rest` call.
     - Each curve is followed from its root, like a strand let down. Where it meets the skin it runs on
       along it, 5 mm off (`clearance=`), the way its own end leads, else downhill, and it stays as
       long as it was. Past the body it hangs on as drawn. A root, and hair that lies on the head from
