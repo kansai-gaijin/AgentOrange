@@ -714,21 +714,37 @@ def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH):
     def bad(s):
         return behind(s) or s[1] < touch
 
-    def need(x, way):
-        """how far along `way` from x the skin is cleared, 0.0 where x stands clear; None: further than `push`"""
-        t = 0.0
+    def need(x, way, came=0.0):
+        """how far along `way` from x the skin is cleared, 0.0 where x stands clear; None: further than `push`, or
+        that way is no way out. `came`: how far that way x has been pushed already. A push takes hair out of the
+        skin it is in, or off the skin it touches, and never on into skin (1.2.101): hair that passed behind an
+        ear, a tenth of a millimetre nearer the skull than it may be, was pushed off the skull, through the ear and
+        out of its far side, 4.5 cm. Where the way leads towards skin the point has come to touch, it stops there
+        if it has come out of the skin it was in (hair out of a shoulder, beside the neck: lay() takes it off the
+        neck); a point that was only touching has gained nothing (the gap is too narrow to stand clear in) and
+        stays where it was drawn. And the straight way there, from where the point was before this way moved it,
+        goes in through no skin."""
+        t, was_in = 0.0, False
         for _ in range(REST_SETTLE):
             y = x + way * t
             s = at(y)
             if behind(s):
+                was_in = True
                 t += s[1] + out                                 # (the skin is no nearer than that, whichever way)
             elif s[1] < touch:
-                t += (out - s[1]) / max(way.dot(off(s, y)), 0.25)
+                lead = way.dot(off(s, y))
+                if lead <= 0.0:
+                    if not was_in:
+                        return None
+                    break
+                t += (out - s[1]) / max(lead, 0.25)
             else:
-                return t
-            if t > push:
                 break
-        return None
+            if t > push:
+                return None
+        else:
+            return None
+        return t if t == 0.0 or enters(x - way * came, way * (came + t)) is None else None
 
     p = list(l)
     ways, runs, fars, dead = [], [], [], []                     # each way hair is pushed, the line's run across it,
@@ -749,7 +765,7 @@ def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH):
                 for k in (i - 1, i + 1):                        # line that brushes a neck and then meets a shoulder)
                     g = of[k] if first <= k < count else None
                     if g is not None and not dead[g]:
-                        t = need(p[i], ways[g])
+                        t = need(p[i], ways[g], fars[g][i])
                         if t is not None and t <= near:
                             break
                     g = t = None
@@ -775,7 +791,7 @@ def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH):
                         continue
                 of[i] = g
             if t is None:
-                t = need(p[i], ways[g])
+                t = need(p[i], ways[g], fars[g][i])
             if t is None or (p[i] - l[i]).dot(ways[g]) + t > push:      # (deeper: it moves with the hair round
                 continue                                        # it, and is laid from there)
             if held[i] > 0.0 and (p[i] - l[i]).dot(ways[g]) < REST_GAIN * fars[g][i]:
@@ -831,6 +847,10 @@ def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK, push=REST_PUSH)
     further than `push` is not pushed, and moves with the hair next to it: a lock that ends deeper in the body
     goes out as far as `push` (pushed 6 cm, one lock of that pigtail stood off the rest). What still touches the
     body is laid, as below, from where it does (`push` 0: every line is).
+    A push never takes hair on into skin (1.2.101, need()): two curves of a pigtail that passed behind an ear, 4.4
+    mm from the skull and 5 from the ear, were pushed off the skull, through the ear and out of its far side, 4.4
+    and 5.3 cm, for a tenth of a millimetre of clearance. Hair that only touches skin, with other skin facing it
+    too near to stand clear of both, is not pushed.
     Each line is laid from its root like a strand let down: a step that would go in through the skin, or end nearer
     it than `clearance`, goes along the skin instead. Its own way as far as that runs along the skin, and for the
     part of it that meets the skin end-on the way it was sliding, else toward where the line's own end lies seen
@@ -841,7 +861,8 @@ def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK, push=REST_PUSH)
     end of a shoulder, it doesn't cling round it); from there the rest of it is carried along as it was drawn, so
     it keeps its shape past the body. The turn onto the skin and the one off it are eased over REST_EASE either
     side, as hair bends before it lies, and the line moves up along itself by what the eased turns cut off, so it
-    stays as long as it was.
+    stays as long as it was. In a gap between two skins narrower than twice the clearance (behind an ear) it lies
+    half way between them (1.2.101, lift()).
     The lines are one lock, and a lock that lies down keeps `stack` of its thickness (0: every line on the skin, a
     sheet), turning the way a rope does that is let down on a table: the side it turns towards ends up on top. A
     line lands on the lines that pass under where it comes down (within REST_LANE to either side, on their way from
@@ -901,8 +922,16 @@ def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK, push=REST_PUSH)
             return s is not None and (under(s) or s[1] < touch + sag * max(0.0, -s[3].dot(down)))
 
         def lift(x, i, sag=0.0):
+            """x off the skin it is under or touches by the clearance; half way to skin that faces that skin from
+            nearer than twice the clearance (1.2.101: in the gap behind an ear, 4 mm wide, a line lifted off the
+            skull by 5 was in the ear, lifted off that it was in the skull, and came out on the far side of the
+            ear or ended there)"""
             s = skin(x, i)
-            return s[2] + off(s, x) * clearance if near(s, sag) else x
+            if not near(s, sag):
+                return x
+            n = off(s, x)
+            hit = into(s[2] + n * 1e-6, n * (2.0 * clearance), i)
+            return s[2] + n * (clearance if hit is None else min(clearance, 0.5 * (hit[0] - s[2]).length))
 
         sizes = [(q - p).length for p, q in zip(l, l[1:])]
         new, clear, first, slide, turns, stuck, met = [l[0]], False, 0, None, [], 0, None

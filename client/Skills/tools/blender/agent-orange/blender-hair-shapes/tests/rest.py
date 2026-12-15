@@ -17,11 +17,13 @@ SHOULDERS = Vector((0., 0., 1.36))
 RADII = Vector((.2, .1, .07))        # the shoulders: an ellipsoid, its ends at x = -0.2 and 0.2
 CUT = 1.33                           # a bust is cut off here: the shoulders open below
 CLEAR = .005
+FLAP = .004                          # an ear stands off a skull: a plate this thick beside the head
 
 
-def bust(name, cut=False, seam=False):
+def bust(name, cut=False, seam=False, flap=None):
     """a head on shoulders, one mesh. cut: the shoulders are open below CUT. seam: the shoulders' top is split
-    along y = 0 on the +x side, an unwelded seam (two rows of vertices in one place)"""
+    along y = 0 on the +x side, an unwelded seam (two rows of vertices in one place). flap: a plate FLAP thick
+    stands that far off the side of the head at +x"""
     bm = bmesh.new()
     bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=HEAD_RADIUS, matrix=Matrix.Translation(HEAD_CENTRE))
     made = bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=32, radius=1.,
@@ -34,6 +36,9 @@ def bust(name, cut=False, seam=False):
                                            and abs(v.co.z - HEAD_CENTRE.z) > HEAD_RADIUS + 1e-4 for v in e.verts)]
         assert len(line) > 4
         bmesh.ops.split_edges(bm, edges=line)
+    if flap is not None:
+        bmesh.ops.create_cube(bm, size=1., matrix=Matrix.Translation((HEAD_RADIUS + flap + .5 * FLAP, 0., HEAD_CENTRE.z))
+                              @ Matrix.Diagonal((FLAP, .06, .08, 1.)))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     data = bpy.data.meshes.new(name)
     bm.to_mesh(data)
@@ -467,6 +472,35 @@ def test_push(oc, whole):
         raise AssertionError("Accepted a negative push")
 
 
+def test_gap(oc):
+    """Hair in the gap between two skins (behind an ear) goes through neither of them, pushed or laid."""
+    # A plate 9.4 mm off the side of the head, and hair straight down through the gap, 4.2 mm from the head: nearer
+    # than it may be, with no room to stand clear of both. It is not pushed (off the head it went on through the
+    # plate, 19 mm past the plate's near face) and is laid in the middle of the gap.
+    eared, near = bust("Eared", flap=.0094), HEAD_RADIUS + .0094
+    line = down(HEAD_RADIUS + .0042, top=1.6, bottom=1.44, step=.004)
+    assert .004 < min(gap(eared, p) for p in line) < .9 * CLEAR
+    new, laid = oc.rest_on([line], eared, CLEAR, 0.)[0], oc.rest_on([line], eared, CLEAR, 0., 0.)[0]
+    assert len(new) == len(line) and max((a - b).length for a, b in zip(new, laid)) < 1e-9
+    assert max((a - b).length for a, b in zip(line, new)) < .001
+    assert min(gap(eared, p) for p in new) > .0044 and max(p.x for p in new) < near - .0044
+    # Behind a plate 4 mm off the head no hair stands 5 mm off the skin. Hair that dips into the head there comes
+    # out into the middle of that gap, whole, whether it is pushed or laid (pushed it came out 51 mm past the
+    # plate's near face; laid, 9 mm past it, and it ended there).
+    close, near = bust("Close", flap=.004), HEAD_RADIUS + .004
+    for depth in (.002, .008):
+        dip = down(HEAD_RADIUS - depth, top=1.6, bottom=1.44, step=.004)
+        assert abs(min(gap(close, p) for p in dip) + depth) < 2e-4
+        for push in (oc.REST_PUSH, 0.):
+            new = oc.rest_on([dip], close, CLEAR, 0., push)[0]
+            assert len(new) == len(dip) and abs(length(new) / length(dip) - 1.) < .01
+            assert min(gap(close, p) for p in new) > .0018 and max(p.x for p in new) < near - .0018
+    # Where the plate stands 2 cm off, the same hair is pushed out of the head and stands clear of both.
+    far = bust("Far", flap=.02)
+    dip = down(HEAD_RADIUS - .002, top=1.6, bottom=1.44, step=.004)
+    checked(far, dip, oc.rest_on([dip], far, CLEAR, 0.)[0])
+
+
 if __name__ == "__main__":
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete()
@@ -479,4 +513,5 @@ if __name__ == "__main__":
     test_operator(whole_bust)
     test_proxy(curves, whole_bust)
     test_push(curves, whole_bust)
+    test_gap(curves)
     print("Rest checks passed")

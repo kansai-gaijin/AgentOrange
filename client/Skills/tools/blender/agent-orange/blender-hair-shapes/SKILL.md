@@ -367,6 +367,15 @@ ornaments):
       body goes out that far, and its end is laid from there. With 6 cm, one lock of that pigtail
       moved 6 to 7 cm and stood apart from the rest. `push=0` lays everything. Hair that meets the
       skin end-on (drawn straight down through a shoulder) is always laid.
+    - **Hair in a narrow gap between two skins stays in it** (1.2.101). Two curves of hair15's right
+      pigtail pass behind the ear, 4.4 mm from the skull and 5.0 from the ear. That is a tenth of a
+      millimetre nearer than a curve may stand (the 5 mm clearance counts from 4.5). Push Out took
+      them off the skull, through the ear and out of its far side, 4.4 and 5.3 cm, and a curve of
+      the lock beside them 2.6 cm. That lock grew a ladder of crosswise strands down the back of
+      the pigtail: 19 strands with four or more turns sharper than 60 degrees. Now a push never
+      leads on into skin, and above the shoulders those two locks move 2.3 mm at most. In a gap
+      narrower than twice the clearance, hair lies half way between the two skins. Before, in a
+      4 mm gap, a curve was lifted off one skin into the other and came out on the far side of it.
     - Since 1.2.97, `S.rest` reuses the preview grids of unrelated locks. Rebuilding a whole
       style after settling a few ends used to take longer than solving the contact. For separate
       locks on opposite shoulders, you can put both calls in one `with S.batch():` and convert
@@ -378,12 +387,17 @@ ornaments):
       it runs on along it, 5 mm off (`clearance=`), the way its own end leads, else downhill, and it
       stays as long as it was. Past the body it hangs on as drawn. A root, and hair that lies on the
       head from its root, stays where it is. Rested a second time, nothing moves.
-    - Give every group of one lock of hair in ONE call (all the groups of a pigtail). The curves pile
-      up where they lie, as a rope let down on a table: the side it turns towards ends up on top. A
-      curve lands on the curves that pass under it, higher by `stack` (0.6) of how far apart the two
-      came down. `stack=0` lays every curve on the skin, a sheet. Lifting the curves that landed
-      behind instead left them on a shelf in mid-air, 6 cm over the shoulder. Curves that are only
-      pushed don't depend on each other.
+    - Curves that are laid pile up where they lie, as a rope let down on a table: the side it turns
+      towards ends up on top. A curve lands on the curves that pass under it, higher by `stack` (0.6)
+      of how far apart the two came down. `stack=0` lays every curve on the skin, a sheet. Lifting
+      the curves that landed behind instead left them on a shelf in mid-air, 6 cm over the shoulder.
+      Only the curves of one call pile on each other, so one call gets the groups that should lie
+      as one heap. Curves that are only pushed don't depend on each other.
+    - A pigtail of styled locks: rest each lock (group) in a call of its own, all of them inside
+      one `with S.batch():`, and convert after it. hair15's right pigtail (10 locks, 153 curves)
+      given in ONE call ended 18 curves elsewhere than lock by lock, by up to 39 mm, and one of
+      them stood out of the bell. Lock by lock, both pigtails (28 locks) on the proxy and then on
+      the head took 11 s.
     - Rest after rooting through a tie: `flow_group(tie=)` first, then `S.rest`. A short tip line
       that starts at the shoulder has no way down to it until it has its way from the tie.
     - Hair sags only onto skin that faces up. Off the end of a shoulder it hangs down; it doesn't
