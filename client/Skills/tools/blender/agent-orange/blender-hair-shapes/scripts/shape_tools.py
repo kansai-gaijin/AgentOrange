@@ -348,10 +348,12 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     pigtail, a plume): every line's root is its end at the tie (tie_lines()), then a root on cap= (or the head) under
     the tie and a point inside its opening go ahead of it (through_tie()). Pieces shorter than min_length that a cut
     at the tie leaves are dropped. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs) leaves out lines shorter
-    than that share of the median length: on a closed lock a short line's walls to its full-length neighbours
-    stretch into a fin (try 0.4). A closed lock left with two lines gets one wall between them, a ribbon (before
-    1.2.94 it got none and converted to nothing). Convert afterwards, as for any group. With several projects use()
-    one first."""
+    than that share of the lock's full length: on a closed lock a short line's walls to its full-length neighbours
+    stretch into a fin (try 0.4). The full length is the median of the longer half of the lines (1.2.102): half the
+    lines can be stubs, and one overlong line does not count. Before, it was the median of all the lines, a stub's
+    own length where most lines were short, so stubs stayed. The report's stubs says how many went. A closed lock
+    left with two lines gets one wall between them, a ribbon (before 1.2.94 it got none and converted to nothing).
+    Convert afterwards, as for any group. With several projects use() one first."""
     if not 0. <= stubs <= 1.:
         raise ValueError("Stubs must be between 0 and 1")
     _pkg, get = _mods()
@@ -380,11 +382,7 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         else:
             lines = oc.roots_first(lines, head, root_end, tips_at)
         if stubs > 0 and len(lines) > 2:
-            import numpy as np
-            lengths = [sum((q - p).length for p, q in zip(l, l[1:])) for l in lines]
-            cut = stubs * float(np.median(lengths))
-            info["stubs"] = sum(x < cut for x in lengths)
-            lines = [l for l, x in zip(lines, lengths) if x >= cut]
+            lines, info["stubs"] = oc.leave_out_stubs(lines, stubs)
         order = oc.order_across(lines)
     flow = get("blender.flow")
     spacing = kw.get("spacing", 0.008)

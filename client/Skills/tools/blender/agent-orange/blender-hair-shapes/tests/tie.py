@@ -286,6 +286,93 @@ def test_operator(head, tie):
     assert all(on_head(head, Vector(coords.to_blender(c.anchors[0].pos))) for c in made)
 
 
+def hanging(lengths, radius=.02):
+    """lines that hang straight down round a ring beside the tie, in order round it, each as long as asked"""
+    top = TIE_CENTRE + Vector((.04, 0., -.03))
+    lines = []
+    for i, length in enumerate(lengths):
+        a = math.tau * i / len(lengths)
+        first = top + Vector((math.cos(a), math.sin(a), 0.)) * radius
+        lines.append([first - Vector((0., 0., .01 * k)) for k in range(int(round(length / .01)) + 1)])
+    return lines
+
+
+def strips(name, lines, width=.002):
+    """a reference with a narrow flat strip down each line: a trace puts one line on each strip, as long as the strip,
+    so a traced lock gets lines of known lengths"""
+    centre = sum((l[0] for l in lines), Vector()) / len(lines)
+    verts, faces = [], []
+    for l in lines:
+        out = l[0] - centre
+        side = Vector((-out.y, out.x, 0.)).normalized() * (width / 2)
+        base = len(verts)
+        for p in l:
+            verts += [tuple(p - side), tuple(p + side)]
+        faces += [(base + 2 * k, base + 2 * k + 1, base + 2 * k + 3, base + 2 * k + 2) for k in range(len(l) - 1)]
+    data = bpy.data.meshes.new(name)
+    data.from_pydata(verts, [], faces)
+    ref = bpy.data.objects.new(name, data)
+    bpy.context.scene.collection.objects.link(ref)
+    bpy.context.view_layer.update()
+    return ref
+
+
+def test_stubs(tie):
+    """Leave Out Stubs measures a line against the lock's full-length lines, however many of its lines are short."""
+    coords = shapes._mods()[1]('blender.coords')
+    opts = dict(walls="CLOSED", tie=tie, hair_only=False, texture=False, spacing=.007, min_length=.04)
+
+    def traced(name, lines, stubs):
+        ref = strips(name, lines)
+        info = shapes.flow_group(ref, name, stubs=stubs, **opts)
+        project = shapes._current()[1]
+        tips = [Vector(coords.to_blender(project.items[c].anchors[-1].pos)).z for c in info["curves"]]
+        shapes.delete(info["group"])
+        bpy.data.objects.remove(ref)
+        return info, tips
+
+    # A lock with 9 short lines among its 17: eight of 33 cm, two of 20 and 23 cm, seven stubs. The median of all 17
+    # is the 23 cm line, and 80 % of that left out the seven stubs but kept the 20 and 23 cm lines.
+    short = [.05, .23, .06, .07, .20, .08, .09, .10, .12]
+    many = hanging([short[i // 2] if i % 2 == 0 else .33 for i in range(17)])
+    info, tips = traced("Many", many, .8)
+    assert info["lines"] == 17 and info["stubs"] == 9 and len(info["curves"]) == 8
+    assert max(tips) - min(tips) < .005                             # the eight left all reach the lock's tip
+    info, tips = traced("Many", many, .4)
+    assert info["stubs"] == 7 and len(info["curves"]) == 10         # 20 and 23 cm are over 40 % of 33 cm
+    # One short line among 9, at two thirds of the others: out at 80 %, in at 40 %.
+    one = hanging([.33] * 8 + [.22])
+    info, tips = traced("One", one, .8)
+    assert info["lines"] == 9 and info["stubs"] == 1 and len(info["curves"]) == 8
+    assert max(tips) - min(tips) < .005
+    info, tips = traced("One", one, .4)
+    assert info["stubs"] == 0 and len(info["curves"]) == 9
+    # Curves to Hair Shapes applies the same rule.
+    flow = shapes._mods()[1]('blender.flow')
+    curves = flow.curve_object(many, "Stubby")
+    bpy.ops.object.select_all(action='DESELECT')
+    root, project = shapes._current()
+    curves.select_set(True)
+    root.select_set(True)
+    bpy.context.view_layer.objects.active = root
+    before = set(project.items)
+    done = bpy.ops.hairmesh.curves_to_shapes(root_end='TIE', tie=tie.name, walls='CLOSED', join=0., stubs=.8)
+    assert done == {'FINISHED'}
+    project = shapes._current()[1]
+    made = [it for i, it in project.items.items() if i not in before and it.type == 'curve']
+    assert len(made) == 8
+    tips = [Vector(coords.to_blender(c.anchors[-1].pos)).z for c in made]
+    assert max(tips) - min(tips) < .005
+    # One overlong line (a trace that rounded the lock's tip and came back up) is not the measure, even among few
+    # lines: the others stay. A share of 0 is off, and two lines are left as they are.
+    oc = shapes._mods()[1]('blender.ops_curves')
+    for lengths in ([.2, .2, .4], [.2, .2, .2, .4], [.2] * 8 + [.4]):
+        kept, gone = oc.leave_out_stubs(hanging(lengths), .8)
+        assert gone == 0 and len(kept) == len(lengths)
+    assert oc.leave_out_stubs(many, 0.) == (many, 0)
+    assert oc.leave_out_stubs(hanging([.05, .33]), .8)[1] == 0
+
+
 if __name__ == "__main__":
     head_object, tie_object = scene()
     test_frame(head_object, tie_object)
@@ -296,4 +383,5 @@ if __name__ == "__main__":
     test_group(head_object, tie_object)
     test_collections()
     test_operator(head_object, tie_object)
+    test_stubs(tie_object)
     print("Tie checks passed")

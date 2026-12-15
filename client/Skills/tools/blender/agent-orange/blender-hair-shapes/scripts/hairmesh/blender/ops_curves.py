@@ -228,6 +228,32 @@ def join_pieces(lines, gap, cosmin=0.7):
         del lines[j]
 
 
+def full_length(lengths):
+    """the length Leave Out Stubs measures a lock's lines against: the median of the longer half of them (of two
+    middle lengths the shorter). The lines that run the whole lock come out within a few per cent of each other, and
+    a stub (a trace that ends at the region's edge, a loop a triangle ends, a piece a cut at the tie left) can be any
+    length under them, so the full length is read off the longer lines. Half the lines can be stubs and it is still
+    a full-length line's. The median of all the lines (before 1.2.102) is a stub's own length there, and a share of
+    it leaves stubs in: one pigtail lock of hair15 had 9 short lines among its 17, 80 % of the median of the 17 took
+    out 7, and curves of 16 and 23 cm stayed beside eight of 33 to 34. Nor is it ever the one longest line, which
+    can be a trace that rounded the lock's tip and came back up its other side (tie_lines() cuts it only where it
+    comes back more than half the way). Of three lines or more at least two are as long as it, so two always stay."""
+    x = sorted(lengths)
+    n = len(x)
+    return x[n // 2 + (n - n // 2 - 1) // 2]
+
+
+def leave_out_stubs(lines, share):
+    """Leave Out Stubs: the lines without those shorter than `share` of their lock's full length (full_length()), and
+    how many went. A share of 0 is off, and two lines are left as they are."""
+    if share <= 0 or len(lines) < 3:
+        return lines, 0
+    ln = [sum((b - a).length for a, b in zip(l, l[1:])) for l in lines]
+    cut = share * full_length(ln)
+    kept = [l for l, x in zip(lines, ln) if x >= cut]
+    return kept, len(lines) - len(kept)
+
+
 FREE = 0.008                                                        # an end this far off the head hangs free: a tip
 
 
@@ -1356,7 +1382,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
     anchors: IntProperty(name='Anchors', default=0, min=0, max=200,
                          description="Anchors per curve, evenly along it (0: the spline's own points)")
     stubs: FloatProperty(name='Leave Out Stubs', default=0.4, min=0.0, max=1.0, subtype='FACTOR',
-                         description="After the joins, a curve shorter than this share of its group's median length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours (0: keep every curve)")
+                         description="After the joins, a curve shorter than this share of its group's full length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours. The full length is the median of the longer half of the group's curves, so half of them can be stubs and one overlong curve does not count (0: keep every curve)")
     merge_roots: FloatProperty(name='Merge Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
                                description="Leave out interior curves whose roots are closer than this to a neighbour. Use for duplicate roots in imported loops. Zero keeps every root")
     fit_from: StringProperty(name='Fit From Head', default='',
@@ -1438,11 +1464,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 lines = join_pieces(lines, self.join)
             if tie is not None:                                     # before the stubs: a cut can leave one
                 lines = tie_lines(lines, tie)
-            if self.stubs > 0 and len(lines) > 2:
-                ln = [sum((b - a).length for a, b in zip(l, l[1:])) for l in lines]
-                cut = self.stubs * float(np.median(ln))
-                stubs += sum(x < cut for x in ln)
-                lines = [l for l, x in zip(lines, ln) if x >= cut]
+            lines, gone = leave_out_stubs(lines, self.stubs)
+            stubs += gone
             if fit is not None:                                     # after the joins: a fit can bring apart ends together
                 lines = [fit(l) for l in lines]
             if self.anchors >= 2:

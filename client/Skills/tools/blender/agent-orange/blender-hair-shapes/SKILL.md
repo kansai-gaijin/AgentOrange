@@ -224,8 +224,10 @@ ornaments):
   30 mm): pieces sharing a vertex, or a gap that runs straight on from both ends. Where three ends or
   more meet (a whorl) nothing joins.
   A loop that ends where a triangle merges its column into the next one can't be joined: curves under
-  40 % of their group's median length are left out (Leave Out Stubs), or they fold the walls between
-  their full-length neighbours. Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet.
+  40 % of their group's full length are left out (Leave Out Stubs), or they fold the walls between
+  their full-length neighbours. The full length is the median of the longer half of the group's
+  curves (1.2.102). Half of them can be stubs, and one overlong curve does not count. Before, it was
+  the median of all the curves. Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet.
   **Merge Roots** defaults to zero (1.2.71). Leave it there for a tight fan that opens into a wide
   fringe. Convert preserves the columns of a single open strip or closed ring down to coincident
   boundaries. It checks loop numbers when marking roots so a fold near the first row grows hair only
@@ -318,9 +320,20 @@ ornaments):
       the tie. One that rounds a blunt tip and comes back up the other side is cut at the tip.
       `S.tie_lines(lines, tie)` does both for your own lines. `S.through_tie(lines, tie, cap)` adds
       the roots.
-    - `stubs=.4` leaves out lines under 40 % of the median length, as Leave Out Stubs does. A closed
-      plume traced with its stubs, and with a line that went round its tip left whole, grew flat
-      fins beside the tip.
+    - `stubs=.4` leaves out lines under 40 % of the lock's full length, as Leave Out Stubs does. A
+      closed plume traced with its stubs, and with a line that went round its tip left whole, grew
+      flat fins beside the tip. `info["stubs"]` says how many lines went.
+    - The full length is the median of the longer half of the lines (1.2.102). Half the lines can be
+      stubs, and one overlong line does not count. Before, the share was of the median of all the
+      lines. In a lock where most lines are short that median is a short line's own length. One
+      pigtail lock of hair15 reported 17 lines, 7 stubs and 10 curves with `stubs=.8`. Two of the 10
+      were still 16 and 23 cm, beside eight of 33 to 34 cm. A test lock with that pattern (eight
+      lines of 33 cm, two of 20 and 23 cm, seven stubs) now loses all nine short lines at
+      `stubs=.8`, and the seven stubs at `stubs=.4`.
+    - On hair15 three of a pigtail's ten closed locks grew a ladder of strands across the lock. Each
+      had a curve much shorter than the rest: 49 %, 66 % and 70 % of the lock's median length.
+      Locks whose curves all reach about 75 % had none. Rebuilt with `stubs=.8`, the second lock
+      had 8 curves of 41 to 44 cm and clean strands.
     - Several locks from one tie (spikes fanned over a pigtail): trace the cluster once with
       `S.flow_lines` over every face past the tie, then group the lines by where their tips meet.
       Give each face to the lock of its nearest line and call `flow_group` once per lock. Lines
