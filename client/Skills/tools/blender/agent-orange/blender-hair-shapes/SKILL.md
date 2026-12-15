@@ -537,7 +537,11 @@ Build all of this in one collection, `HairShapes`.
   - Give `lift` as about 0.85 × the braid's `width`, so the plaits lie on the scalp.
   - Space rings about 1.4 × `width` apart, or set a spiral's (r1 − r0) / turns to that. The braid is
     1.8 × `width` across, and neighbouring rings press together.
-- `hs.tie(name, center, axis, radius)`: an elastic, a small torus.
+- `hs.tie(name, center, axis, radius)` makes a smooth elastic with its opening along the hair.
+  From 1.2.91, ties share a dark ribbed fabric by default. Pass `material=hs.tie_material(
+  "Band", colour=(0.08, 0.02, 0.04), ribs=0)` for a smooth band in a different colour.
+  In Blender 5.3 a material's display colour alone can leave the shader white in a render.
+  The helper sets both colours. Passing your own material uses it unchanged.
 - `hs.strip(name, root_points, tip_points, rows)`: a mesh sheet with its root edge creased.
   - It suits flat sections that lie on the head, where a round tube would stand too far off it; you
     can also sculpt it further.

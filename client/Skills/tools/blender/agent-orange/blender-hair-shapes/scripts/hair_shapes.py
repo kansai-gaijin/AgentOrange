@@ -510,16 +510,61 @@ def to_cap(cap, locks, tol=0.002, along=SHAPES, far=0.02):
     return moved
 
 
+def tie_material(name="Hair elastic", colour=(0.006, 0.005, 0.007), roughness=0.55, ribs=12):
+    """A new fabric material for tie(). Linear RGB in the viewport and on the shader. Set ribs to 0 for smooth."""
+    if not isinstance(ribs, int) or ribs < 0:
+        raise ValueError("Ribs must be a nonnegative integer")
+    mat = bpy.data.materials.new(name)
+    mat.diffuse_color = (*colour, 1.)
+    mat.roughness = roughness
+    nodes = mat.node_tree.nodes
+    shader = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
+    shader.inputs["Base Color"].default_value = mat.diffuse_color
+    shader.inputs["Roughness"].default_value = roughness
+    shader.inputs["Sheen Weight"].default_value = .055
+    if ribs:
+        # Torus UV.y goes once around the cord. An integer number of turns keeps the height continuous at the seam.
+        def node(kind, x):
+            n = nodes.new(kind)
+            n.location = (shader.location.x + x, shader.location.y)
+            return n
+
+        uv = node("ShaderNodeTexCoord", -1010)
+        sep = node("ShaderNodeSeparateXYZ", -800)
+        phase = node("ShaderNodeMath", -610)
+        phase.operation = "MULTIPLY"
+        phase.inputs[1].default_value = math.tau * ribs
+        wave = node("ShaderNodeMath", -420)
+        wave.operation = "SINE"
+        bump = node("ShaderNodeBump", -220)
+        bump.inputs["Strength"].default_value = .28
+        bump.inputs["Distance"].default_value = .00011
+        link = mat.node_tree.links.new
+        link(uv.outputs["UV"], sep.inputs[0])
+        link(sep.outputs["Y"], phase.inputs[0])
+        link(phase.outputs[0], wave.inputs[0])
+        link(wave.outputs[0], bump.inputs["Height"])
+        link(bump.outputs["Normal"], shader.inputs["Normal"])
+    return mat
+
+
 def tie(name, center, axis, radius=0.007, thickness=0.0016, material=None):
-    """An elastic or hair tie: a torus at center, its hole along axis (the hair's direction there)."""
-    bpy.ops.mesh.primitive_torus_add(major_radius=radius, minor_radius=thickness, major_segments=32, minor_segments=8,
-                                     location=center)
+    """An elastic at center, its hole along axis (the hair's direction there). Defaults to dark ribbed fabric."""
+    bpy.ops.mesh.primitive_torus_add(major_radius=radius, minor_radius=thickness, major_segments=48, minor_segments=16,
+                                     location=center, generate_uvs=True)
     ob = bpy.context.active_object
     ob.name = name
     ob.rotation_mode = "QUATERNION"
     ob.rotation_quaternion = Vector((0, 0, 1)).rotation_difference(Vector(axis).normalized())
-    if material:
-        ob.data.materials.append(material)
+    for face in ob.data.polygons:
+        face.use_smooth = True
+    if material is None:
+        material = next((m for m in bpy.data.materials if m.get("hs_default_elastic") and not m.library), None)
+        if material is None:
+            material = tie_material()
+            material["hs_default_elastic"] = True
+    ob.data.materials.append(material)
+    ob.color = material.diffuse_color
     return ob
 
 

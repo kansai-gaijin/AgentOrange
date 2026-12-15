@@ -114,6 +114,23 @@ def test_root_taper():
     assert r == p and varied != soft and profile(0.)[1] == full
 
 
+def test_tie():
+    old = bpy.data.materials.new("Hair elastic")
+    a = hs.tie("Elastic", (0., 0., 0.), (0., 1., 0.))
+    b = hs.tie("Second elastic", (0., 0., .1), (0., 1., 0.))
+    mat = a.active_material
+    assert mat == b.active_material and mat != old
+    assert all(f.use_smooth for f in a.data.polygons) and a.data.uv_layers.active
+    shader = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    assert shader.inputs["Normal"].is_linked
+    assert shader.inputs["Base Color"].default_value[:] == mat.diffuse_color[:] == a.color[:]
+    colour = (.125, .25, .5)
+    custom = hs.tie_material("Plain", colour=colour, ribs=0)
+    c = hs.tie("Custom", (0., 0., 0.), (1., 0., 0.), material=custom)
+    assert c.active_material == custom and c.color[:3] == colour
+    assert not any(n.type == "BUMP" for n in custom.node_tree.nodes)
+
+
 def test_mixed():
     a, b = make("Layered"), make("Duplicate")
     fixed = hs.hair("Fixed", guides=4, children=0, clump=0, trim=0)
@@ -201,6 +218,7 @@ for kind in ("Duplicate", "Layered", "Switched"):
     test_counts(kind)
 test_flyaways()
 test_root_taper()
+test_tie()
 test_mixed()
 test_filtered()
 test_section_roots()
