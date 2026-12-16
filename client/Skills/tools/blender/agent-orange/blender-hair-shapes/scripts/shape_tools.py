@@ -423,8 +423,19 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     where its trace begins, to its tip, measured by taking every line through the tie as traced. Every line of the
     call is then beside every other, and the share is of the whole curve. A line that begins
     low on the lock and reaches its end is full length however short its trace, and a piece near the tie that ends
-    well above the others goes however long its trace. The
-    report's stubs says how many went, stubs_short how many of them as stubs and stubs_off how many as strays. If
+    well above the others goes however long its trace.
+    A line's beginning is judged too (1.2.111), against the surface hair grows from: cap=, else placement's cap,
+    else the project's head. A line that begins in the air (more than 8 mm from that surface, past its open rim)
+    where the lines beside its beginning have already run more than 1 - stubs of their length is left out as
+    late: a trace that started part-way down a lock and reached its tip. Rooted on the cap it would cross open
+    air to where it begins. A line that begins over the cap stays however late it begins, hair can root there;
+    so does a lock whose lines all begin in the air at about the same place, where it comes out from under the
+    hair above. Pass the cap: the head has skin where no hair grows, a line beside the cheek begins over it, and
+    is not judged. Without any of the three, and with tie=, no beginning is judged. Two short lines that end
+    beside each other and away from every other line go as strays when both are shorter than stubs x the full
+    length (ops_curves.judge_ends). The
+    report's stubs says how many went, stubs_short how many of them as stubs, stubs_off how many as strays and
+    stubs_late how many as late starters. If
     fewer than two lines would stay, none goes. A closed lock
     left with two lines gets one wall between them, a ribbon (before 1.2.94 it got none and converted to nothing).
     root_gap (world units; default a quarter of spacing, 0 off) spreads neighbouring roots that coincide (1.2.107,
@@ -480,10 +491,16 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
                 if (cap or skull) is None:
                     raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
                 lengths = oc.tie_lengths(lines, tie, cap or skull, skull)
-            verdict = oc.judge_ends(lines, stubs, lengths)
+            free = None
+            if tie is None:                                         # where hair grows: beginnings in the air are judged
+                grows = cap or (placement or {}).get("cap") or oc.hair_head(bpy.context, root)
+                if grows is not None:
+                    free = oc.begins_in_air(lines, grows)
+            verdict = oc.judge_ends(lines, stubs, lengths, free)
             lines = [l for l, v in zip(lines, verdict) if not v]
             info["stubs_short"], info["stubs_off"] = verdict.count('short'), verdict.count('off')
-            info["stubs"] = info["stubs_short"] + info["stubs_off"]
+            info["stubs_late"] = verdict.count('late')
+            info["stubs"] = info["stubs_short"] + info["stubs_off"] + info["stubs_late"]
         order = oc.order_across(lines)
     flow = get("blender.flow")
     spacing = kw.get("spacing", 0.008)

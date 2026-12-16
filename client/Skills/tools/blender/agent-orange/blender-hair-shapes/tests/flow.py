@@ -420,6 +420,130 @@ def test_stub_ends():
     assert len(tips) == 28 and max((p - tip).length for p in tips) < .001
 
 
+def flat(name, corners):
+    """a flat open mesh in the plane y = 0 with the given (x, z) corners: a piece of scalp, its outline the rim"""
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([(x, 0., z) for x, z in corners], [], [tuple(range(len(corners)))])
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    bpy.context.view_layer.update()
+    return ob
+
+
+def test_late_starts():
+    """Leave Out Stubs leaves out a line that begins in the air part-way down its lock, and two short lines that
+    end beside each other only. Hair begins on the scalp: what begins over the cap stays."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    cap = flat("Scalp", [(-.1, .2), (.1, .2), (.1, .3), (-.1, .3)])      # the hairline: its lower rim, at z = 0.2
+    # b) A leaf-shaped lock that comes out from under the hair above, 15 mm past the rim: twelve lines of 9 cm,
+    # narrow where they begin, 16 mm wide half-way down, one tip. Two more begin together on its widest part,
+    # 1.5 mm beside it, where the twelve are 4.6 cm along, and end in the tip with them.
+    tip = Vector((0., 0., .095))
+    ends = [tip + Vector(((7 * k % 11 - 5) * 1e-4, 0., (3 * k % 7 - 3) * 1e-4)) for k in range(14)]
+    leaf = [straight((.0005 * (k - 5.5), 0., .185), (.016 * (k - 5.5) / 11, 0., .14), 6)
+            + straight((.016 * (k - 5.5) / 11, 0., .14), ends[k], 6)[1:] for k in range(12)]
+    late = [straight((.0095 + .0015 * k, 0., .14), ends[12 + k], 6) for k in range(2)]
+    lock = leaf[:6] + late[:1] + leaf[6:] + late[1:]
+    where = [6, 13]
+    assert all(.089 < length(l) < .092 for l in leaf) and all(.044 < length(l) < .048 for l in late)
+    free = oc.begins_in_air(lock, cap)
+    assert free == [True] * 14
+    want = ['late' if k in where else '' for k in range(14)]
+    for share in (.6, .8, .9):
+        assert oc.judge_ends(lock, share, None, free) == want, share
+    assert oc.judge_ends(lock, .8) == [''] * 14                     # no surface given: no beginning is judged
+    assert oc.judge_ends(lock, .4, None, free) == [''] * 14         # 4.6 cm is under 60 % of the lines' 9 cm
+    assert oc.leave_out_stubs(lock, .8, None, free) == (leaf, 2)
+    flow = shapes._mods()[1]('blender.flow')
+    assert flow.runs(leaf, oc.order_across(leaf), .003, 2.5) == [oc.order_across(leaf)]     # one sheet
+    # d) A lock whose lines all begin past the rim at about the same place stays whole.
+    assert oc.begins_in_air(leaf, cap) == [True] * 12 and oc.judge_ends(leaf, .8, None, [True] * 12) == [''] * 12
+    # c) The same two lines when they begin over the scalp: hair can root there, however late it begins.
+    cheek = flat("Sideburn", [(.004, .12), (.1, .12), (.1, .3), (.004, .3)])
+    over = oc.begins_in_air(lock, cheek)
+    assert not over[6] and not over[13] and oc.judge_ends(lock, .8, None, over) == [''] * 14
+    # A line that begins within 8 mm of the rim lies on the hairline, and a closed surface has no rim.
+    near = [straight((.002 * k, 0., .2 - .003 * k), (.002 * k, 0., .1)) for k in range(5)]   # 0 to 12 mm past it
+    assert oc.begins_in_air(near, cap) == [False, False, False, True, True]
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=.05, location=(0., 0., .3))
+    assert oc.begins_in_air(lock, bpy.context.active_object) == [False] * 14
+    bpy.data.objects.remove(bpy.context.active_object)
+    # a) A wedge on a slanted hairline, its roots on the cap's rim: all stay, though each short line begins
+    # beside longer ones that are already on their way. Were they in the air, short lines would go as late.
+    wedge = [straight((-.012 + .034 * k / 27, 0., .122 + .051 * k / 27),
+                      tip + Vector(((7 * k % 11 - 5) * 1e-4, 0., (3 * k % 7 - 3) * 1e-4))) for k in range(28)]
+    slant = flat("Slant", [(-.012, .122), (.022, .173), (.022, .3), (-.012, .3)])
+    on_rim = oc.begins_in_air(wedge, slant)
+    assert on_rim == [False] * 28
+    for share in (.4, .6, .8, .9, .95):
+        assert oc.judge_ends(wedge, share, None, on_rim) == [''] * 28, share
+    assert 'late' in oc.judge_ends(wedge, .9, None, [True] * 28)
+    # e) What the ends say holds with beginnings judged: a line that ends at 60 % of the way goes as short, a
+    # slanted hem keeps every line, a stray goes as off.
+    side = [straight((.008 * k, 0., .18), (.008 * k, 0., .14 if k == 4 else .08)) for k in range(9)]
+    assert oc.begins_in_air(side, cap) == [True] * 9
+    assert oc.judge_ends(side, .8, None, [True] * 9) == [''] * 4 + ['short'] + [''] * 4
+    hem = [straight((.008 * k, 0., .18), (.008 * k, 0., .13 - .08 * k / 15)) for k in range(16)]
+    assert oc.judge_ends(hem, .8, None, [True] * 16) == [''] * 16
+    stray = straight(wedge[-1][0] + Vector((.002, 0., .002)), tip + Vector((.035, 0., 0.)))
+    assert oc.judge_ends(wedge + [stray], .8, None, [True] * 29)[-1] == 'off'
+    # f) Lengths from a shared root (hair through a tie): no beginning is judged.
+    assert oc.judge_ends(lock, .8, [.1] * 14, free) == [''] * 14
+    # Two short lines that leave a lock at its root row and end beside each other, 14 mm from every other line:
+    # each is the other's only line there. Both go, at every share; a pair as long as the lock stays.
+    point = [straight((.002 * (k - 5), 0., .2), (.0002 * (k - 5), 0., .15)) for k in range(11)]
+    pair = [straight((.011 + .0015 * k, 0., .2), (.026 - .0005 * k, 0., .203 + .0015 * k), 4) for k in range(2)]
+    assert all(.049 < length(l) < .052 for l in point) and all(.013 < length(l) < .016 for l in pair)
+    for share in (.4, .6, .8, .9):
+        assert oc.judge_ends(point + pair, share) == [''] * 11 + ['off'] * 2, share
+    ribbon = [straight((.011 + .0015 * k, 0., .2), (.058 - .0005 * k, 0., .21 + .0015 * k)) for k in range(2)]
+    assert oc.judge_ends(point + ribbon, .8) == [''] * 13
+    # Curves to Hair Shapes judges beginnings against the scene's hair cap, and says how many it left out.
+    coords = shapes._mods()[1]('blender.coords')
+    root, project = shapes._current()
+    bpy.types.Scene.hs_cap = bpy.props.PointerProperty(type=bpy.types.Object)
+    try:
+        for given, made in ((cap, 12), (None, 14)):
+            bpy.context.scene.hs_cap = given
+            curves = flow.curve_object(lock, "Leaf")
+            bpy.ops.object.select_all(action='DESELECT')
+            curves.select_set(True)
+            root.select_set(True)
+            bpy.context.view_layer.objects.active = root
+            before = set(project.items)
+            assert bpy.ops.hairmesh.curves_to_shapes(join=0., stubs=.8, root_end='HIGHER') == {'FINISHED'}
+            project = shapes._current()[1]
+            roots = [Vector(coords.to_blender(it.anchors[0].pos)).z for i, it in project.items.items()
+                     if i not in before and it.type == 'curve']
+            assert len(roots) == made and (min(roots) > .18) == (given is cap), (given, len(roots), min(roots))
+            bpy.data.objects.remove(curves)
+    finally:
+        bpy.context.scene.hs_cap = None
+        del bpy.types.Scene.hs_cap
+    # flow_group() judges them against cap=, else placement's cap, else the project's head, and reports them.
+    # Ten lines 4 mm apart, hanging from 15 mm past the rim; the last two begin 4.5 cm further down.
+    row = [straight((.004 * k, 0., .14 if k >= 8 else .185), (.004 * k, 0., .095)) for k in range(10)]
+    me = bpy.data.meshes.new("Strips")
+    verts = [(p.x + side, 0., p.z) for l in row for p in l for side in (-.001, .001)]
+    me.from_pydata(verts, [], [(18 * i + 2 * k, 18 * i + 2 * k + 1, 18 * i + 2 * k + 3, 18 * i + 2 * k + 2)
+                               for i in range(10) for k in range(8)])
+    ref = bpy.data.objects.new("Strips", me)
+    bpy.context.scene.collection.objects.link(ref)
+    bpy.context.view_layer.update()
+    opts = dict(walls="OPEN", segs=2, root_end="HIGHER", hair_only=False, texture=False, spacing=.004,
+                min_length=.02, stubs=.8, root_gap=0., outside=False)
+    for name, kw, judged in (("Cap", dict(cap=cap), True), ("Placed", dict(placement=dict(cap=cap, rise=.02)), True),
+                             ("Head", {}, False)):                  # (the test project's head is a closed sphere)
+        info = shapes.flow_group(ref, name, **opts, **kw)
+        begun_low = sum(x < 6. for x in info["lengths_cm"])        # a strip can get more than one line
+        assert info["lines"] >= 10 and begun_low >= 2 and max(info["lengths_cm"]) < 9.1, (name, info)
+        assert info["stubs_late"] == info["stubs"] == (begun_low if judged else 0), (name, info)
+        assert len(info["curves"]) == info["lines"] - info["stubs"] and info["stubs_short"] == info["stubs_off"] == 0
+        # Left out, the rest is one sheet. Kept, the late starters are a sheet of their own beside it.
+        assert info["sheets"] == ([len(info["curves"])] if judged else [info["lines"] - begun_low, begun_low]), (name, info)
+        shapes.delete(info["group"])
+
+
 def roof(name, peak, y):
     """a flat cap in the plane at y whose rim rises to a corner at `peak` (x, z), under 45 degrees on both sides"""
     x, z = peak
@@ -509,5 +633,6 @@ if __name__ == "__main__":
     test_converging_group()
     test_sheets_in_one_group()
     test_stub_ends()
+    test_late_starts()
     test_placed_roots()
     print("Flow checks passed")

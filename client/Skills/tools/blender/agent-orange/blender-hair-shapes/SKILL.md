@@ -235,8 +235,9 @@ ornaments):
   the walls between its neighbours. Since 1.2.109 a curve is judged by where it ends, not by how
   long it is. It goes when the lock runs on past its end by more than the rest of the share (60 %
   at 40 %) of the length of the curves beside it, or when it ends that far past them or away from
-  every other curve. A curve that ends where its lock ends stays, however short it is. The dialog's
-  report counts the two kinds apart. With Closed walls set it to 80 %: a curve that ends well
+  every other curve. A curve that ends where its lock ends stays, however short it is. Since 1.2.111
+  a curve that begins in the air, past the rim of the hair cap (the panel's Hair Cap; without one,
+  the head), part-way down its lock goes too. The dialog's report counts the three kinds apart. With Closed walls set it to 80 %: a curve that ends well
   before the curves beside it stretches the walls between them (see `stubs` under Hair that hangs
   from a tie, which has the rule and what was tested).
   With Root End Hangs From Tie each curve is measured from its root under the tie, its way from
@@ -436,7 +437,8 @@ ornaments):
     - `stubs=.8` leaves out lines that don't end where the lines beside them end, as Leave Out
       Stubs does. A closed plume traced with its stubs, and with a line that went round its tip
       left whole, grew flat fins beside the tip. `info["stubs"]` says how many lines went,
-      `info["stubs_short"]` how many of them as stubs and `info["stubs_off"]` how many as strays.
+      `info["stubs_short"]` how many of them as stubs, `info["stubs_off"]` how many as strays
+      and `info["stubs_late"]` how many as late starters (1.2.111).
     - **A line is judged by where it ends, not by how long it is** (1.2.109). It works for any
       lock or sheet, with or without a tie.
       - A **stub**: the lock runs on past the line's end by more than 1 − `stubs` of the length
@@ -496,6 +498,62 @@ ornaments):
         - Lines of another lock that pass beside a line's end count as its lock. Eight lines of
           6 cm traced with eight of 27 cm that pass 4 mm behind their ends all go at 0.4 and
           0.8, as they did by length. Trace one lock or one sheet per call where they overlap.
+    - **A line that begins in the air part-way down its lock is left out too** (1.2.111), as a
+      late starter. Pass the cap for this: `cap=cap`, or `placement=dict(cap=cap, ...)`.
+      - Hair begins on the scalp only. A line begins **in the air** when its first point is more
+        than 8 mm from the cap and the cap's nearest point is on its open rim: past the edge of
+        the scalp. It is a late starter when the lines beside its beginning have by then run
+        more than 1 − `stubs` of their length. That is read off the half of them that has run
+        furthest, so lines that begin late together don't vouch for each other.
+      - A line that begins over the cap stays, however late it begins: hair can root there.
+        The short lines of a wedge on a slanted hairline begin on the rim beside long lines that
+        are well on their way, and all of them are real. A lock whose lines all begin in the air
+        at about the same place stays whole too: it comes out from under the hair above it.
+      - Without `cap=` or a placement cap the project's head is the surface. A head has skin
+        where no hair grows, so a line beside the cheek begins over it and is not judged, and a
+        closed head has no rim at all. With no surface, and with `tie=`, no beginning is judged.
+        Curves to Hair Shapes uses the panel's Hair Cap, else the head.
+      - Seen on hair15 with 1.2.109: four pointed locks beside the cheek, from under a fringe,
+        each traced with open walls, `stubs=.8` and placement on the cap.
+        - A leaf-shaped lock of 14 lines. Twelve of 9.0 to 9.6 cm begin 11 to 14 mm from the
+          cap. Two of 3.7 and 4.0 cm end in the tip with them but begin on the lock's widest
+          part, 27 and 28 mm from the cap, 1.8 mm beside a line that is 5.1 cm into its 9.1 cm.
+          1.2.109 kept both. Placement took their roots to another stretch of the rim, 34 mm
+          from the other roots. They became a sheet of their own (sheets [2, 12]), 6.4 cm long,
+          and hair ran from the sideburn across the cheek to the lock's tip.
+        - A lock of 17 lines: three of 5.2 cm began about 2 cm down it and ended in its tip.
+          1.2.109 kept them as a second sheet along the first (sheets [3, 11]), and the mesh had
+          `hs_roots` 11 of 24.
+        - A lock with two lines of 3.8 cm that begin on the cap itself, 4 mm inside its rim,
+          and end in the tip. They are hair and stay, in 1.2.109 and now.
+      - 1.2.111 was run on those locks' saved lines, with each line's distance to the cap as
+        measured then. It was not rebuilt in the scene. At 0.8 the first lock keeps its 12 lines
+        (2 late), the second 11 (3 stubs, 3 late), and the lock that begins on the cap all 11.
+        At 0.4 the first lock loses only one of its two, and at 0.6 the second keeps its three:
+        2 cm is under 40 % of its 7.4 cm.
+      - Tested on made-up lines and a flat open cap (`tests/flow.py`):
+        - A leaf-shaped lock that begins 15 mm past the rim, twelve lines of 9 cm, with two
+          that begin together half-way down: both go at 0.6, 0.8 and 0.9, the twelve stay, one
+          sheet. At 0.4 both stay. The same two beginning over a cap stay.
+        - 28 lines of 2.5 to 7.6 cm with their roots on a slanted rim, meeting in one tip: none
+          goes at 0.4 to 0.95. Judged as if they began in the air, some went at 0.9.
+        - Lines up to 6 mm past the rim count as on the hairline, and from 9 mm as in the air.
+        - Traced with `flow_group`: ten strips 4 mm apart, two of them beginning 4.5 cm lower.
+          With `cap=` or a placement cap the lines on those two go and the rest is one sheet.
+          With only a closed head they stay and make a second sheet.
+      - What it does not do: where the lines are sparse a late line at the lock's edge has too
+        few lines beside it. With the same strips 7 mm apart only one of the two went.
+    - **Two short lines that end beside each other, away from every other line, go as strays**
+      (1.2.111). Each was the other's nearest line, so neither ended alone, and neither was
+      measured against the lock. Such a line is now judged by length, as before 1.2.109: it
+      goes when it is shorter than `stubs` × the full length of all the lines. A pair as long
+      as the lock stays.
+      - Seen on hair15 with 1.2.109: a lock of 13 lines, eleven of 4.3 to 5.1 cm and two of 1.6
+        and 1.3 cm. The two begin on the lock's root row and end 14 mm or more from every
+        other line, 2 to 3 mm from each other. 1.2.109 kept them as a sheet of two.
+      - On the saved lines 1.2.111 leaves both out at 0.4, 0.6 and 0.8. Tested on a made-up
+        lock of eleven lines of 5 cm with two of 1.5 cm that leave it sideways: both go at 0.4
+        to 0.9, and two of 5 cm stay at 0.8.
     - **With a tie, a line is measured as the curve it becomes** (1.2.106): from its root under
       the tie, through the opening and along the way to where its trace begins, then the trace.
       Before, only the trace counted. A lock that shows on a sculpt in pieces, between the locks

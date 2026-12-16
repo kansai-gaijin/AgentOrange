@@ -275,10 +275,60 @@ def _beside_ends(lines):
     return gap, on, same
 
 
-def judge_ends(lines, share, lengths=None):
+def _open_rim(ob):
+    """the open rim of mesh object ob, as nearest_on() sees its surface: the two ends of every edge that has one
+    face, in ob's space, (edges, 2, 3)"""
+    try:
+        ob.closest_point_on_mesh((0.0, 0.0, 0.0))
+        me = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    except RuntimeError:                                            # not evaluated: its own mesh answers (nearest_on())
+        me = ob.data
+    used = np.empty(len(me.loops), np.int32)
+    me.loops.foreach_get('edge_index', used)
+    ends = np.empty(len(me.edges) * 2, np.int32)
+    me.edges.foreach_get('vertices', ends)
+    co = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get('co', co)
+    open_ = np.bincount(used, minlength=len(me.edges)) == 1
+    return co.reshape(-1, 3).astype(float)[ends.reshape(-1, 2)[open_]]
+
+
+def begins_in_air(lines, surface):
+    """for each root-first line, whether it begins in the air: further than FREE from `surface`, the mesh hair
+    grows from (the hair cap, else the head), with the surface's nearest point on its open rim. So the line begins
+    past the edge of the scalp, where no hair roots: it is a piece of hair that began somewhere else. A line that
+    begins over the surface, however high over it, can be hair that roots there, and one that begins on the rim or
+    within FREE of it lies on the hairline. A surface without an open rim (a closed head) has no line in the air.
+    judge_ends() takes the answer as `free`."""
+    rim = _open_rim(surface)
+    if not len(rim):
+        return [False] * len(lines)
+    mw = reference_matrix(surface)
+    inv = mw.inverted()
+    M = np.array(mw)
+    rim = rim @ M[:3, :3].T + M[:3, 3]
+    a, d = rim[:, 0], rim[:, 1] - rim[:, 0]
+    dd = np.maximum((d * d).sum(1), 1e-18)
+    out = []
+    for l in lines:
+        p = Vector(l[0])
+        ok, q, _n, _i = nearest_on(surface, inv @ p)
+        if not ok:
+            out.append(False)
+            continue
+        far = (mw @ q - p).length
+        x = np.array(p, float)
+        t = np.clip(((x - a) * d).sum(1) / dd, 0.0, 1.0)
+        to_rim = float(np.linalg.norm(a + t[:, None] * d - x, axis=1).min())
+        out.append(far > FREE and to_rim <= far + 1e-5)
+    return out
+
+
+def judge_ends(lines, share, lengths=None, free=None):
     """Leave Out Stubs' verdict on each root-first line: '' it stays, 'short' the lock runs on past its end (a
     stub), 'off' it ends where the lines beside it don't (it left the lock, ran on past its end, or rounded its tip
-    and came back up the other side). A share of 0 is off, and two lines are left as they are.
+    and came back up the other side), 'late' it begins in the air part-way down its lock (1.2.111, with `free`). A
+    share of 0 is off, and two lines are left as they are.
     A line is judged by where it ends, not by how long it is (1.2.109). Beside a line's end are the lines that pass
     within STUB_BESIDE of the length there (within 1 - share of it where that is more), and the STUB_NEAR lines
     nearest it however far off. The length there is the full length of the lines that pass within the line's own
@@ -302,6 +352,27 @@ def judge_ends(lines, share, lengths=None):
     measured as the curves it becomes). Then every line is beside every other, a line ends past another by the
     difference of their lengths, and the share is of those lengths: a line that begins low on the lock and reaches
     its end stays, and a piece near the tie goes, as in 1.2.106. A line that ends alone is 'off' there too.
+    Two lines that end beside each other and away from every other line (1.2.111) vouch only for each other: each
+    is the other's nearest line, so neither ends alone, and of the STUB_NEAR lines nearest its end one is its
+    partner, so it is not measured against the lock either. A line with one line only beside its end (within the
+    way that makes an end alone) is therefore judged by length, as every line was before 1.2.109, when that one
+    line is left out or has only this line beside its own end: it goes as 'off' when it is shorter than `share` of
+    the full length of all the lines, and in a pair when both are (on hair15: two lines of 1.6 and 1.3 cm that
+    left a lock of eleven lines of 4.3 to 5.1 cm at its root row and ended 14 mm from every one of them). A pair
+    as long as the lock stays: a ribbon of its own.
+    `free` (begins_in_air(): for each line, whether it begins in the air, past the rim of the surface hair grows
+    from) lets the beginnings be judged too (1.2.111). A line that ends where its lock ends can still begin
+    part-way down it: a trace that started on the lock's widest part, beside lines that began where the lock comes
+    out from under the hair above. Rooted on the scalp it would cross open air to get there. Hair begins on the
+    scalp only, so such a line is 'late' when it begins in the air and the lock is well under way there: read off
+    the lines beside its beginning as the end is read off the lines beside its end, each of them having run some
+    way before its point nearest that beginning (or, where it begins after, minus as far as the line has run at
+    its point nearest that one's beginning), the median of the longer half, the line's own 0 among them, more than
+    (1 - share) of the full length of those lines. So lines that begin late together don't vouch for each other,
+    and a lock whose lines all begin in the air at about the same place stays whole. A line that does not begin
+    in the air is never late: the short lines of a wedge on a slanted hairline begin on the scalp right beside
+    long lines that are most of their way along. Without `free`, and with `lengths` (through a tie every line
+    gets its way up to the tie), no beginning is judged.
     If fewer than two lines would stay, the lines agree on no end and all stay."""
     n = len(lines)
     if share <= 0 or n < 3:
@@ -334,13 +405,41 @@ def judge_ends(lines, share, lengths=None):
             verdict.append('short' if same[i][others].mean() >= 0.5 else 'off')
         else:
             verdict.append('off' if end < -slack else '')
+    if own:
+        whole = share * full_length(ln)
+        only = {}                                                   # the one line beside a line's end, where there is just one
+        for i in range(n):
+            near = gap[i] <= nearest[i, -1]
+            near[i] = True
+            reach = max((1 - share) * full_length(ln[near | (gap[i] <= ln[i])]), alone)
+            if nearest[i, 0] <= reach < nearest[i, 1]:
+                only[i] = int(gap[i].argmin())
+        ends = list(verdict)
+        for i, j in only.items():
+            if not ends[i] and ln[i] < whole and (ends[j] or (only.get(j) == i and ln[j] < whole)):
+                verdict[i] = 'off'
+    if own and free is not None and any(free):
+        gap, ran, _same = _beside_ends([l[::-1] for l in lines])   # the same from the beginnings: each line turned round
+        before = ran - ran.T                                        # before[i, j]: how far line j has run before the beginning of line i
+        nearest = np.sort(gap, axis=1)[:, :STUB_NEAR]
+        for i in range(n):
+            if verdict[i] or not free[i]:
+                continue
+            near = gap[i] <= nearest[i, -1]
+            near[i] = True
+            there = full_length(ln[near | (gap[i] <= ln[i])])
+            beside = near | (gap[i] <= max(1 - share, STUB_BESIDE) * there)
+            if full_length(before[i][beside]) > (1 - share) * full_length(ln[beside]):
+                verdict[i] = 'late'
     return verdict if verdict.count('') >= 2 else [''] * n
 
 
-def leave_out_stubs(lines, share, lengths=None):
+def leave_out_stubs(lines, share, lengths=None, free=None):
     """Leave Out Stubs: the root-first lines without those that don't end where their lock does (judge_ends(): the
     lock runs on past a line's end by more than 1 - `share` of the length of the lines beside it, or the line ends
     off the lock), and how many went. A share of 0 is off, and two lines are left as they are.
+    `free` (begins_in_air(lines, the hair cap or the head)) also leaves out a line that begins in the air part-way
+    down its lock; without it no beginning is judged.
     `lengths` gives each line's length from a root the lines share; without it a line is judged by where its end
     lies among the other lines. Hair that hangs from a tie gives tie_lengths(): a line's way from the tie to where
     its trace begins is part of its curve, so a line that begins low on the lock and reaches its end is full
@@ -354,7 +453,7 @@ def leave_out_stubs(lines, share, lengths=None):
     its own, and Even Roots fills the stretch with more: strands across the lock, their ends a step apart like rungs.
     Nothing later mends that, so on a closed lock the share is best 0.8. A line that ends off the lock does the
     same to the walls beside it, however long it is."""
-    verdict = judge_ends(lines, share, lengths)
+    verdict = judge_ends(lines, share, lengths, free)
     kept = [l for l, v in zip(lines, verdict) if not v]
     return (kept, len(lines) - len(kept)) if len(kept) < len(lines) else (lines, 0)
 
@@ -1746,7 +1845,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
     anchors: IntProperty(name='Anchors', default=0, min=0, max=200,
                          description="Anchors per curve, evenly along it (0: the spline's own points)")
     stubs: FloatProperty(name='Leave Out Stubs', default=0.4, min=0.0, max=1.0, subtype='FACTOR',
-                         description="After the joins, a curve that does not end where the curves beside it end is left out. A stub: the lock runs on past its end by more than the rest of this share (at 0.8, 20 %) of the length of the curves beside it, as a loop does that ends where a triangle merges its column into the next one. A stray: its end is that far past theirs, or away from every other curve. Either would fold the walls beside it. A curve that ends where its lock ends stays however short it is: the curves of a pointed lock that meet in its tip, or of a sheet with a slanted hem. Where the lock ends is read off the curves that run on furthest beside the curve's end, so half of them can be stubs (0: keep every curve). With Closed walls use 0.8: a curve that ends well before the curves beside it stretches the walls between them, and strands run across the lock. With Root End Hangs From Tie a curve is measured from its root under the tie, its way from the tie to where it begins included, against all the object's curves: a piece that begins low on the lock and reaches its end stays, and one that ends well above the others goes")
+                         description="After the joins, a curve that does not end where the curves beside it end is left out. A stub: the lock runs on past its end by more than the rest of this share (at 0.8, 20 %) of the length of the curves beside it, as a loop does that ends where a triangle merges its column into the next one. A stray: its end is that far past theirs, or away from every other curve. Either would fold the walls beside it. A curve that ends where its lock ends stays however short it is: the curves of a pointed lock that meet in its tip, or of a sheet with a slanted hem. Where the lock ends is read off the curves that run on furthest beside the curve's end, so half of them can be stubs (0: keep every curve). With Closed walls use 0.8: a curve that ends well before the curves beside it stretches the walls between them, and strands run across the lock. A curve that begins in the air, past the rim of the hair cap (or of the head, without a cap), where the curves beside its beginning are already that far along, is left out too: hair begins on the scalp, and such a curve is a piece of a lock that began higher up. With Root End Hangs From Tie a curve is measured from its root under the tie, its way from the tie to where it begins included, against all the object's curves: a piece that begins low on the lock and reaches its end stays, and one that ends well above the others goes")
     merge_roots: FloatProperty(name='Merge Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
                                description="Leave out interior curves whose roots are closer than this to a neighbour. Use for duplicate roots in imported loops. Zero keeps every root")
     spread_roots: FloatProperty(name='Spread Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
@@ -1822,7 +1921,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         if self.root_end == 'TIPS_AT' and (target is None or target.type != 'MESH'):
             self.report({'WARNING'}, 'Root End Tips At needs a mesh in Tips At')
             return {'CANCELLED'}
-        made, nwalls, short, stubs, astray, merged, spread = [], 0, 0, 0, 0, 0, 0
+        made, nwalls, short, stubs, astray, late, merged, spread = [], 0, 0, 0, 0, 0, 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
             lines = []
             for sp in ob.data.splines:
@@ -1849,10 +1948,12 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                     except ValueError as e:
                         self.report({'WARNING'}, str(e))
                         return {'CANCELLED'}
-                verdict = judge_ends(lines, self.stubs, lengths)
+                free = begins_in_air(lines, surface) if tie is None and surface is not None else None
+                verdict = judge_ends(lines, self.stubs, lengths, free)
                 lines = [l for l, v in zip(lines, verdict) if not v]
                 stubs += verdict.count('short')
                 astray += verdict.count('off')
+                late += verdict.count('late')
             if self.anchors >= 2:
                 lines = [[Vector(p) for p in resample(l, self.anchors)] for l in lines]
             lines = [l for l in (dedupe(l) for l in lines) if len(l) >= 2]
@@ -1906,6 +2007,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             msg += f' ({stubs} stub{"s" if stubs != 1 else ""} left out: the lock runs on past their ends)'
         if astray:
             msg += f' ({astray} left out that end{"s" if astray == 1 else ""} off the lock)'
+        if late:
+            msg += f' ({late} left out that begin{"s" if late == 1 else ""} in the air part-way down the lock)'
         if merged:
             msg += f' ({merged} merged into a neighbour at a shared root)'
         if spread:
