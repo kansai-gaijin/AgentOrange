@@ -229,7 +229,8 @@ def join_pieces(lines, gap, cosmin=0.7):
 
 
 def full_length(lengths):
-    """the length Leave Out Stubs measures a lock's lines against: the median of the longer half of them (of two
+    """the length Leave Out Stubs measures a lock's lines against, and how it reads where a lock ends off the lines
+    beside a line's end (judge_ends()): the median of the longer half of them (of two
     middle lengths the shorter). The lines that run the whole lock come out within a few per cent of each other, and
     a stub (a trace that ends at the region's edge, a loop a triangle ends, a piece a cut at the tie left) can be any
     length under them, so the full length is read off the longer lines. Half the lines can be stubs and it is still
@@ -243,26 +244,119 @@ def full_length(lengths):
     return x[n // 2 + (n - n // 2 - 1) // 2]
 
 
+STUB_BESIDE = 0.2                                                   # beside a line's end: the lines that pass within this share of the length there,
+STUB_NEAR = 2                                                       # and the lines nearest it however far off: this many
+STUB_ALONE = 3.0                                                    # an end this many times further from every line than ends usually lie from their nearest line is off the lock
+
+
+def _beside_ends(lines):
+    """for root-first lines, what lies beside each line's end: gap[i, j] how far the end of line i is from line j
+    (from itself: inf), on[i, j] how far line j runs on from its point nearest that end (0 where that is j's own
+    end), same[i, j] whether j runs there the way i does at its end"""
+    P = [np.array([tuple(p) for p in l], float).reshape(-1, 3) for l in lines]
+    P = [p if len(p) > 1 else p.repeat(2, 0) for p in P]
+    n = len(P)
+    tips = np.stack([p[-1] for p in P])
+    way = np.stack([p[-1] - p[max(len(p) - 4, 0)] for p in P])
+    gap, on, same = np.full((n, n), np.inf), np.zeros((n, n)), np.ones((n, n), bool)
+    rows = np.arange(n)
+    for j, p in enumerate(P):
+        a, d = p[:-1], np.diff(p, axis=0)
+        dd = (d * d).sum(1)
+        seg = np.sqrt(dd)
+        left = seg.sum() - np.concatenate(([0.0], np.cumsum(seg)[:-1]))     # of line j, from each segment's start
+        t = np.clip(((tips[:, None] - a[None]) * d[None]).sum(2) / np.maximum(dd, 1e-18), 0.0, 1.0)
+        off = np.linalg.norm(a[None] + t[..., None] * d[None] - tips[:, None], axis=2)
+        k = off.argmin(1)
+        gap[:, j] = off[rows, k]
+        on[:, j] = np.maximum(left[k] - t[rows, k] * seg[k], 0.0)
+        same[:, j] = (d[k] * way).sum(1) >= 0
+    np.fill_diagonal(gap, np.inf)
+    return gap, on, same
+
+
+def judge_ends(lines, share, lengths=None):
+    """Leave Out Stubs' verdict on each root-first line: '' it stays, 'short' the lock runs on past its end (a
+    stub), 'off' it ends where the lines beside it don't (it left the lock, ran on past its end, or rounded its tip
+    and came back up the other side). A share of 0 is off, and two lines are left as they are.
+    A line is judged by where it ends, not by how long it is (1.2.109). Beside a line's end are the lines that pass
+    within STUB_BESIDE of the length there (within 1 - share of it where that is more), and the STUB_NEAR lines
+    nearest it however far off. The length there is the full length of the lines that pass within the line's own
+    length of its end, those STUB_NEAR among them, so a stub among stubs is still measured by the lock around it.
+    A closed lock is thinner than that, so all its lines are beside each other; across a wide sheet only the lines
+    near each other are. Each of them ends some way past the line's end: as far as it runs on from its point
+    nearest that end, or, where it ends before, minus as far as the line runs on from its point nearest that one's
+    end. Where the lock ends there is read off those ways as full_length() reads a lock's length off its lines: the
+    median of the longer half, the line's own 0 among them, so half the lines there can be stubs and one overlong
+    line does not count. The line
+    goes when that is more than (1 - share) of the full length of the lines beside it, either way: 'short' when the
+    lock runs on that far past its end, 'off' when the line runs on that far past the lock's. So lines that all
+    meet in a lock's tip stay, whatever their lengths (a wedge on a slanted hairline: 2.5 to 7.6 cm on hair15), and
+    so does a sheet whose hem slants, while the lines beside each other end less than that apart. Lines that hang
+    side by side from one height are judged as before 1.2.109: there a line ends short by the length it lacks.
+    'off' as well: a line that runs against the lines beside its end, where they run on past it; and a line whose
+    end is further from every other line than (1 - share) of that length and than STUB_ALONE times the usual way
+    from an end to its nearest line (the median over the lines), so the ends of a sparse or fanned sheet are not
+    alone.
+    `lengths` gives each line's length from a root the lines share (tie_lengths() for hair that hangs from a tie,
+    measured as the curves it becomes). Then every line is beside every other, a line ends past another by the
+    difference of their lengths, and the share is of those lengths: a line that begins low on the lock and reaches
+    its end stays, and a piece near the tie goes, as in 1.2.106. A line that ends alone is 'off' there too.
+    If fewer than two lines would stay, the lines agree on no end and all stay."""
+    n = len(lines)
+    if share <= 0 or n < 3:
+        return [''] * n
+    gap, on, same = _beside_ends(lines)
+    own = lengths is None
+    ln = np.array([sum((Vector(b) - Vector(a)).length for a, b in zip(l, l[1:])) for l in lines] if own
+                  else list(lengths), float)
+    past = on - on.T if own else ln[None, :] - ln[:, None]         # past[i, j]: how far line j ends past the end of line i
+    nearest = np.sort(gap, axis=1)[:, :STUB_NEAR]
+    alone = STUB_ALONE * float(np.median(nearest[:, 0]))
+    verdict = []
+    for i in range(n):
+        if own:
+            near = gap[i] <= nearest[i, -1]
+            near[i] = True
+            there = full_length(ln[near | (gap[i] <= ln[i])])
+            beside = near | (gap[i] <= max(1 - share, STUB_BESIDE) * there)
+        else:
+            there = full_length(ln)
+            beside = np.ones(n, bool)
+        if nearest[i, 0] > max((1 - share) * there, alone):
+            verdict.append('off')
+            continue
+        slack = (1 - share) * full_length(ln[beside])
+        end = full_length(past[i][beside])                          # where the lock ends beside it, past its own end
+        others = beside.copy()
+        others[i] = False
+        if end > slack:
+            verdict.append('short' if same[i][others].mean() >= 0.5 else 'off')
+        else:
+            verdict.append('off' if end < -slack else '')
+    return verdict if verdict.count('') >= 2 else [''] * n
+
+
 def leave_out_stubs(lines, share, lengths=None):
-    """Leave Out Stubs: the lines without those shorter than `share` of their lock's full length (full_length()), and
-    how many went. A share of 0 is off, and two lines are left as they are.
-    `lengths` gives the length to judge each line by; without it, the line's own. Hair that hangs from a tie gives
-    tie_lengths(): a line's way from the tie to where its trace begins is part of its curve, so a line that begins
-    low on the lock and reaches its end is full length, and a piece near the tie is as short as it ends up.
-    Why a short line goes and is not walled in: every curve of a lock gets the lock's loops (core/rows.py,
+    """Leave Out Stubs: the root-first lines without those that don't end where their lock does (judge_ends(): the
+    lock runs on past a line's end by more than 1 - `share` of the length of the lines beside it, or the line ends
+    off the lock), and how many went. A share of 0 is off, and two lines are left as they are.
+    `lengths` gives each line's length from a root the lines share; without it a line is judged by where its end
+    lies among the other lines. Hair that hangs from a tie gives tie_lengths(): a line's way from the tie to where
+    its trace begins is part of its curve, so a line that begins low on the lock and reaches its end is full
+    length, and a piece near the tie is as short as it ends up.
+    Why such a line goes and is not walled in: every curve of a lock gets the lock's loops (core/rows.py,
     buildRowTables), a short one's packed into its own length, so a loop of the wall beside it joins it to a point
     much further down its long neighbour. The wall stretches along the lock by the length the line lacks and bulges
     by a share of that (surfaceData). Measured for 1.2.103 on nine curves round a ring 2 cm across, eight of 33 cm,
     two segments a wall: the ninth at 28, 23 and 16 cm gave mesh edges up to 26, 52 and 89 mm (5 mm at 33 cm) and
     walls 1.7, 2.4 and 3.5 cm from the lock's middle (1.0 cm). The strands follow those walls' columns, none leaves
     its own, and Even Roots fills the stretch with more: strands across the lock, their ends a step apart like rungs.
-    Nothing later mends that, so on a closed lock the share is best 0.8."""
-    if share <= 0 or len(lines) < 3:
-        return lines, 0
-    ln = [sum((b - a).length for a, b in zip(l, l[1:])) for l in lines] if lengths is None else list(lengths)
-    cut = share * full_length(ln)
-    kept = [l for l, x in zip(lines, ln) if x >= cut]
-    return kept, len(lines) - len(kept)
+    Nothing later mends that, so on a closed lock the share is best 0.8. A line that ends off the lock does the
+    same to the walls beside it, however long it is."""
+    verdict = judge_ends(lines, share, lengths)
+    kept = [l for l, v in zip(lines, verdict) if not v]
+    return (kept, len(lines) - len(kept)) if len(kept) < len(lines) else (lines, 0)
 
 
 FREE = 0.008                                                        # an end this far off the head hangs free: a tip
@@ -336,7 +430,9 @@ def order_across(lines):
     joins it to curves that are not its neighbours, and still leaves fewer stretched walls (leave_out_stubs()) than
     the true order round the lock would. Measured for 1.2.103 through a tie, the short lines kept: with two of ten
     lines short, 3 walls between a short and a long line against 4, reaching 3.8 cm from the lock's middle against
-    4.5; with nine of seventeen, 5 against 17, and 3.7 cm against 5.1. So the order stays as it is."""
+    4.5; with nine of seventeen, 5 against 17, and 3.7 cm against 5.1. So the order stays as it is.
+    For the same reason Leave Out Stubs does not read a line's neighbours off this order: it takes the lines that
+    pass beside the line's end (judge_ends())."""
     n = len(lines)
     if n < 3:
         return list(range(n))
@@ -1650,7 +1746,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
     anchors: IntProperty(name='Anchors', default=0, min=0, max=200,
                          description="Anchors per curve, evenly along it (0: the spline's own points)")
     stubs: FloatProperty(name='Leave Out Stubs', default=0.4, min=0.0, max=1.0, subtype='FACTOR',
-                         description="After the joins, a curve shorter than this share of its group's full length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours. The full length is the median of the longer half of the group's curves, so half of them can be stubs and one overlong curve does not count (0: keep every curve). With Closed walls use 0.8: a curve much shorter than the curves beside it stretches the walls between them, and strands run across the lock. With Root End Hangs From Tie a curve is measured from its root under the tie, its way from the tie to where it begins included: a piece that begins low on the lock and reaches its end stays, and one that ends well above the others goes")
+                         description="After the joins, a curve that does not end where the curves beside it end is left out. A stub: the lock runs on past its end by more than the rest of this share (at 0.8, 20 %) of the length of the curves beside it, as a loop does that ends where a triangle merges its column into the next one. A stray: its end is that far past theirs, or away from every other curve. Either would fold the walls beside it. A curve that ends where its lock ends stays however short it is: the curves of a pointed lock that meet in its tip, or of a sheet with a slanted hem. Where the lock ends is read off the curves that run on furthest beside the curve's end, so half of them can be stubs (0: keep every curve). With Closed walls use 0.8: a curve that ends well before the curves beside it stretches the walls between them, and strands run across the lock. With Root End Hangs From Tie a curve is measured from its root under the tie, its way from the tie to where it begins included, against all the object's curves: a piece that begins low on the lock and reaches its end stays, and one that ends well above the others goes")
     merge_roots: FloatProperty(name='Merge Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
                                description="Leave out interior curves whose roots are closer than this to a neighbour. Use for duplicate roots in imported loops. Zero keeps every root")
     spread_roots: FloatProperty(name='Spread Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
@@ -1722,7 +1818,11 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             return {'CANCELLED'}
         cap = getattr(context.scene, 'hs_cap', None)                # Hair from Shapes' hair cap, where the scene has one
         surface = cap if cap is not None and cap.type == 'MESH' else skull   # (where hair from a tie is rooted)
-        made, nwalls, short, stubs, merged, spread = [], 0, 0, 0, 0, 0
+        target = bpy.data.objects.get(self.tips_at) if self.root_end == 'TIPS_AT' else None
+        if self.root_end == 'TIPS_AT' and (target is None or target.type != 'MESH'):
+            self.report({'WARNING'}, 'Root End Tips At needs a mesh in Tips At')
+            return {'CANCELLED'}
+        made, nwalls, short, stubs, astray, merged, spread = [], 0, 0, 0, 0, 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
             lines = []
             for sp in ob.data.splines:
@@ -1735,31 +1835,29 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 continue
             if self.join > 0:
                 lines = join_pieces(lines, self.join)
-            lengths = None
             if tie is not None:                                     # before the stubs: a cut can leave one
                 lines = tie_lines(lines, tie)
-                if self.stubs > 0 and len(lines) > 2:               # judged by the curves they will be (tie_lengths())
+            if fit is not None:                                     # after the joins: a fit can bring apart ends together
+                lines = [fit(l) for l in lines]
+            if tie is None:                                         # (tie_lines set each curve's root at the tie)
+                lines = roots_first(lines, head, self.root_end, target)     # before the stubs: they are judged by their ends
+            if self.stubs > 0 and len(lines) > 2:
+                lengths = None
+                if tie is not None:                                 # judged by the curves they will be (tie_lengths())
                     try:
-                        lengths = tie_lengths([fit(l) for l in lines] if fit is not None else lines, tie, surface,
-                                              skull)
+                        lengths = tie_lengths(lines, tie, surface, skull)
                     except ValueError as e:
                         self.report({'WARNING'}, str(e))
                         return {'CANCELLED'}
-            lines, gone = leave_out_stubs(lines, self.stubs, lengths)
-            stubs += gone
-            if fit is not None:                                     # after the joins: a fit can bring apart ends together
-                lines = [fit(l) for l in lines]
+                verdict = judge_ends(lines, self.stubs, lengths)
+                lines = [l for l, v in zip(lines, verdict) if not v]
+                stubs += verdict.count('short')
+                astray += verdict.count('off')
             if self.anchors >= 2:
                 lines = [[Vector(p) for p in resample(l, self.anchors)] for l in lines]
             lines = [l for l in (dedupe(l) for l in lines) if len(l) >= 2]
             if not lines:
                 continue
-            target = bpy.data.objects.get(self.tips_at) if self.root_end == 'TIPS_AT' else None
-            if self.root_end == 'TIPS_AT' and (target is None or target.type != 'MESH'):
-                self.report({'WARNING'}, 'Root End Tips At needs a mesh in Tips At')
-                return {'CANCELLED'}
-            if tie is None:                                         # (tie_lines set each curve's root at the tie)
-                lines = roots_first(lines, head, self.root_end, target)
             g = G.createGroup(P, None, ob.name)
             cs = []
             order = order_across(lines)
@@ -1805,7 +1903,9 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         if short:
             msg += f' ({short} spline{"s" if short != 1 else ""} of one point left out)'
         if stubs:
-            msg += f' ({stubs} stub{"s" if stubs != 1 else ""} left out)'
+            msg += f' ({stubs} stub{"s" if stubs != 1 else ""} left out: the lock runs on past their ends)'
+        if astray:
+            msg += f' ({astray} left out that end{"s" if astray == 1 else ""} off the lock)'
         if merged:
             msg += f' ({merged} merged into a neighbour at a shared root)'
         if spread:

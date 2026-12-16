@@ -344,6 +344,82 @@ def test_sheets_in_one_group():
     assert got == (79 + 55, 64 + 40, 10 + 10) and not same, (got, same)
 
 
+def by_length(oc, lines, share):
+    """the lines Leave Out Stubs took before 1.2.109, when it judged a line by its own length: those shorter than
+    `share` of the full length"""
+    own = [length(l) for l in lines]
+    return [i for i, x in enumerate(own) if x < share * oc.full_length(own)]
+
+
+def test_stub_ends():
+    """Leave Out Stubs judges a line by where it ends among the lines beside its end, not by how long it is."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    tip = Vector((0., 0., .1))
+    # a) A wedge: 28 roots along a slanted stretch of hairline, lines of 2.5 to 7.6 cm that meet within 1 mm of one
+    # tip. Nothing is left out at any share. By their lengths 14 of them went at 0.8, though they reach the tip.
+    wedge = [straight((-.012 + .034 * k / 27, 0., .122 + .051 * k / 27),
+                      tip + Vector(((7 * k % 11 - 5) * 1e-4, 0., (3 * k % 7 - 3) * 1e-4))) for k in range(28)]
+    own = sorted(length(l) for l in wedge)
+    assert .024 < own[0] < .026 and .075 < own[-1] < .077
+    for share in (.4, .6, .8, .9, .95):
+        assert oc.judge_ends(wedge, share) == [''] * 28, share
+    assert len(by_length(oc, wedge, .8)) == 14 and by_length(oc, wedge, .4) == []
+    # b) The wedge and a long line that ends 35 mm from the tip. Past the tip, or beside it away from every line:
+    # it ends off the lock. One that left the lock and came back to its flank, where the lock runs on to its tip,
+    # ends short. Either way it goes at 0.8, alone, and by its length it stayed at every share. The 35 mm are
+    # under 60 % of the lines' length, so at 0.4 it stays.
+    start = wedge[-1][0] + Vector((.002, 0., .002))
+    flank = tip + Vector((.0131, 0., .0325))
+    for stray, why in ((straight(start, tip + Vector((0., 0., -.035))), 'off'),
+                       (straight(start, tip + Vector((.035, 0., 0.))), 'off'),
+                       (straight(start, (.05, 0., .148)) + straight((.05, 0., .148), flank)[1:], 'short')):
+        lines = wedge + [stray]
+        assert length(stray) > .075 and abs((stray[-1] - tip).length - .035) < .001
+        for share in (.6, .8):
+            assert oc.judge_ends(lines, share) == [''] * 28 + [why], (why, share)
+        assert oc.judge_ends(lines, .4) == [''] * 29
+        assert oc.leave_out_stubs(lines, .8) == (wedge, 1)
+        assert not any(28 in by_length(oc, lines, share) for share in (.4, .6, .8, .9))
+    # c) Lines side by side, one of which ends at 60 % of the way: left out at 0.8, kept at 0.4, as by its length.
+    side = [straight((.008 * k, 0., .2), (.008 * k, 0., .16 if k == 4 else .1)) for k in range(9)]
+    assert oc.judge_ends(side, .8) == [''] * 4 + ['short'] + [''] * 4 and by_length(oc, side, .8) == [4]
+    assert oc.judge_ends(side, .4) == [''] * 9 and by_length(oc, side, .4) == []
+    # d) An open sheet whose hem slants: 16 lines 8 mm apart, 5 to 13 cm long. Nothing is left out. By their lengths
+    # 3 went at 0.6, 7 at 0.8 and 9 at 0.9: the short side of the fringe.
+    hem = [straight((.008 * k, 0., .2), (.008 * k, 0., .15 - .08 * k / 15)) for k in range(16)]
+    for share in (.4, .6, .8, .9):
+        assert oc.judge_ends(hem, share) == [''] * 16, share
+    assert [len(by_length(oc, hem, share)) for share in (.4, .6, .8, .9)] == [0, 3, 7, 9]
+    # f) Eleven lines of 12 cm that meet in one tip, one of them ending 17 mm before it: 14 % of the lines beside
+    # it. It stays at 0.8 and 0.85 and goes at 0.87 and 0.9.
+    ring = [(.01 * math.cos(a), .01 * math.sin(a), .22) for a in (math.tau * k / 11 for k in range(11))]
+    petal = [straight(p, tip) for p in ring]
+    petal[3] = straight(ring[3], tip.lerp(Vector(ring[3]), .017 / length(petal[3])))
+    assert abs(length(petal[0]) - .12) < .001 and abs((petal[3][-1] - tip).length - .017) < 1e-6
+    for share, why in ((.8, ''), (.85, ''), (.87, 'short'), (.9, 'short')):
+        assert oc.judge_ends(petal, share) == [''] * 3 + [why] + [''] * 7, share
+    # Two lines are left as they are, and so are lines that agree on no end: fewer than two would stay.
+    assert oc.judge_ends(side[3:5], .8) == ['', '']
+    steps = [straight((.008 * k, 0., .2), (.008 * k, 0., .16 - .06 * k)) for k in range(3)]
+    assert oc.judge_ends(steps, .8) == [''] * 3 and oc.leave_out_stubs(steps, .8) == (steps, 0)
+    # Curves to Hair Shapes judges the curves root first, whichever way their splines were drawn.
+    coords = shapes._mods()[1]('blender.coords')
+    lines = wedge + [straight(start, tip + Vector((.035, 0., 0.)))]
+    drawn = [l[::-1] if k % 3 == 0 else l for k, l in enumerate(lines)]
+    curves = shapes._mods()[1]('blender.flow').curve_object(drawn, "Wedge")
+    bpy.ops.object.select_all(action='DESELECT')
+    root, project = shapes._current()
+    curves.select_set(True)
+    root.select_set(True)
+    bpy.context.view_layer.objects.active = root
+    before = set(project.items)
+    assert bpy.ops.hairmesh.curves_to_shapes(join=0., stubs=.8, root_end='HIGHER') == {'FINISHED'}
+    project = shapes._current()[1]
+    tips = [Vector(coords.to_blender(it.anchors[-1].pos)) for i, it in project.items.items()
+            if i not in before and it.type == 'curve']
+    assert len(tips) == 28 and max((p - tip).length for p in tips) < .001
+
+
 def roof(name, peak, y):
     """a flat cap in the plane at y whose rim rises to a corner at `peak` (x, z), under 45 degrees on both sides"""
     x, z = peak
@@ -432,5 +508,6 @@ if __name__ == "__main__":
     test_spread_roots()
     test_converging_group()
     test_sheets_in_one_group()
+    test_stub_ends()
     test_placed_roots()
     print("Flow checks passed")

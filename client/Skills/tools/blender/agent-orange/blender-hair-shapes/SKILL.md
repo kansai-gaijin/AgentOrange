@@ -230,12 +230,15 @@ ornaments):
   Anchors). Loops broken at a triangle, a pole or a small hole are joined back into one curve (Join Gaps,
   30 mm): pieces sharing a vertex, or a gap that runs straight on from both ends. Where three ends or
   more meet (a whorl) nothing joins.
-  A loop that ends where a triangle merges its column into the next one can't be joined: curves under
-  40 % of their group's full length are left out (Leave Out Stubs), or they fold the walls between
-  their full-length neighbours. The full length is the median of the longer half of the group's
-  curves (1.2.102). Half of them can be stubs, and one overlong curve does not count. Before, it was
-  the median of all the curves. With Closed walls set it to 80 %: a curve much shorter than the
-  curves beside it stretches the walls between them (see `stubs` under Hair that hangs from a tie).
+  A loop that ends where a triangle merges its column into the next one can't be joined. **Leave Out
+  Stubs** (40 %) leaves out a curve that does not end where the curves beside it end, or it folds
+  the walls between its neighbours. Since 1.2.109 a curve is judged by where it ends, not by how
+  long it is. It goes when the lock runs on past its end by more than the rest of the share (60 %
+  at 40 %) of the length of the curves beside it, or when it ends that far past them or away from
+  every other curve. A curve that ends where its lock ends stays, however short it is. The dialog's
+  report counts the two kinds apart. With Closed walls set it to 80 %: a curve that ends well
+  before the curves beside it stretches the walls between them (see `stubs` under Hair that hangs
+  from a tie, which has the rule and what was tested).
   With Root End Hangs From Tie each curve is measured from its root under the tie, its way from
   the tie to where it begins included (1.2.106).
   Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet.
@@ -430,19 +433,77 @@ ornaments):
       the tie. One that rounds a blunt tip and comes back up the other side is cut at the tip.
       `S.tie_lines(lines, tie)` does both for your own lines. `S.through_tie(lines, tie, cap)` adds
       the roots.
-    - `stubs=.8` leaves out lines under 80 % of the lock's full length, as Leave Out Stubs does. A
-      closed plume traced with its stubs, and with a line that went round its tip left whole, grew
-      flat fins beside the tip. `info["stubs"]` says how many lines went.
-    - The full length is the median of the longer half of the lines (1.2.102). Half the lines can be
-      stubs, and one overlong line does not count. Before, the share was of the median of all the
-      lines. In a lock where most lines are short that median is a short line's own length.
-      Tested on a made-up lock that hangs from no tie: eight lines of 33 cm, two of 20 and 23 cm
-      and seven shorter. It loses all nine short lines at `stubs=.8`, and the seven at `stubs=.4`.
+    - `stubs=.8` leaves out lines that don't end where the lines beside them end, as Leave Out
+      Stubs does. A closed plume traced with its stubs, and with a line that went round its tip
+      left whole, grew flat fins beside the tip. `info["stubs"]` says how many lines went,
+      `info["stubs_short"]` how many of them as stubs and `info["stubs_off"]` how many as strays.
+    - **A line is judged by where it ends, not by how long it is** (1.2.109). It works for any
+      lock or sheet, with or without a tie.
+      - A **stub**: the lock runs on past the line's end by more than 1 − `stubs` of the length
+        of the lines beside it (20 % at 0.8).
+      - A **stray**: the line runs on that far past where the lines beside it end, or runs
+        against them there (it rounded the tip and came back up), or its end is away from every
+        other line.
+      - A line that ends where its lock ends stays, however short it is.
+      - Beside a line's end are the lines that pass within a fifth of the length there (within
+        1 − `stubs` of it where that is more), and always its two nearest lines. A closed lock
+        is thinner than that, so all its lines are beside each other. Across a wide sheet only
+        the lines near each other are. Where the lock ends there is read off the half of them
+        that runs on furthest. So half of them can be stubs, and one overlong line does not
+        move the others. It reads the lines' own places, not their order across: a short line
+        comes out at an end of that order.
+      - Lines that hang side by side from one height come out as before: there a line ends short
+        by the length it lacks. Tested on a made-up lock that hangs from no tie: eight lines of
+        33 cm, two of 20 and 23 cm and seven shorter. It loses all nine short lines at
+        `stubs=.8`, and the seven at `stubs=.4`.
+      - Before 1.2.109 a line went when it was shorter than `stubs` × the lock's full length
+        (the median of the longer half of its lines, 1.2.102; before that the median of all).
+      - Seen on hair15 with 1.2.107 and 1.2.108, pointed locks along a hairline. Each lock's
+        lines start along a slanted stretch of hairline and meet in one tip. One lock had 29
+        lines of 2.5 to 7.6 cm. 28 of them ended within 1 mm of the tip, so their lengths
+        differ by a factor of three and all of them are real. A share by length took the short
+        ones that do reach the tip, or at a lower share took nothing. The 29th line ended 35 mm
+        from the tip and was the longest, so no share by length took it. As a curve of the
+        closed lock it made a folded wall. Other locks of the row had 26 lines with one such
+        stray, and 19 with two. Built by hand from the lines whose tips lie in the lock's main
+        cluster of tips, 12 of 13 locks converted with `hs_roots` equal to walls × segments.
+      - Tested for 1.2.109 on made-up lines, not yet on hair15:
+        - 28 lines of 2.5 to 7.6 cm that meet within 1 mm of one tip: none goes at 0.4 to 0.95.
+          By length 14 of them went at 0.8.
+        - The same with a long line that ends 35 mm from the tip. Past the tip, or beside it:
+          it goes as a stray. Back at the lock's flank, where the lock runs on: it goes as a
+          stub. That holds at 0.6 and 0.8. At 0.4 it stays, because 35 mm is under 60 % of
+          the lines' length. By length it stayed at every share.
+        - Nine lines side by side, one ending at 60 % of the way: it goes at 0.8 and stays at
+          0.4, as by length.
+        - A sheet with a slanted hem, 16 lines 8 mm apart and 5 to 13 cm long: none goes at
+          0.4, 0.6, 0.8 or 0.9. By length 3 went at 0.6, 7 at 0.8 and 9 at 0.9.
+        - Eleven lines of 12 cm that meet in one tip, one ending 17 mm before it (14 %): it
+          stays at 0.8 and 0.85 and goes at 0.87 and 0.9.
+        - A line twice as long as the lines it hangs beside goes as a stray, and the others
+          stay. Before 1.2.109 it stayed.
+      - What it does not do (made-up lines again):
+        - A hem may slant, but the lines beside each other must end less than 1 − `stubs` of
+          their length apart. The slanted sheet above loses 9 of its 16 lines at 0.95 (by
+          length 10). The same slant on six lines, steps of 16 mm between neighbours 8 mm
+          apart, loses its shortest line at 0.8 and two lines at 0.6.
+        - Several lines that end together are a place where the lock ends. In a sheet of eleven
+          lines 8 mm apart and 10 cm long, one, two or three neighbours that end at 60 % all
+          go at 0.8. Of four or five such neighbours only the outer two go, and the rest stay
+          as stubs. In a closed lock of twelve lines of 33 cm round a ring 4 cm across, three
+          or five neighbours of 20 cm all go at 0.8 and 0.9.
+        - If fewer than two lines would stay, none is left out.
+        - Lines of another lock that pass beside a line's end count as its lock. Eight lines of
+          6 cm traced with eight of 27 cm that pass 4 mm behind their ends all go at 0.4 and
+          0.8, as they did by length. Trace one lock or one sheet per call where they overlap.
     - **With a tie, a line is measured as the curve it becomes** (1.2.106): from its root under
       the tie, through the opening and along the way to where its trace begins, then the trace.
       Before, only the trace counted. A lock that shows on a sculpt in pieces, between the locks
       lying over it, gives lines that begin at different heights, and their traced lengths don't
-      say where they end. Without a tie a line's own length counts, as before.
+      say where they end. Every line of the call is then beside every other, and a line ends
+      short by the curve length it lacks. That is unchanged in 1.2.109, which adds only that a
+      curve much longer than the rest, or one whose end is away from every other line, goes as a
+      stray. Without a tie a line is judged by where its end lies among the other lines.
       - Seen on hair15 with 1.2.102 and `stubs=.8`. One pigtail lock shows in three pieces that
         begin 5, 11 and 20 cm from the tie. Its 17 lines were traced 4 to 9 cm long. The 7 under
         7.0 cm went (80 % of 8.8 cm). The 10 that stayed made curves of 16 and 23 cm and eight
@@ -463,6 +524,12 @@ ornaments):
         A test lock whose lines all begin 3 cm below the tie has a way of 6 to 10 cm on every
         line: its line of 23 cm beside eight of 33 cm is a curve of 32 cm beside curves of 39 to
         43 cm, 80 % of the full curve, and stays at 0.8.
+      - So a line that ends a little short of a tip takes a high share through a tie. Seen on
+        hair15 with 1.2.108: a plume's petal of 11 curves, one ending 17 mm before the tip the
+        others share, at 94 % of the full curve. It stayed at 0.8, and by the rule it goes
+        only above 0.94. Tested for 1.2.109 on a made-up lock of 12 cm below the tie, curves of
+        about 20 cm: the line that ends 17 mm short stays at 0.8 and goes above about 0.92.
+        Without a tie the same line on 12 cm lines goes above 0.86.
     - On hair15 three of a pigtail's ten closed locks grew a ladder of strands across the lock. They
       were built with `stubs=.4`. Each had a curve much shorter than the rest: 49 %, 66 % and 70 %
       of the lock's median length. Locks whose curves all reach about 75 % had none. Rebuilt with

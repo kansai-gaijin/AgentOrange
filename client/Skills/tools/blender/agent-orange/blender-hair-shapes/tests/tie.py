@@ -359,9 +359,17 @@ def strips(name, lines, width=.002):
     return ref
 
 
+def by_length(oc, lines, share):
+    """the lines Leave Out Stubs took before 1.2.109, when it judged a line by its own length: those shorter than
+    `share` of the full length"""
+    own = [sum((q - p).length for p, q in zip(l, l[1:])) for l in lines]
+    return [i for i, x in enumerate(own) if x < share * oc.full_length(own)]
+
+
 def test_stubs():
     """Leave Out Stubs measures a line against the lock's full-length lines, however many of its lines are short.
-    The lock hangs from no tie, so each line's own length counts (with one: test_stubs_from_tie)."""
+    The lock hangs from no tie and its lines begin at one height, so a line ends short by the length it lacks
+    (with a tie: test_stubs_from_tie; lines that begin and end elsewhere: flow.py, test_stub_ends)."""
     coords = shapes._mods()[1]('blender.coords')
     opts = dict(walls="CLOSED", hair_only=False, texture=False, spacing=.007, min_length=.04)
 
@@ -385,6 +393,7 @@ def test_stubs():
     many = hanging([short[i // 2] if i % 2 == 0 else .33 for i in range(17)])
     info, tips = traced("Many", many, .8, convert=True)
     assert info["lines"] == 17 and info["stubs"] == 9 and len(info["curves"]) == 8
+    assert info["stubs_short"] == 9 and info["stubs_off"] == 0      # the lock runs on past every one of them
     assert max(tips) - min(tips) < .005                             # the eight left all reach the lock's tip
     # A curve of a lock gets all the lock's loops, a short one's packed into its length, and the walls beside it
     # stretch along the lock by what it lacks (edges of 9 cm beside a curve of half the length). With the short lines
@@ -415,14 +424,20 @@ def test_stubs():
     assert len(made) == 8
     tips = [Vector(coords.to_blender(c.anchors[-1].pos)).z for c in made]
     assert max(tips) - min(tips) < .005
-    # One overlong line (a trace that rounded the lock's tip and came back up) is not the measure, even among few
-    # lines: the others stay. A share of 0 is off, and two lines are left as they are.
+    # One overlong line (a trace that ran on past the lock's end) is not the measure, even among few lines: the
+    # others stay. Since 1.2.109 it goes itself, as a line that ends off the lock. A share of 0 is off, and two
+    # lines are left as they are.
     oc = shapes._mods()[1]('blender.ops_curves')
     for lengths in ([.2, .2, .4], [.2, .2, .2, .4], [.2] * 8 + [.4]):
-        kept, gone = oc.leave_out_stubs(hanging(lengths), .8)
-        assert gone == 0 and len(kept) == len(lengths)
+        lines = hanging(lengths)
+        assert oc.judge_ends(lines, .8) == [''] * (len(lines) - 1) + ['off']
+        assert oc.leave_out_stubs(lines, .8) == (lines[:-1], 1)
+        assert by_length(oc, lines, .8) == []                       # (by its length none went)
     assert oc.leave_out_stubs(many, 0.) == (many, 0)
     assert oc.leave_out_stubs(hanging([.05, .33]), .8)[1] == 0
+    info, tips = traced("Long", hanging([.33] * 8 + [.5]), .8)
+    assert info["stubs"] == 1 and info["stubs_off"] == 1 and info["stubs_short"] == 0 and len(info["curves"]) == 8
+    assert max(tips) - min(tips) < .005
 
 
 def test_stubs_from_tie(head, tie):
@@ -454,8 +469,8 @@ def test_stubs_from_tie(head, tie):
     assert abs(full - max(curve)) < .01 and max(curve) < .36
     # By their own lengths (before 1.2.106) the lines of 4 to 6 cm at the lock's end went, and the piece of 8 cm
     # that ends 10 cm above it stayed.
-    kept, gone = oc.leave_out_stubs(pieces, .8)
-    assert gone == 5 and pieces[6] in kept and not any(pieces[i] in kept for i in (3, 8, 12))
+    short = by_length(oc, pieces, .8)
+    assert len(short) == 5 and 6 not in short and all(i in short for i in (3, 8, 12))
     # By their curves the three that end 9 to 17 cm above the lock's end go, and the eight that reach it stay.
     kept, gone = oc.leave_out_stubs(pieces, .8, curve)
     assert gone == 3 and not any(pieces[i] in kept for i in (1, 6, 10))
@@ -471,11 +486,24 @@ def test_stubs_from_tie(head, tie):
     # Lines that begin at different heights and all reach the lock's end: none goes.
     below = [.05, .20, .08, .17, .11, .14, .23, .06, .19, .10, .21, .13]
     reach = hanging([.29 - b for b in below], below=below)
-    assert oc.leave_out_stubs(reach, .8)[1] == 6                    # (by their own lengths six would)
+    assert len(by_length(oc, reach, .8)) == 6                       # (by their own lengths six would)
     for share in (.2, .4, .6, .8):
         info, tips, made = traced("Reach", reach, share)
         assert info["lines"] == 12 and info["stubs"] == 0 and len(info["curves"]) == 12
         assert max(tips) - min(tips) < .005
+    # A line that ends 17 mm short of the end the others share, on a lock 12 cm long below the tie. The share is of
+    # the whole curve from the root under the tie (about 20 cm here), so the line stays at 0.8 and goes only at a
+    # share above 1 - 17 mm / that length. (Without a tie it is 1 - 17 mm / 12 cm: flow.py, test_stub_ends.)
+    petal = hanging([.12] * 10 + [.103], radius=.005)
+    curve = oc.tie_lengths(petal, tie, head, head)
+    full = oc.full_length(curve)
+    lacks = full - curve[-1]
+    assert .18 < full < .23 and abs(lacks - .017) < .003, (full, lacks)
+    need = 1 - lacks / full
+    assert .9 < need < .94, need
+    for share in (.8, need - .01):
+        assert oc.leave_out_stubs(petal, share, curve) == (petal, 0)
+    assert oc.judge_ends(petal, need + .01, curve) == [''] * 10 + ['short']
     # Curves to Hair Shapes > Hangs From Tie applies the same rule.
     flow = shapes._mods()[1]('blender.flow')
     curves = flow.curve_object(pieces, "Pieces")

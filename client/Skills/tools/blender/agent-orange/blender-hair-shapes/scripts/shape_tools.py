@@ -400,20 +400,32 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     independently of the tracing step. tie=<the elastic's object> is for hair that hangs from a tie (a ponytail, a
     pigtail, a plume): every line's root is its end at the tie (tie_lines()), then a root on cap= (or the head) under
     the tie and a point inside its opening go ahead of it (through_tie()). Pieces shorter than min_length that a cut
-    at the tie leaves are dropped. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs) leaves out lines shorter
-    than that share of the lock's full length: on a closed lock a short line's walls to its full-length neighbours
+    at the tie leaves are dropped. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs; 0 off) leaves out lines
+    that don't end where the lines beside them end: on a closed lock the walls from such a line to its neighbours
     stretch into a fin, and the strands on them run across the lock (why, with figures: ops_curves.leave_out_stubs).
+    A line is judged by where it ends, not by how long it is (1.2.109; ops_curves.judge_ends). It goes as a stub
+    when the lock runs on past its end by more than 1 - stubs of the length of the lines beside it, and as a
+    stray when it runs on that far past where they end, runs against them, or ends away from every other line.
+    Beside a line's end are the lines that pass within a fifth of the length there (within 1 - stubs of it where
+    that is more), and its two nearest lines however far off: all the lines of a closed lock, and across a wide
+    sheet the lines near each other. Where the lock ends there is read off the half of them that runs on
+    furthest, so half of them can be stubs and one overlong line does not count. Lines that all meet in a lock's
+    tip stay whatever their lengths (a wedge on a slanted hairline), and so does a sheet with a slanted hem, while
+    the lines beside each other end less than that way apart. Lines that hang side by side from one height are judged as before: there a
+    line ends short by the length it lacks. Before 1.2.109 a line went when it was shorter than stubs x the
+    lock's full length (the median of the longer half of its lines, 1.2.102): that took the short lines of a
+    wedge that reach its tip, and kept a long line that ended somewhere else.
     Use 0.8 on a closed lock (1.2.103): at 0.4 three pigtail locks of hair15 kept a curve at 49, 66 and 70 % of the
     rest and grew such strands, and a lock of them rebuilt at 0.8 was clean. A test lock through a tie, eight lines
     of 26 cm with one of 16 and one of 9 cm, had mesh edges up to 90 mm with both kept, 57 mm without the 9 cm
-    line and 14 mm without both. The full length is the median of the longer half of the lines (1.2.102): half the
-    lines can be stubs, and one overlong line does not count. Before, it was the median of all the lines, a stub's
-    own length where most lines were short, so stubs stayed. With tie= a line is judged by the length its curve will
+    line and 14 mm without both. With tie= a line is judged by the length its curve will
     have (1.2.106; ops_curves.tie_lengths): from its root under the tie, through the opening and along the way to
-    where its trace begins, to its tip, measured by taking every line through the tie as traced. A line that begins
+    where its trace begins, to its tip, measured by taking every line through the tie as traced. Every line of the
+    call is then beside every other, and the share is of the whole curve. A line that begins
     low on the lock and reaches its end is full length however short its trace, and a piece near the tie that ends
-    well above the others goes however long its trace. Without a tie a line's own length counts, as before. The
-    report's stubs says how many went. A closed lock
+    well above the others goes however long its trace. The
+    report's stubs says how many went, stubs_short how many of them as stubs and stubs_off how many as strays. If
+    fewer than two lines would stay, none goes. A closed lock
     left with two lines gets one wall between them, a ribbon (before 1.2.94 it got none and converted to nothing).
     root_gap (world units; default a quarter of spacing, 0 off) spreads neighbouring roots that coincide (1.2.107,
     ops_curves.spread_roots): hair grows from a sheet's root row, between neighbouring curves' roots, and where
@@ -468,7 +480,10 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
                 if (cap or skull) is None:
                     raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
                 lengths = oc.tie_lengths(lines, tie, cap or skull, skull)
-            lines, info["stubs"] = oc.leave_out_stubs(lines, stubs, lengths)
+            verdict = oc.judge_ends(lines, stubs, lengths)
+            lines = [l for l, v in zip(lines, verdict) if not v]
+            info["stubs_short"], info["stubs_off"] = verdict.count('short'), verdict.count('off')
+            info["stubs"] = info["stubs_short"] + info["stubs_off"]
         order = oc.order_across(lines)
     flow = get("blender.flow")
     spacing = kw.get("spacing", 0.008)
