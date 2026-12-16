@@ -1826,6 +1826,144 @@ class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
         return select.commit(context, root, P, sel=sel, report=self.report, msg=msg, touch=info['changed'])
 
 
+THROUGH_DEEP = 0.0003                                               # hair no deeper under the skin than this lies on it (a hair cap stands this far off the scalp)
+THROUGH_ROOT = 0.002                                                # this much of a line from its root lies at the cap: not judged
+THROUGH_STEP = 0.0005                                               # a line is walked in steps of this
+THROUGH_RIM = 0.002                                                 # skin this near the head's open edge has no inside (hair_shapes.RIM_DISTANCE)
+THROUGH_REACH = 0.03                                                # a line that has been this far from the skin has left the head: it hangs (ops_draw.RISE_REACH)
+THROUGH_SHARE = 0.5                                                 # and past this share of its length it is not on its way up from the root (freehand.RISE_LIMIT)
+
+
+def through_head(root, P, curves, head=None, deep=THROUGH_DEEP, skip=THROUGH_ROOT):
+    """Check Through Head (1.2.114): which of the Hair Shapes `curves` of project P, and which walls between them,
+    run through the head, where the shapes still show it. A stroke rooted in the crease behind an ear rose out
+    through the ear; grown, Keep Out Of Head set its strands' points back on the ear's skin, and hair_shapes.report()
+    then counted no strand inside the head: the check that sees it is this one, on the curves.
+    A line is a curve as it is sampled, or a line of a wall along its lock: each of the wall's inner columns as the
+    conversion makes them (rows.buildRowTables, surfaces.surfaceData), or with one segment the line half way
+    between its two curves. A stretch of it counts when it lies under the head's skin (pick.head_depth, as Keep Out
+    Of Head takes it) and at its deepest more than `deep` under it: hair that lies on the skin is not through it.
+    The first `skip` of a line from its root is not judged, the root lies at the cap. Distances in world units.
+    `head`: a mesh object to check against in place of the project's own head (a body, a collision proxy).
+    Returns {'curves': checked, 'walls': checked, 'through': [...], 'rest': [...]}, each entry a stretch:
+    {'curve': id} or {'wall': id, 'between': (curve id, curve id), 'line': which column}, with 'from' and 'to'
+    (along the line from its root), 'length', 'deepest' and 'where' (its deepest point, world). 'through' holds
+    the stretches a line goes into on its way up from its root: they begin within THROUGH_SHARE of the line's
+    length, before the line has been further than THROUGH_REACH from the skin. That is as far as a longer Root
+    Rise is looked for (ops_draw.RiseStroke), and such a stretch wants one (shape_tools.place_flow, place_sheet).
+    'rest' holds the others, hair that hangs and then runs into the body (a tail drawn through a shoulder): no
+    rise mends those, they are for Rest On Body."""
+    from ..core import freehand, surfaces as SF
+    from . import pick
+    from .meshes import tables
+    cs = [c for c in dict.fromkeys(curves) if edit._serviceOwner(c) is None and len(c.anchors) >= 2]
+    info = {'curves': len(cs), 'walls': 0, 'through': [], 'rest': []}
+    if not cs:
+        return info
+    m = root.matrix_world
+    unit = m.to_scale().x
+    depth = pick.head_depth(P, root, head, THROUGH_RIM / unit)
+    if depth is None:
+        raise ValueError("Set the project's head, or pass the head to check against")
+    world = lambda v: m @ Vector(coords.to_blender(v))             # noqa: E731
+    CU.rebuild_dirty(P)
+
+    def judge(line, entry):
+        found = [s for s in freehand.underSkin(line, depth, THROUGH_STEP / unit, skip / unit) if s[2] * unit > deep]
+        if not found:
+            return
+        run, hangs = 0.0, None                                      # how far along the line has left the head
+        for k in range(1, len(line)):
+            run += line[k].distanceTo(line[k - 1])
+            if hangs is None and depth.gap(line[k]) > THROUGH_REACH / unit and depth(line[k]) <= 0.0:
+                hangs = run
+        up = min(THROUGH_SHARE * run, run if hangs is None else hangs)
+        for a, b, d, x in found:
+            stretch = {**entry, 'from': a * unit, 'to': b * unit, 'length': (b - a) * unit, 'deepest': d * unit,
+                       'where': tuple(world(x))}
+            info['through' if a <= up else 'rest'].append(stretch)
+
+    mine = {c.id for c in cs}
+    for c in cs:
+        if c.dirty:
+            CU.rebuildCurve(P, c)
+        judge([x.p for x in c.samples], {'curve': c.id})
+    walls = [sf for sf in P.surfaces() if sf.a in mine and sf.b in mine]
+    if walls:
+        T = tables(root, P)
+        for sf in walls:
+            d = SF.surfaceData(P, sf, T)
+            if d is None or not d.pos:
+                continue
+            info['walls'] += 1
+            across = max(1, int(sf.p.get('segs') or 0)) + 1
+            rows = len(d.pos) // across
+            col = lambda j: [d.pos[k * across + j] for k in range(rows)]   # noqa: E731 (its first row is the root row: roots.root_rows)
+            entry = {'wall': sf.id, 'between': (sf.a, sf.b)}
+            if across == 2:
+                judge([a.clone().lerp(b, 0.5) for a, b in zip(col(0), col(1))], {**entry, 'line': 0})
+            for j in range(1, across - 1):
+                judge(col(j), {**entry, 'line': j})
+    return info
+
+
+class HAIRMESH_OT_through_head(bpy.types.Operator):
+    """Check whether the selected curves, the curves of the selected groups, or with nothing selected every curve, and the walls between them, run through the head: a stroke rooted behind an ear can rise out through the ear, and the strands grown from it then lie on the ear. The curves found are selected. Give a stroke that lies on the head from its root a longer Root Rise; hair that hangs into a shoulder is for Rest On Body"""
+    bl_idname = 'hairmesh.through_head'
+    bl_label = 'Check Through Head'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    head: StringProperty(name='Head', default='',
+                         description="The mesh to check against. Empty: the project's head")
+    deep: FloatProperty(name='Deeper Than', default=THROUGH_DEEP, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
+                        description='Hair no deeper under the skin than this lies on it and is not counted')
+
+    @classmethod
+    def poll(cls, context):
+        if session.find_root(context) is None:
+            cls.poll_message_set(NO_PROJECT)
+            return False
+        return True
+
+    def draw(self, context):
+        lay = self.layout
+        lay.use_property_split = True
+        lay.prop_search(self, 'head', bpy.data, 'objects')
+        lay.prop(self, 'deep')
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        if P is None:
+            self.report({'WARNING'}, NO_PROJECT)
+            return {'CANCELLED'}
+        cs = rest_targets(P, sel) or [c for c in P.curves()]
+        head = bpy.data.objects.get(self.head) if self.head else None
+        if self.head and (head is None or head.type != 'MESH'):
+            self.report({'WARNING'}, 'Check Through Head needs a mesh in Head, or none for the project\'s head')
+            return {'CANCELLED'}
+        try:
+            info = through_head(root, P, cs, head, self.deep)
+        except ValueError as e:
+            self.report({'WARNING'}, str(e))
+            return {'CANCELLED'}
+        found = info['through'] + info['rest']
+        some = lambda n, what: f"{n} {what}{'' if n == 1 else 's'}"       # noqa: E731
+        if not found:
+            self.report({'INFO'}, f"No curve or wall runs through the head ({some(info['curves'], 'curve')}, {some(info['walls'], 'wall')} checked)")
+            return {'FINISHED'}
+        ids = list(dict.fromkeys(i for s in found for i in ((s['curve'],) if 'curve' in s else s['between'])))
+        count = lambda group, key: len({s[key] for s in group if key in s})   # noqa: E731
+        msg = (f"Through the head: {some(count(found, 'curve'), 'curve')} and {some(count(found, 'wall'), 'wall')}, up to "
+               f"{max(s['deepest'] for s in found) * 1000:.1f} mm deep, {sum(s['length'] for s in found) * 1000:.0f} mm in all. Selected")
+        if info['rest']:
+            msg += f". Further down, {some(count(info['rest'], 'curve'), 'curve')} and {some(count(info['rest'], 'wall'), 'wall')} of them hang into it: Rest On Body"
+        sel = Selection(items=ids)
+        select.store(context.scene.hairmesh, sel)
+        select.redraw(context)
+        self.report({'WARNING'}, msg)
+        return {'FINISHED'}
+
+
 PROXY_ANGLE = math.radians(5.0)                                     # faces this near to flat become one in a collision proxy
 
 
@@ -2123,6 +2261,7 @@ def menu_func_convert(self, context):
 def register():
     bpy.utils.register_class(HAIRMESH_OT_curves_to_shapes)
     bpy.utils.register_class(HAIRMESH_OT_rest_on_body)
+    bpy.utils.register_class(HAIRMESH_OT_through_head)
     bpy.utils.register_class(HAIRMESH_OT_collision_proxy)
     bpy.types.VIEW3D_MT_object_convert.append(menu_func_convert)
 
@@ -2130,5 +2269,6 @@ def register():
 def unregister():
     bpy.types.VIEW3D_MT_object_convert.remove(menu_func_convert)
     bpy.utils.unregister_class(HAIRMESH_OT_collision_proxy)
+    bpy.utils.unregister_class(HAIRMESH_OT_through_head)
     bpy.utils.unregister_class(HAIRMESH_OT_rest_on_body)
     bpy.utils.unregister_class(HAIRMESH_OT_curves_to_shapes)

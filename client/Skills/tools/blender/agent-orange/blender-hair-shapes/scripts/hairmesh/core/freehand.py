@@ -421,6 +421,118 @@ def liftedAnchors(pts, normals, fit, lift, rise=0.0, gaps=None, deeper=0.0):
     return out
 
 
+# ours (Hair from Shapes 1.2.114): a stroke rooted beside something that stands out of the head (behind an ear, where
+# the hairline runs in the crease) rose to its full height within Root Rise of its root, sideways, out through the ear:
+# measured from the hair cap the ear does not exist. On hair15 strokes with a 4 mm Root Rise ran inside an ear for up
+# to 15 mm, up to 2.3 mm deep; Keep Out Of Head then set their strands' points on the ear's skin, a dark brush on its
+# rim. A stroke whose course goes under the head's skin on its way up stays down longer: its Root Rise is lengthened,
+# RISE_GROW at a time, until the course is clear, then the least such rise is searched by RISE_HALVE halvings.
+RISE_GROW = 1.25
+RISE_HALVE = 5
+RISE_SPARE = 1.1                                                    # and the rise used is this much longer than the least that clears: off the skin, not on it
+RISE_LIMIT = 0.5                                                    # a rise is lengthened to this share of the stroke's length at most
+RISE_FIRST = 1 / 64                                                 # with no Root Rise the search starts at this share of the limit
+COURSE_PER = 6                                                      # samples per span of the course a stroke's points make
+
+
+def course(P, pts, per=COURSE_PER, corners=None):
+    """the course of the curve that anchors at `pts` make, with the look new curves get (edit.newCurveLook), as a list
+    of points, `per` to a span and the last anchor: the curve is sampled as any curve of the project is, without
+    being added to it. `corners`: which anchors are corners (smoothness 0, as strokeCurve makes them). A curve does
+    not run straight between its anchors: 6 mm apart, a curve of hair15 lay up to 1.9 mm off the polyline through
+    them, so whether a stroke clears the head is asked of its course. Fewer than three points, or points that
+    coincide: the points themselves"""
+    from . import curves as CU, model as M
+    if len(pts) < 3 or any(p.distanceTo(q) <= 1e-9 for p, q in zip(pts, pts[1:])):
+        return list(pts)
+    c = M.Curve(id=-1, type='curve', name='', round=edit.NEW_CURVE['round'], fair=edit.NEW_CURVE['fair'],
+                anchors=[M.Anchor(id=-2 - k, pos=p.clone(), smooth=0 if corners and corners[k] else 1) for k, p in enumerate(pts)])
+    return [s.p for s in CU.sampleCurve(P, c, per)]
+
+
+def underSkin(pts, depth, step, start=0.0, end=math.inf):
+    """the stretches of the polyline `pts` that lie under the skin: [from, to, deepest, where] each, the first two
+    along the polyline, `where` its deepest point. depth(p) -> how far p lies under the skin, 0 on it and outside.
+    The polyline is walked in steps of `step` at most, between `start` and `end` along it; a stretch begins and ends
+    half way to the step outside it"""
+    out = []; cur = None; s = 0.0; last = 0.0
+
+    def visit(p, at):
+        nonlocal cur, last
+        d = depth(p) if start <= at <= end else 0.0
+        if d > 0:
+            if cur is None:
+                cur = [(last + at) / 2 if last >= start else at, at, d, p]; out.append(cur)
+            else:
+                cur[1] = at
+                if d > cur[2]:
+                    cur[2] = d; cur[3] = p
+        elif cur is not None:
+            cur[1] = (cur[1] + at) / 2; cur = None
+        last = at
+    if not pts:
+        return out
+    visit(pts[0], 0.0)
+    for a, b in zip(pts, pts[1:]):
+        size = a.distanceTo(b)
+        n = max(1, int(math.ceil(size / step - 1e-9))) if step > 0 else 1
+        for k in range(1, n + 1):
+            visit(b if k == n else a.clone().lerp(b, k / n), s + size * k / n)
+        s += size
+    return out
+
+
+def riseLimit(pts, gaps, reach, share=RISE_LIMIT):
+    """how long a stroke's Root Rise may be made to keep it out of the head (clearedRise): `share` of the stroke's
+    length, and no further than the stroke stays within `reach` of the surface it rises from (`gaps`: how far that
+    lies under each point, None off it). A longer rise lays the stroke on that surface: right for hair on the scalp
+    that has an ear in its way, and no way to treat hair that hangs free, whose closest scalp is the hairline it left
+    (a tail drawn through a shoulder is for Rest On Body)"""
+    total = 0.0; far = None
+    for k in range(1, len(pts)):
+        if far is None and (gaps[k] is None or gaps[k] > reach):
+            far = total
+        total += pts[k].distanceTo(pts[k - 1])
+    return min(share * total, far if far is not None else total)
+
+
+def clearedRise(place, through, rise, limit, lies=0.0, clear=0.0):
+    """(points, rise, depth left, depth found): the stroke lifted with the Root Rise that keeps it out of the head.
+    place(rise) -> the stroke's points lifted with that Root Rise; through(points) -> how deep their course goes
+    under the head's skin. A stroke that goes no deeper than `lies` with `rise` lies on the skin: it comes back
+    exactly as place(rise) gives it. A deeper one gets a longer rise, `limit` at most: the least that leaves it no
+    deeper than `clear` (to RISE_HALVE halvings of a RISE_GROW step), and RISE_SPARE of that where that is clear
+    too. When no rise up to the limit does, the stroke is left as asked, with the depth it has: a longer rise that
+    still goes through the head is no better, and the stroke may not be the rise's to mend"""
+    pts = place(rise)
+    found = max(through(pts), 0.0)
+    if found <= lies or limit <= rise:
+        return pts, rise, (found if found > lies else 0.0), found
+    lo = rise; hi = None; best = pts
+    while lo < limit:
+        r = min(max(lo * RISE_GROW, limit * RISE_FIRST), limit)
+        q = place(r)
+        if through(q) <= clear:
+            hi = r; best = q
+            break
+        lo = r
+    if hi is None:
+        return pts, rise, found, found
+    for _ in range(RISE_HALVE):
+        mid = (lo + hi) / 2
+        q = place(mid)
+        if through(q) <= clear:
+            hi = mid; best = q
+        else:
+            lo = mid
+    spare = min(hi * RISE_SPARE, limit)
+    if spare > hi:
+        q = place(spare)
+        if through(q) <= clear:
+            hi = spare; best = q
+    return best, hi, 0.0, found
+
+
 def evenStroke(pts, normals, n, gaps=None):
     """(points, normals, k, gaps): the stroke redrawn with (n - 1) * k + 1 points evenly spaced along its length, so that every
     k-th of them is one of n anchors spread evenly over it (Simplify By Count, lot 1.4b); k keeps at least the stroke's
@@ -451,24 +563,41 @@ def evenStroke(pts, normals, n, gaps=None):
     return out, (ns if normals else None), k, (gs if gaps else None)
 
 
+def strokeFit(pts, normals, simplify: float = 0, count: int = 0, gaps=None, keep_all=False, lift: float = 0, deeper: float = 0):
+    """(points, normals, gaps, fit_of): the stroke as strokeCurve fits it, and fit_of(rise) -> the fit [(point,
+    corner)] its curve gets with that Root Rise (riseAnchor puts an anchor where the rise ends; Keep All and By
+    Count keep their anchors whatever the rise)"""
+    if keep_all:
+        fit = [(p, False) for p in pts]                             # one editable anchor per surface sample
+        return pts, normals, gaps, lambda rise: fit
+    if count >= 2:
+        pts, normals, k, gaps = evenStroke(pts, normals, count, gaps)
+        fit = [(pts[i * k], False) for i in range(count)]
+        return pts, normals, gaps, lambda rise: fit
+    base = fitPolyline(pts, False, simplifyTol(simplify))
+
+    def fit_of(rise):
+        if rise > 0 and normals and (lift != 0 or deeper != 0 or gaps is not None):
+            return riseAnchor(pts, base, rise)
+        return base
+    return pts, normals, gaps, fit_of
+
+
 def strokeCurve(P, pts, parent=None, simplify: float = 0, sharp=False, normals=None, lift: float = 0, count: int = 0,
-                rise: float = 0, gaps=None, deeper: float = 0, keep_all=False):
+                rise: float = 0, gaps=None, deeper: float = 0, keep_all=False, clear=None):
     """the stroke as one open curve in `parent`, the way a drawing ends (addDrawPointAt, finishDrawing), or None with
     nothing touched: the fit over the points on the surface, then the lift; a corner of the fit is smoothness 0, and every
     anchor with `sharp` (New Anchors). `count` (Simplify By Count, ours): 2 or more, that many anchors spread evenly
     along the stroke, no corner kept apart; 0, By Tolerance (`simplify`). `rise` (Root Rise, ours), `gaps` (Project On
-    Reference, ours) and `deeper` (Deeper at Tip, ours): see liftedAnchors"""
+    Reference, ours) and `deeper` (Deeper at Tip, ours): see liftedAnchors. `clear` (ours, 1.2.114): clear(points,
+    normals, gaps, fit_of) -> the Root Rise to use in place of `rise` (a longer one, where `rise` takes the stroke
+    through the head: clearedRise)"""
     if not pts or not isLine(pts):
         return None
-    if keep_all:
-        fit = [(p, False) for p in pts]                             # one editable anchor per surface sample
-    elif count >= 2:
-        pts, normals, k, gaps = evenStroke(pts, normals, count, gaps)
-        fit = [(pts[i * k], False) for i in range(count)]
-    else:
-        fit = fitPolyline(pts, False, simplifyTol(simplify))
-        if rise > 0 and normals and (lift != 0 or deeper != 0 or gaps is not None):
-            fit = riseAnchor(pts, fit, rise)
+    pts, normals, gaps, fit_of = strokeFit(pts, normals, simplify, count, gaps, keep_all, lift, deeper)
+    if clear is not None:
+        rise = clear(pts, normals, gaps, fit_of)
+    fit = fit_of(rise)
     state = edit.DrawState()
     for q, (_p, corner) in zip(liftedAnchors(pts, normals, fit, lift, rise, gaps, deeper), fit):
         a = edit.addDrawPointAt(P, state, q, parent)

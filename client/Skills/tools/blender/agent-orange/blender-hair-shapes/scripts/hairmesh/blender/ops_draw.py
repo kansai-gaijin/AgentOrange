@@ -483,9 +483,19 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
     def _stroke_made(self, context, pts, normals, hm, t0, gaps=None):
         with slow.part('the stroke made a curve'):
             edit.touchGroup(self.P, self.parent)
-            c = freehand.strokeCurve(self.P, pts, self.parent, f32(hm.draw_simplify), hm.draw_anchors == 'SHARP', normals, self.lift,
-                                     count=hm.draw_count if hm.draw_simplify_mode == 'COUNT' else 0, rise=getattr(self, 'rise', 0.0), gaps=gaps,
-                                     deeper=getattr(self, 'deeper', 0.0), keep_all=hm.draw_simplify_mode == 'ALL')
+            rise, deeper, sharp, rose = getattr(self, 'rise', 0.0), getattr(self, 'deeper', 0.0), hm.draw_anchors == 'SHARP', {}
+
+            def clear(points, ns, gs, fit_of):
+                # (1.2.114) a stroke its Root Rise takes through the head stays down longer: RiseStroke
+                anchors = (lambda r: [(q, True) for q, _corner in fit_of(r)]) if sharp else fit_of
+                stroke = RiseStroke(self.root, self.P, points, ns, gs, self.lift, rise, deeper, anchors)
+                used = stroke.clear()
+                rose.update(stroke.did or {})
+                return used
+            c = freehand.strokeCurve(self.P, pts, self.parent, f32(hm.draw_simplify), sharp, normals, self.lift,
+                                     count=hm.draw_count if hm.draw_simplify_mode == 'COUNT' else 0, rise=rise, gaps=gaps,
+                                     deeper=deeper, keep_all=hm.draw_simplify_mode == 'ALL',
+                                     clear=clear if gaps is not None and rise > 0 and getattr(hm, 'draw_clear_head', True) else None)
             said = ()
             if c is not None and len(c.anchors) >= 2 and getattr(self, 'first', 0) != 0:   # (the modal stroke: its ends)
                 last = end_pick(context, self.P, c.anchors[len(c.anchors) - 1], c.id, getattr(self, 'last_ctrl', False), at=pts[len(pts) - 1])   # (the stroke's own last point: on the release's ray, as the highlight)
@@ -495,6 +505,15 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
                 said = join_ends(self.P, c, first, last)
             elif c is not None and getattr(self, 'ends_json', ''):
                 said = self._given_ends(c)
+            if c is not None and rose:
+                share = 100 / self.P.S.scale
+                unit = self.root.matrix_world.to_scale().x
+                if rose['rise'] > rose['asked']:
+                    said = (*said, f"Root Rise {rose['rise'] * share:.1f}% for this stroke, to keep it out of the head "
+                                   f"(at {rose['asked'] * share:.1f}% it ran {rose['through'] * unit * 1000:.1f} mm under the skin)")
+                elif rose['left'] > 0:
+                    said = (*said, f"The stroke runs {rose['left'] * unit * 1000:.1f} mm under the head's skin, and no Root Rise "
+                                   "up to half its length takes it out")
             done = self._done(context, c, said) if said else self._done(context, c)
         TIMES['release'].append(time.perf_counter() - t0)
         del TIMES['release'][:-50]
@@ -844,6 +863,170 @@ def stroke_gap(hm, root, P):
     return gap
 
 
+# ours (1.2.114, freehand.clearedRise): a stroke that Root Rise takes through the head stays down longer. World units
+RISE_ROOT = 0.002                                                   # this much of a stroke from its root lies at the cap: not judged
+RISE_REACH = 0.03                                                   # a rise is lengthened only while the stroke stays this near the surface it rises from (Keep Out Of Head's Reach)
+RISE_STEP = 0.0005                                                  # the course is walked in steps of this
+RISE_LIES = 0.0003                                                  # a stroke no deeper under the skin than this lies on it and is left alone (ops_curves.THROUGH_DEEP)
+RISE_CLEAR = 0.00005                                                # a mended stroke goes no deeper than this
+
+
+class RiseStroke:
+    """A Project On Reference stroke whose Root Rise can be lengthened to keep it out of the project's head, whatever
+    its Depth and Root Rise are measured from (1.2.114). The hair cap has no ears: measured from it, a stroke rooted
+    in the crease behind an ear rises sideways through the ear. Such a stroke gets a longer rise (it stays down on
+    the cap until it is past the ear): the least that takes the course of its curve out of the head's skin
+    (freehand.clearedRise), half the stroke's length at most and no further than the stroke stays within RISE_REACH
+    of the surface it rises from (freehand.riseLimit). The first RISE_ROOT of the stroke lies at the cap and is not
+    judged, nor is anything past that limit: a stroke that hangs free and goes through a shoulder is not the rise's
+    to mend, and it stays as asked. A stroke that lies no deeper than RISE_LIES under the skin keeps its rise, and
+    so does one with no Root Rise.
+    pts, normals, gaps, lift, rise, deeper: model space, as freehand.liftedAnchors takes them. anchors(rise) -> the
+    fit [(point of pts, corner)] the curve gets with that rise; None: every point is an anchor (Keep All).
+    .ok: whether there is anything to judge (a head, gaps, a Root Rise). .clear() sets .used (the rise to place
+    with) and .did ({'asked', 'rise', 'through', 'left'} in model units: the rise asked for and the one used, how
+    deep the course went under the skin as asked, how deep it still goes: 0 when clear)."""
+
+    def __init__(self, root, P, pts, normals, gaps, lift, rise, deeper, anchors=None):
+        self.P, self.pts, self.normals, self.gaps = P, pts, normals, gaps
+        self.lift, self.rise, self.deeper, self.anchors = lift, rise, deeper, anchors
+        self.used, self.did = rise, None
+        self.every = [(p, False) for p in pts]
+        self.unit = root.matrix_world.to_scale().x
+        self.depth = None
+        if rise > 0 and gaps is not None and len(gaps) == len(pts) and normals and len(pts) >= 2:
+            self.depth = pick.head_depth(P)
+        self.ok = self.depth is not None
+        if not self.ok:
+            return
+        self.limit = freehand.riseLimit(pts, gaps, RISE_REACH / self.unit)
+        self.along = [0.0]
+        for a, b in zip(pts, pts[1:]):
+            self.along.append(self.along[-1] + a.distanceTo(b))
+
+    def place(self, r):
+        """the stroke's anchors lifted with Root Rise r, and the fit they are the anchors of"""
+        fit = self.every if self.anchors is None else self.anchors(r)
+        return freehand.liftedAnchors(self.pts, self.normals, fit, self.lift, r, self.gaps, self.deeper), fit
+
+    def way(self, placed):
+        """the course of the placed stroke's curve, and how many of its points lie within the limit: past it the
+        rise changes nothing"""
+        line, fit = placed
+        pts = self.pts
+        i = 0; last = len(fit) - 1
+        for k, (q, _corner) in enumerate(fit):
+            while pts[i].x != q.x or pts[i].y != q.y or pts[i].z != q.z:
+                i += 1
+            if self.along[i] >= self.limit:
+                last = k
+                break
+        per = freehand.COURSE_PER
+        way = freehand.course(self.P, line, per, [corner for _q, corner in fit])
+        return way, (last * per + 1 if len(way) > len(line) else last + 1)
+
+    def through(self, placed):
+        way, count = self.way(placed)
+        return max((s[2] for s in freehand.underSkin(way[:count], self.depth, RISE_STEP / self.unit, RISE_ROOT / self.unit)),
+                   default=0.0)
+
+    def clear(self):
+        if self.ok:
+            _placed, self.used, left, found = freehand.clearedRise(self.place, self.through, self.rise, self.limit,
+                                                                   RISE_LIES / self.unit, RISE_CLEAR / self.unit)
+            self.did = {'asked': self.rise, 'rise': self.used, 'through': found, 'left': left}
+        return self.used
+
+
+def cleared_rise(root, P, pts, normals, gaps, lift, rise, deeper, anchors=None):
+    """(Root Rise, what was done) for one stroke: RiseStroke(...).clear(), and its .did (None: nothing was judged)"""
+    stroke = RiseStroke(root, P, pts, normals, gaps, lift, rise, deeper, anchors)
+    return stroke.clear(), stroke.did
+
+
+def _wall_depth(a, b, placed_a, placed_b, lines):
+    """how deep the wall between two placed strokes of one sheet goes under the head's skin: over `lines` lines
+    blended between their courses, each at one share of the way across, point for point at the same share of each
+    course's length (as a wall's rows join its curves). Only as far along as a rise reaches (the further of the two
+    strokes' limits), and not the first RISE_ROOT."""
+    (wa, na), (wb, nb) = a.way(placed_a), b.way(placed_b)
+    if len(wa) < 2 or len(wb) < 2:
+        return 0.0
+
+    def measured(w):
+        at = [0.0]
+        for p, q in zip(w, w[1:]):
+            at.append(at[-1] + p.distanceTo(q))
+        return at
+    ata, atb = measured(wa), measured(wb)
+    if ata[-1] <= 0 or atb[-1] <= 0:
+        return 0.0
+    share = max(ata[na - 1] / ata[-1], atb[nb - 1] / atb[-1])
+    step = RISE_STEP / a.unit
+    n = max(2, int(share * max(ata[-1], atb[-1]) / step) + 1)
+
+    def at_share(w, at, f):
+        s = f * at[-1]
+        k = 0
+        while k < len(at) - 2 and at[k + 1] < s:
+            k += 1
+        return w[k].clone().lerp(w[k + 1], (s - at[k]) / max(at[k + 1] - at[k], 1e-18))
+    pa = [at_share(wa, ata, share * i / (n - 1)) for i in range(n)]
+    pb = [at_share(wb, atb, share * i / (n - 1)) for i in range(n)]
+    deep = 0.0
+    for j in range(1, lines + 1):
+        t = j / (lines + 1)
+        mid = [p.clone().lerp(q, t) for p, q in zip(pa, pb)]
+        deep = max(deep, max((s[2] for s in freehand.underSkin(mid, a.depth, step, RISE_ROOT / a.unit)), default=0.0))
+    return deep
+
+
+def clear_sheet(strokes, closed=False, lines=2):
+    """RiseStrokes in order across one sheet (closed: round a lock), each cleared, and then the walls between them
+    (1.2.114). A stroke that stays down beside one that rises at once leaves the wall between them standing on
+    edge, and that wall can cut the ear the first stroke goes round. So beside each stroke that got a longer rise,
+    a wall that goes under the skin deeper than RISE_CLEAR (_wall_depth, `lines` lines across it) has the stroke
+    with the shorter rise of its two lengthened, RISE_GROW at a time, as far as the other's rise at most, and the
+    walls beside that stroke are looked at in turn. Walls between two strokes that kept their rise are not looked
+    at: such a sheet comes out as it always did.
+    Returns (how many strokes got a longer rise for a wall, how many walls still go under the skin)."""
+    for s in strokes:
+        s.clear()
+    n = len(strokes)
+    pairs = [(i, i + 1) for i in range(n - 1)] + ([(n - 1, 0)] if closed and n > 2 else [])
+    live = [s.ok for s in strokes]
+    placed = {}
+
+    def at(i):
+        if i not in placed:
+            placed[i] = strokes[i].place(strokes[i].used)
+        return placed[i]
+    todo = [pr for pr in pairs if all(live[i] for i in pr) and any(strokes[i].used > strokes[i].rise for i in pr)]
+    grown, bad = set(), set()
+    budget = 64 * max(n, 1)
+    while todo and budget > 0:
+        budget -= 1
+        i, j = pr = todo.pop(0)
+        a, b = strokes[i], strokes[j]
+        if _wall_depth(a, b, at(i), at(j), lines) <= RISE_CLEAR / a.unit:
+            bad.discard(pr)
+            continue
+        lo, hi = (i, j) if a.used <= b.used else (j, i)
+        low, high = strokes[lo], strokes[hi]
+        top = min(high.used, low.limit)
+        if low.used >= top:
+            bad.add(pr)                                             # (both as long as each other, or the limit: no more to give)
+            continue
+        low.used = min(low.used * freehand.RISE_GROW, top)
+        placed.pop(lo, None)
+        grown.add(lo)
+        todo = [pr] + [q for q in pairs if lo in q and q != pr and all(live[k] for k in q)] + [q for q in todo if lo not in q]
+    for i in grown:
+        s = strokes[i]
+        s.did = {**s.did, 'rise': s.used, 'wall': True}
+    return len(grown), len(bad)
+
+
 def project_text(hm, root, P):
     """(what the stroke lands on, the name of its distance) for the Freehand's header"""
     if not head_shown(root, P):
@@ -924,7 +1107,10 @@ def draw_tool_rows(context, P, room):
                      [field('Max Height', ('prop', 'draw_max_height', ''))]]
             if not hm.draw_max_height:
                 rows.append([field('View Clearance', ('prop', 'draw_clearance', ''))])
-        rows += [[field('Root Rise', ('prop', 'draw_rise', ''))], [GAP],
+        rows += [[field('Root Rise', ('prop', 'draw_rise', ''))]]
+        if ref:
+            rows.append([field('Stay Out Of Head', ('prop', 'draw_clear_head', ''))])   # (ours, 1.2.114: RiseStroke)
+        rows += [[GAP],
                  [fitted(context, 'Simplify', simp, width=max(2 * per, item_need(context, simp)))]]
         if hm.draw_simplify_mode == 'COUNT':
             rows.append([field('Anchors', ('prop', 'draw_count', ''))])

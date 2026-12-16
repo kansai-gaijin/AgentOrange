@@ -41,6 +41,7 @@ with S.batch():                                     # many curves at once: saved
     g = S.group("Side L")
     cs = [S.curve(g, pts) for pts in strokes]
     S.walls(cs)
+S.through_head(["Side L"])                          # no curve or wall through the head (an ear): section 7
 S.convert(["Side L"])                               # after the batch, never inside it
 S.strands(["Side L"], material=mat, parent=head, cap=cap)
 ```
@@ -306,6 +307,9 @@ ornaments):
     Reuse the field for other sections of the same surface. Read it again after changing the mesh,
     its placement, texture or mask. For individual root-first lines, `S.place_flow(line, cap=cap,
     rise=.012, depth=.001)` applies the same Freehand placement controls, keeping every point.
+    For lines in order across one sheet use `S.place_sheet(lines, cap=cap, rise=.012)` (1.2.114):
+    it places each line the same way and also keeps the walls between them out of an ear (see
+    Measure from Cap in section 4). `flow_group(placement=)` uses it.
   - Step along a trace and Loop Step on a converted wall are separate. A coarse conversion can
     flatten a narrow part even with Keep All. Pass `loop_step=.002` to `S.group` or `S.flow_group`
     for finer loops on that group alone (1.2.85). Check the part from above. A long Root Rise
@@ -805,6 +809,19 @@ ornaments):
       the head took 11 s.
     - Rest after rooting through a tie: `flow_group(tie=)` first, then `S.rest`. A short tip line
       that starts at the shoulder has no way down to it until it has its way from the tie.
+    - **Rest On Body does not clear an ear.** It leaves a root, and hair that lies on the head
+      from its root, where it is. A curve is followed only from where it first stands clear of
+      the skin (0.9 of the clearance), or first dives deeper under it than the clearance. A
+      stroke rooted beside an ear goes into the ear before either happens, so it stays.
+      - Observed on hair15: on a short lock in front of an ear, three of eight curves were 0.4
+        to 1.5 mm inside the ear's front edge, 6 to 10 mm from their roots.
+        `S.rest([lock], body=head, clearance=0.002)` moved four other curves by 0.6 to 0.8 mm and
+        left those three.
+      - Tested on a made-up head (`tests/through.py`: a ball with a slab 2 mm off it): a curve
+        that runs 0.8 mm inside the slab's near face from its root on is not moved with a 2 mm
+        clearance. That lock of hair15 was not run again for this.
+      - Such hair wants a longer Root Rise, not a rest: see Measure from Cap in section 4, and
+        `S.through_head` in section 7.
     - Hair sags only onto skin that faces up. Off the end of a shoulder it hangs down; it doesn't
       cling round to the underside.
     - **A cut bust needs a body under it: Make Collision Proxy** (1.2.95). A bust ends under the
@@ -1250,6 +1267,55 @@ only adds the root of each converted lock and the strands.
       A lock can start on the cap and fall past the hairline. Since 1.2.88 the open edge still
       catches roots but no longer pulls free tips back to the cap. Measure from the head instead
       when the length needs to follow the cheek. Check both views, especially below the ear.
+      - **Measured from the cap the ear does not exist** (1.2.114). Behind an ear the hairline runs
+        in the crease where the ear joins the head. A stroke rooted there rises to its full height
+        within Root Rise of its root, sideways, out through the ear. Observed on hair15 (strokes
+        from `S.reference_path(ref, rays, depth=0.003, rise=0.004, max_height=..., cap=cap)`):
+        behind one ear 1 curve of 17 ran under the ear's skin for 8 mm, 1.3 mm deep; behind the
+        other 5 curves of 18 did, for 58 mm in all, up to 2.3 mm deep, and so did the walls between
+        them. Grown, the hair lay on the ear's rim like a dark brush, and `report` counted nothing
+        (section 7 says why, and how to check for it).
+      - Since 1.2.114 such a stroke **stays down longer**. Project On Reference, `S.reference_path`,
+        `S.place_flow`, `S.place_sheet` and `flow_group(placement=)` look at the course of the
+        curve the stroke makes. If it goes more than 0.3 mm under the skin of the project's head
+        (the head, whatever the distances are measured from), that stroke gets a longer Root Rise:
+        the least that takes its curve out of the skin, plus a tenth. The stroke then lies on the
+        cap until it is past the ear and lifts further up. A stroke that is clear comes out exactly
+        as before, and so does one with no Root Rise.
+        - It is on by default: a stroke through the head is never what was asked for, and a clear
+          stroke is not changed. Turn it off with `clear_head=False` (in `placement=` too), or in
+          the Draw page with **Stay Out Of Head** (under Root Rise, with Project On Reference).
+        - The rise is lengthened to half the stroke's length at most, and only while the stroke
+          stays within 3 cm of the surface it rises from. The first 2 mm at the root lie at the
+          cap and are not judged. When no rise within that limit clears the stroke, it is placed
+          as asked and a line is printed (by hand: the stroke's message says so). A tail that
+          hangs free and goes through a shoulder is such a stroke: that is for Rest On Body.
+        - To learn what was done, pass `report=[]` to `S.reference_path` or `S.place_flow`. It
+          gets one dict a stroke: `asked` and `rise` (the Root Rise asked for and the one used),
+          `through` (how deep the curve went under the skin as asked) and `left` (how deep it
+          still goes; 0 is clear). All in metres. By hand, the stroke's message gives the rise.
+        - **Neighbours:** a stroke that stays down beside one that rises at once leaves the wall
+          between them standing on edge, and that wall can cut the ear. `S.place_sheet(lines,
+          closed=False, segs=3, cap=cap, rise=..., depth=...)` takes the lines of one sheet in
+          order across and returns `(lines, report)`. Beside each stroke that got a longer rise,
+          a wall that goes under the skin has the stroke with the shorter rise lengthened, as far
+          as its neighbour's rise at most. Walls between strokes that kept their rise are not
+          looked at. The report has `rises`, `rises_walls`, `rise_max`, `moved_max`, `through`,
+          `walls_through` and `lines` (the dict of each stroke); `flow_group` puts the first six
+          in its own report.
+        - Strokes that are already placed (traced one by one with `S.reference_path`) can be
+          placed again as a sheet: `S.place_sheet(strokes, cap=cap, rise=0.004, depth=0)`, with
+          the rise they were traced with. Depth 0 leaves a placed stroke where it is, except its
+          root, which goes to the cap's closest point.
+        - Run on hair15's strokes and meshes exported from the scene, in a new project in
+          background Blender (1.2.114): `S.place_sheet` gave 1 of 17 strokes behind one ear a rise
+          of 17 mm, and 5 of 18 behind the other rises of 18 to 34 mm. The farthest point moved
+          2.7 and 7.3 mm, roots up to 0.6 mm, and the other 29 strokes came out identical to
+          placement without the check. `S.through_head(..., deep=0)` then found no curve and no
+          wall under the skin. Each sheet took about half a second. This was not run in the scene
+          itself, and no hair was grown or rendered from those strokes. The interactive stroke
+          (Stay Out Of Head) runs the same search. It is tested through the stroke's scripted
+          form on a made-up head (`tests/through.py`), not drawn by hand in a viewport.
     - Draw each section on the reference, about 1 % deep (3.6 mm on a life-size head), and give its strands
       Volume (Combed has it): they fill the hair's thickness down to the head. Draw a layer under it on the
       Head only where the hair underneath flows another way.
@@ -1378,6 +1444,8 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   world space, root first, then use `S.curve(group, pts)`. Depth, rise, deeper and max_height are
   distances in metres. Change the viewing direction along the stroke to trace round the skull.
   A missed ray raises an error with its index, so a hidden turn never silently disappears.
+  Since 1.2.114 a stroke that `rise` would take through the head (rooted behind an ear, with
+  `cap=`) gets a longer rise; `report=[]` says what was done. See Measure from Cap above.
 - **The root** of each lock is its walls' first row: every curve's first point (a lock rooted on a
   crown's connector roots there). Draw every curve root first; the mesh's `hs_roots` says how many
   root edges it got (segs × walls, twice with symmetry). 0 means no strands from it.
@@ -1631,6 +1699,45 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
   the hairline with one column per hair) on top.
 
 ## 7. Check the strands
+- **First check the shapes: `S.through_head()`** (1.2.114; by hand, Object > Hair Shapes >
+  **Check Through Head**). Run it before you convert, and again before you trust `report`.
+  ```python
+  found = S.through_head()            # every group; or S.through_head(["Side L", "Side R"])
+  for name, r in found.items():
+      if r["through"] or r["rest"]:
+          print(name, [(s.get("index"), round(s["deepest"] * 1000, 1)) for s in r["through"] + r["rest"]])
+  ```
+  - **Why `report` can't see it.** Keep Out Of Head sets every strand point that lies inside the
+    head back out, 0.5 mm over the skin. Hair grown from a curve that runs through an ear then
+    has no point inside the head: it lies ON the ear. `report` reads those strands, so `inside`
+    is 0 and `off_cap` is 0. Observed on hair15: 282 of one section's 14,976 strands lay on an
+    ear, their points 2 to 4 of 28 moved onto its skin. The check passed, and the pictures
+    showed a dark brush on the ear's rim. Only the shapes still show where the hair was drawn.
+  - It checks each curve as it is sampled, and each wall along its lock: every inner column of
+    the wall's mesh, or with one segment the line half way between its two curves.
+  - It returns, for each group, `curves` and `walls` (how many were checked) and two lists of
+    stretches, `through` and `rest`. Each stretch has `curve` and `index` (the curve's place in
+    the group), or `wall`, `between` (its two curves), `index` (their places) and `line` (which
+    column); then `from`, `to` and `length` along the line from its root, `deepest`, and `where`
+    (the deepest point, world). All in metres. Both lists empty: the group is clear.
+  - **`through`:** the line goes into the head on its way up from its root. The stretch begins
+    in the first half of the line, before the line has been 3 cm from the skin. This is the
+    stroke rooted behind an ear. Place the strokes again with `S.place_sheet` (or draw them
+    again with Stay Out Of Head on), make the curves and walls again, and check again. Rest On
+    Body leaves such hair alone.
+  - **`rest`:** hair that hangs and then runs into the body, such as a tail drawn through a
+    shoulder. No Root Rise mends that: use Rest On Body.
+  - What doesn't count: the first 2 mm of a line (`root=`), where the root lies at the cap; and
+    a stretch that is nowhere more than 0.3 mm under the skin (`deep=`), which is hair lying on
+    the skin. `deep=0` lists every stretch under the skin.
+  - `head=` checks against another mesh, such as a collision proxy. The default is the project's
+    head. The menu entry checks the selected curves and groups, or every curve when nothing is
+    selected, and selects the curves it finds.
+  - Run on hair15's strokes and meshes exported from the scene, in a new project in background
+    Blender, not in the scene: before the cure it found 1 curve and 1 wall behind one ear (the
+    curve 7.7 mm under the skin, 1.3 mm deep) and 5 curves and 5 walls behind the other (58 mm
+    of curve, up to 2.3 mm deep; 115 mm of wall lines). After the cure it found nothing, also
+    with `deep=0`. A section of 17 curves and 16 walls took 0.1 s.
 - **`hs.report(hair, head, cap=cap)`:**
   - The quick report checks the preview, sampling large sections. Before delivery use
     `hs.report(hair, head, cap=cap, render_density=True)` (1.2.99) on a saved copy. It checks

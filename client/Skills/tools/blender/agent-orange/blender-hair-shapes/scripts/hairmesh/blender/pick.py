@@ -1176,6 +1176,66 @@ def cap_nearest(root, cap):
     return nearest
 
 
+def head_depth(P, root=None, head=None, rim=0.0):
+    """depth(p) -> how far the model-space point p lies under the skin of the project's head (or of mesh object
+    `head`, given with `root`), 0.0 on it and outside; None without a head (1.2.114). Under the skin as Keep Out Of
+    Head takes it: behind the nearest face and mostly behind it (hair beside a bust's cut edge is beside its nearest
+    skin, not under it), and not where that face lies within `rim` of an open edge. At an edge one face can't say
+    which side p is on: behind every face that near, or not behind. depth.gap(p) -> how far p is from the skin."""
+    import bpy
+    from mathutils.bvhtree import BVHTree
+    from ..core import edit
+    if head is None:
+        tree = head_bvh(P)
+        if tree is None:
+            return None
+        tm = edit.head_trimesh(P)
+        saved = P._memo.get('head_rim_test')
+        if saved is None or saved[0] is not tm:
+            points = np.array([(q.x, q.y, q.z) for q in tm.pos], dtype=float)
+            saved = P._memo['head_rim_test'] = tm, rim_test(np.asarray(tm.index, dtype=np.int64).reshape(-1, 3), points)
+        near = saved[1]
+        query = lambda p: Vector((p.x, p.y, p.z))                   # noqa: E731
+    else:
+        to_model = root.matrix_world.inverted() @ reference_matrix(head)
+        try:
+            me = head.evaluated_get(bpy.context.view_layer.depsgraph).data or head.data
+        except (AttributeError, RuntimeError):
+            me = head.data
+        verts = np.empty((len(me.vertices), 3), dtype=np.float32)
+        tris = np.empty((len(me.loop_triangles), 3), dtype=np.int32)
+        me.vertices.foreach_get("co", verts.ravel())
+        me.loop_triangles.foreach_get("vertices", tris.ravel())
+        mat = np.asarray(to_model)
+        points = verts @ mat[:3, :3].T + mat[:3, 3]
+        if np.linalg.det(mat[:3, :3]) < 0:
+            tris = tris[:, ::-1]
+        tree = BVHTree.FromPolygons(points.tolist(), tris.tolist(), all_triangles=True)
+        near = rim_test(tris, points)
+        query = lambda p: Vector(to_blender(p))                     # noqa: E731
+
+    def depth(p):
+        x = query(p)
+        c, n, _i, far = tree.find_nearest(x)
+        if c is None:
+            return 0.0
+        h = (x - c).dot(n)
+        if h >= 0.0:
+            return 0.0
+        for c2, n2, _i2, _far2 in tree.find_nearest_range(x, far * (1 + 1e-5) + UNDER_EPS):
+            h2 = (x - c2).dot(n2)
+            if h2 > h:
+                h, c = h2, c2
+        if h >= 0.0 or 0.5 * far + h > 0.0 or (rim > 0.0 and near is not None and near(c, rim)):
+            return 0.0
+        return -h
+
+    def gap(p):
+        return tree.find_nearest(query(p))[3] or 0.0
+    depth.gap = gap
+    return depth
+
+
 def reference_under(P, root=None, cap=None):
     """Project On Reference (1.2.18): under(p) -> (the unit direction into the hair, the distance to the head along it)
     for a point p of the reference's surface, or None without a head. What lies under the hair is the head's closest

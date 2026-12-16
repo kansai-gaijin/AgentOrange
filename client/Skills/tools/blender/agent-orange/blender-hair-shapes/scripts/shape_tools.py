@@ -17,6 +17,7 @@ row of walls is a lock), Convert turns the locks into quad meshes, and strands()
   tie_lines(lines, tie)               lines of hair hanging from a tie, the end at the tie first; one passing it is cut
   through_tie(lines, tie, cap)        root them on the scalp under the tie and take them through its opening
   rest(groups, body=None, ...)        Rest On Body: curves that run into a shoulder pushed out of it or laid on it
+  through_head(groups=None, ...)      Check Through Head: the curves and walls that run through the head, per group
   collision_proxy(head=None, ...)     Make Collision Proxy: a cut bust continued to the floor, the body for rest()
   group(name, parent=None)            a group: what converts to one mesh (a section of the hair)
   curve(group, points)                a curve from root to tip through world points (on or just off the head)
@@ -185,15 +186,43 @@ def fit_reference(mesh, source, target, name=None):
     return fitted, {"scale": scale, "rms_mm": float(rms * 1000)}
 
 
+def _rise_stroke(get, root, P, unit, pts, normals, gaps, depth, rise, deeper):
+    """ops_draw.RiseStroke for a stroke given in world units: its Root Rise can be lengthened to keep it out of the
+    project's head"""
+    return get("blender.ops_draw").RiseStroke(root, P, pts, normals, gaps, depth / unit, rise / unit, deeper / unit)
+
+
+def _rise_report(stroke, unit, report, what):
+    """what clearing did to a stroke, in world units, appended to `report`; a printed line when it could not be
+    cleared"""
+    did = stroke.did
+    if did is None:
+        did = {"asked": stroke.rise, "rise": stroke.rise, "through": 0., "left": 0.}
+    did = {k: (v * unit if k != "wall" else v) for k, v in did.items()}
+    if did["left"] > 0 and what:
+        print(f"{what}: the stroke goes {did['left'] * 1000:.1f} mm under the head's skin, and no Root Rise up to "
+              "half its length takes it out. It is placed as asked: check it with through_head()")
+    if report is not None:
+        report.append(did)
+    return did
+
+
 def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., cap=None, through=0., smooth_depth=0,
-                   clearance=0., depth_slope=0.):
+                   clearance=0., depth_slope=0., clear_head=True, report=None):
     """Freehand > Project On Reference with Keep All, in world units. Each (origin, direction) ray must hit.
     The rays can change direction through a turn, for instance round the back of the head. Return world points
     for curve(). A miss is reported by index, never silently replaced by a point on the view plane.
     through is a fraction from the nearest (0) to the farthest (1) hit along each ray. smooth_depth eases
     jumps along those rays before Depth and Root Rise, without dropping points or moving the ends.
     clearance keeps a hanging lock this far in front of the visible head or bust along the rays.
-    depth_slope limits recession per unit across the view before smoothing, including at the ends."""
+    depth_slope limits recession per unit across the view before smoothing, including at the ends.
+    clear_head (1.2.114, on by default): a stroke that `rise` takes through the project's head stays down longer.
+    Measured from the cap an ear does not exist, and a stroke rooted in the crease behind one rises sideways
+    through it. Its rise is lengthened to the least that takes the course of its curve out of the head's skin, half
+    the stroke's length at most (ops_draw.cleared_rise); the head is the project's whatever cap= is. A stroke that
+    is clear, or has no rise, comes out exactly as before, and one that no rise clears is placed as asked, with a
+    printed line. report=[]: gets a dict a call, {"asked", "rise", "through", "left"}: the rise asked for and the
+    one used, how deep the course went under the skin as asked, and how deep it still goes (0: clear)."""
     if not 0. <= through <= 1.:
         raise ValueError("Through Reference must be between 0 and 1")
     if not isinstance(smooth_depth, int) or not 0 <= smooth_depth <= 64:
@@ -236,8 +265,13 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
     freehand = get("core.freehand")
     if not points or not freehand.isLine(points):
         raise ValueError("Trace at least two distinct points")
+    rise /= unit
+    if clear_head:
+        stroke = _rise_stroke(get, root, P, unit, points, normals, gaps, depth, rise * unit, deeper)
+        rise = stroke.clear()
+        _rise_report(stroke, unit, report, "reference_path")
     lifted = freehand.liftedAnchors(points, normals, [(p, False) for p in points],
-                                    depth / unit, rise / unit, gaps, deeper / unit)
+                                    depth / unit, rise, gaps, deeper / unit)
     return [root.matrix_world @ Vector(coords.to_blender(p)) for p in lifted]
 
 
@@ -267,10 +301,8 @@ def flow_lines(mesh, faces=None, **kw):
     return get("blender.flow").trace(mesh, faces, **kw)
 
 
-def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None, relax=0):
-    """Apply Project On Reference's depth and root rise to a root-first flow line. Keep every step.
-    Measure to the project's head, or just the cap to avoid ears. All distances in world units.
-    relax smooths the path before placement, preserving both ends and the number of points."""
+def _flow_stroke(line, depth, rise, deeper, cap, relax):
+    """a root-first flow line read for placement: (ops_draw.RiseStroke, to world, unit)"""
     if not isinstance(relax, int) or not 0 <= relax <= 64:
         raise ValueError("Relax must be an integer from 0 to 64")
     _pkg, get = _mods()
@@ -291,9 +323,65 @@ def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None, relax=0):
         path = [path[0], *[(a + 2 * b + c) * .25 for a, b, c in zip(path, path[1:], path[2:])], path[-1]]
     pts = [V3(*coords.from_blender(*p)) for p in path]
     normals, gaps = zip(*(under(p) for p in pts))
-    lifted = get("core.freehand").liftedAnchors(pts, list(normals), [(p, False) for p in pts],
-                                               depth / unit, rise / unit, gaps, deeper / unit)
-    return [root.matrix_world @ Vector(coords.to_blender(p)) for p in lifted]
+    stroke = _rise_stroke(get, root, P, unit, pts, list(normals), list(gaps), depth, rise, deeper)
+    return stroke, (lambda placed: [root.matrix_world @ Vector(coords.to_blender(p)) for p in placed]), unit
+
+
+def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None, relax=0, clear_head=True, report=None):
+    """Apply Project On Reference's depth and root rise to a root-first flow line. Keep every step.
+    Measure to the project's head, or just the cap to avoid ears. All distances in world units.
+    relax smooths the path before placement, preserving both ends and the number of points.
+    clear_head and report: as reference_path()'s (1.2.114). A line that `rise` takes through the project's head
+    gets the least longer rise that keeps its curve out of it; a line that is clear comes out as before. For
+    lines in order across a sheet use place_sheet(), which looks at the walls between them too."""
+    stroke, world, unit = _flow_stroke(line, depth, rise, deeper, cap, relax)
+    if clear_head:
+        stroke.clear()
+        _rise_report(stroke, unit, report, "place_flow")
+    return world(stroke.place(stroke.used)[0])
+
+
+def place_sheet(lines, *, closed=False, segs=3, clear_head=True, **placement):
+    """place_flow() for root-first lines in order across one sheet (closed=True: round a lock), with the walls
+    between them kept out of the head too (1.2.114). Returns (lines, report).
+    Each line is placed as place_flow(line, **placement) places it (depth, rise, deeper, cap, relax), and one that
+    its rise takes through the project's head gets a longer rise. A line that stays down beside one that rises at
+    once leaves the wall between them standing on edge, and that wall can cut the ear the first line goes round.
+    So beside each line that got a longer rise, a wall that goes under the skin has the line with the shorter rise
+    of its two lengthened, as far as the other's rise at most; walls between lines that kept their rise are not
+    looked at, and a sheet with no line through the head comes out exactly as place_flow() gives it. segs: the
+    walls' segments, as walls() takes them (the lines across a wall that are looked at).
+    report: {"rises": how many lines got a longer rise, "rises_walls": how many of them for a wall, "rise_max": the
+    longest rise used, "moved_max": how far a point was moved by it at most, "through": how many lines still go
+    under the skin (no rise up to half their length takes them out; they are placed as asked), "walls_through":
+    how many walls still do, "lines": a dict a line as reference_path()'s report gives, with "wall": True where
+    the rise was lengthened for a wall}. World units. For strokes of your own that are already placed (traced
+    with reference_path()), place them again with depth=0 and their rise: that moves a placed stroke only where
+    it has to. Check the result with through_head() once the curves and walls are made."""
+    _pkg, get = _mods()
+    made = [_flow_stroke(line, placement.get("depth", 0.), placement.get("rise", 0.), placement.get("deeper", 0.),
+                         placement.get("cap"), placement.get("relax", 0)) for line in lines]
+    unknown = set(placement) - {"depth", "rise", "deeper", "cap", "relax"}
+    if unknown:
+        raise TypeError(f"place_sheet() got unexpected placement settings {sorted(unknown)}")
+    strokes = [m[0] for m in made]
+    info = {"rises": 0, "rises_walls": 0, "rise_max": 0., "moved_max": 0., "through": 0, "walls_through": 0, "lines": []}
+    if clear_head:
+        info["rises_walls"], info["walls_through"] = get("blender.ops_draw").clear_sheet(
+            strokes, closed, max(1, segs - 1))
+    out = []
+    for stroke, world, unit in made:
+        placed = world(stroke.place(stroke.used)[0])
+        if clear_head:
+            did = _rise_report(stroke, unit, info["lines"], None)
+            if did["rise"] > did["asked"]:
+                asked = world(stroke.place(stroke.rise)[0])
+                info["rises"] += 1
+                info["rise_max"] = max(info["rise_max"], did["rise"])
+                info["moved_max"] = max(info["moved_max"], max((a - b).length for a, b in zip(placed, asked)))
+            info["through"] += did["left"] > 0
+        out.append(placed)
+    return out, info
 
 
 def _under(cap=None):
@@ -442,6 +530,10 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     the lock. It counts as turned back when it runs back along more than half the lines beside its end by more
     than 1 - stubs of their length (a fifth at most); lines that all hook together (a curl, a flick) are not
     cut. With tie= tie_lines() does the cutting. The
+    placement= places each sheet with place_sheet() (1.2.114): a line that its rise takes through the project's
+    head (rooted behind an ear, measured from the cap) gets a longer rise, and so does the line beside it where
+    the wall between them would go through. The report then has rises, rises_walls, rise_max, moved_max, through
+    and walls_through (place_sheet()); "clear_head": False in placement turns it off. The
     report's stubs says how many went, stubs_short how many of them as stubs, stubs_off how many as strays and
     stubs_late how many as late starters; stubs_cut says how many were cut at a turn (they stay, and are not in
     stubs). If
@@ -531,7 +623,18 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
                 lines[i] = line
             info["roots_moved"] += moved
     if placement:
-        lines = [place_flow(line, **placement) for line in lines]
+        # each sheet by itself: a line its rise takes through the head stays down longer, and the walls beside it too
+        lines, placed = list(lines), {"rises": 0, "rises_walls": 0, "rise_max": 0., "moved_max": 0., "through": 0,
+                                      "walls_through": 0}
+        for run in sheets:
+            got, did = place_sheet([lines[i] for i in run], closed=walls == "CLOSED" and len(run) >= 3, segs=segs,
+                                   **placement)
+            for i, line in zip(run, got):
+                lines[i] = line
+            for key in placed:
+                placed[key] = max(placed[key], did[key]) if key.endswith("_max") else placed[key] + did[key]
+        if placement.get("clear_head", True):
+            info.update(placed)
         if root_gap > 0 and tie is None:                            # roots it brought together: apart again, on the cap
             under = _under(placement.get("cap"))
             info["roots_moved_placed"] = 0
@@ -601,6 +704,52 @@ def rest(groups, body=None, *, clearance=0.005, stack=0.6, step=0.01, push=0.04)
         # row_tables sees the new sample lists and follows shared anchors to linked locks.
         _commit(root, P, full=False)
     return info
+
+
+def through_head(groups=None, head=None, *, deep=0.0003, root=0.002):
+    """Check Through Head from code (1.2.114): which curves, and which walls between them, run through the head.
+    Run it on the shapes, before converting: report() can't see this. A stroke rooted in the crease behind an ear
+    rises out through the ear (measured from the cap the ear does not exist); Keep Out Of Head then sets every
+    strand point inside the ear back onto its skin, so the grown hair has no strand inside the head and lies on
+    the ear all the same.
+    groups: ids or names, sub-groups included; None: every group that holds curves, each by itself. A line is a
+    curve as sampled, or a line along a wall (each inner column of its mesh; with segs=1 the line half way between
+    its curves). A stretch counts when it lies under the skin and at its deepest more than `deep` under it (hair
+    lying on the skin is not through it); the first `root` of each line lies at the cap and is not judged. World
+    units. head: a mesh to check against in place of the project's head.
+    Returns {group name: {"curves": checked, "walls": checked, "through": [...], "rest": [...]}}. Each entry is
+    one stretch: {"curve": id, "index": its place among the group's curves} or {"wall": id, "between": (curve id,
+    curve id), "index": (their places), "line": which column}, with "from" and "to" along the line from its root,
+    "length", "deepest" and "where" (the deepest point, world), all in metres. "through": the line goes in on its
+    way up from its root (the stretch begins in the first half of the line, before the line has been 3 cm from the
+    skin): it wants a longer Root Rise, which place_flow() and place_sheet() give it. Rest On Body leaves hair that
+    lies on the head from its root as it is. "rest": the others, hair that hangs and then runs into the body (a
+    tail drawn through a shoulder): no rise mends that, it is for rest(). A group is clear when both lists are
+    empty."""
+    if deep < 0. or root < 0.:
+        raise ValueError("Use a depth and a root length of 0 or more")
+    _pkg, get = _mods()
+    oc, G = get("blender.ops_curves"), get("core.groups")
+    project_root, P = _current()
+    if groups is None:
+        ids = [g.id for g in P.groups() if any(P.items[i].type == "curve" for i in g.children if i in P.items)]
+        inside = lambda g: [P.items[i] for i in g.children if i in P.items and P.items[i].type == "curve"]   # noqa: E731
+    else:
+        if isinstance(groups, (int, str)):
+            groups = [groups]
+        ids = [_group_id(P, g) for g in groups]
+        inside = lambda g: G.curvesIn(P, g)                         # noqa: E731
+    out = {}
+    for gid in ids:
+        if gid not in P.items or P.items[gid].type != "group":
+            raise KeyError(f"no group {gid!r}")
+        cs = inside(P.items[gid])
+        info = oc.through_head(project_root, P, cs, head, deep, root)
+        place = {c.id: i for i, c in enumerate(cs)}
+        for entry in info["through"] + info["rest"]:
+            entry["index"] = place[entry["curve"]] if "curve" in entry else tuple(place[i] for i in entry["between"])
+        out[P.items[gid].name] = info
+    return out
 
 
 def collision_proxy(head=None, *, angle=5., floor=0.):
