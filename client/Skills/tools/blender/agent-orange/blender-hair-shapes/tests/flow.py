@@ -420,6 +420,112 @@ def test_stub_ends():
     assert len(tips) == 28 and max((p - tip).length for p in tips) < .001
 
 
+def hooked(x, back=.03, apart=.006, count=1):
+    """a line that hangs 10 cm from (x, 0, 0.2), rounds a turn `apart` wide and comes `back` up behind itself"""
+    r = apart / 2
+    return (straight((x, 0., .2), (x, 0., .1))
+            + [Vector((x, r - r * math.cos(a), .1 - r * math.sin(a))) for a in (math.pi * k / 4 for k in range(1, 5))]
+            + straight((x, apart, .1), (x, apart, .1 + back), 4)[1:])
+
+
+def test_turned_back():
+    """A line that rounds its lock's tip and runs back along the lock is cut where it turns, and the part up to the
+    turn stays. Lines that all hook together are left as they are."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    tip = Vector((0., 0., .1))
+    wedge = [straight((-.012 + .034 * k / 27, 0., .122 + .051 * k / 27),
+                      tip + Vector(((7 * k % 11 - 5) * 1e-4, 0., (3 * k % 7 - 3) * 1e-4))) for k in range(28)]
+    turn = tip + Vector((.0005, 0., -.004))                         # 4 mm past the tip
+    # a) From beside the wedge's longest line up to the turn, then 2.7 cm back along its shortest lines, to their
+    # roots. b) From beside the shortest line to the turn, then 3.5 cm back up along the longest.
+    long_way = (straight(wedge[-1][0] + Vector((.002, 0., .002)), turn, 7)
+                + straight(turn, wedge[0][0] + Vector((-.002, 0., .001)), 4)[1:])
+    short_way = (straight(wedge[0][0] + Vector((-.002, 0., -.002)), turn, 4)
+                 + straight(turn, tip + Vector((.0116, 0., .033)), 5)[1:])
+    for line, upto, back in ((long_way, .086, .027), (short_way, .0316, .035)):
+        lines = wedge + [line]
+        assert abs(length(line) - upto - back) < .001 and abs((line[-1] - tip).length - back) < .001
+        for share in (.4, .6, .8, .9, .95):
+            # As it is, it ends off the lock: beside the roots of the lines it ran back along.
+            assert oc.judge_ends(lines, share) == [''] * 28 + ['off'], share
+            out, cut = oc.cut_turned_back(lines, share)
+            assert cut == 1 and all(new is old for new, old in zip(out, wedge))
+            part = out[28]
+            assert part[0] == line[0] and (part[-1] - tip).length < .0045 and abs(length(part) - upto) < .004, share
+            assert all((p - q).length < 1e-9 for p, q in zip(part[:-1], line))     # its own points, up to the turn
+            assert oc.judge_ends(out, share) == [''] * 29, share   # the part kept ends where the lock ends
+            assert oc.cut_turned_back(out, share) == (out, 0)
+        assert oc.leave_out_stubs(lines, .8) == (wedge, 1)
+    assert oc.cut_turned_back(wedge, .8) == (wedge, 0) and oc.cut_turned_back(lines, 0.) == (lines, 0)
+    assert oc.cut_turned_back(lines[27:], .8) == (lines[27:], 0)    # two lines are left as they are
+    # A line that leaves the lock and comes back to its flank has not turned back along it: left out as a stub.
+    start = wedge[-1][0] + Vector((.002, 0., .002))
+    stray = straight(start, (.05, 0., .148)) + straight((.05, 0., .148), tip + Vector((.0131, 0., .0325)))[1:]
+    assert oc.cut_turned_back(wedge + [stray], .8)[1] == 0 and oc.judge_ends(wedge + [stray], .8)[28] == 'short'
+    # c) A flick: twelve lines 4 mm apart that all round the same turn and come 3 cm back up, the two legs 3, 6 or
+    # 20 mm apart. They hook together, so none has turned back and none is left out. Among lines that hang
+    # straight, the one that hooks is cut at the turn.
+    for apart in (.003, .006, .02):
+        flick = [hooked(.004 * k, apart=apart) for k in range(12)]
+        for share in (.4, .8, .9):
+            assert oc.cut_turned_back(flick, share) == (flick, 0), (apart, share)
+            assert oc.judge_ends(flick, share) == [''] * 12, (apart, share)
+        hang = [straight((.004 * k, 0., .2), (.004 * k, 0., .1)) for k in range(12)]
+        one = hang[:5] + [flick[5]] + hang[6:]
+        for share in (.4, .8, .9):
+            assert oc.judge_ends(one, share) == [''] * 5 + ['off'] + [''] * 6, (apart, share)
+            out, cut = oc.cut_turned_back(one, share)
+            assert cut == 1 and abs(length(out[5]) - .1) < .0015 + apart and oc.judge_ends(out, share) == [''] * 12
+    # d) Two halves of a sheet that run against each other: neither is the lock, and nothing is cut.
+    halves = hang[:6] + [l[::-1] for l in hang[6:]]
+    assert oc.cut_turned_back(halves, .8) == (halves, 0)
+    # Curves to Hair Shapes cuts it too: 29 curves, every one ending at the tip.
+    coords = shapes._mods()[1]('blender.coords')
+    flow = shapes._mods()[1]('blender.flow')
+    lines = wedge + [long_way]
+    curves = flow.curve_object([l[::-1] if k % 3 == 0 else l for k, l in enumerate(lines)], "Hooked")
+    bpy.ops.object.select_all(action='DESELECT')
+    root, project = shapes._current()
+    curves.select_set(True)
+    root.select_set(True)
+    bpy.context.view_layer.objects.active = root
+    before = set(project.items)
+    assert bpy.ops.hairmesh.curves_to_shapes(join=0., stubs=.8, root_end='HIGHER') == {'FINISHED'}
+    project = shapes._current()[1]
+    tips = [Vector(coords.to_blender(it.anchors[-1].pos)) for i, it in project.items.items()
+            if i not in before and it.type == 'curve']
+    assert len(tips) == 29 and max((p - tip).length for p in tips) < .0045
+    # flow_group() cuts it before the walls, and reports it. A closed lock with volume: twelve lines of 12 cm from
+    # a ring 2 cm across to one tip, and a thirteenth that rounds the tip and comes 4 cm back up the far side.
+    ring = [Vector((.01 * math.cos(a), .01 * math.sin(a), .22)) for a in (math.tau * k / 12 for k in range(12))]
+    lock = [straight(p, tip + (p - Vector((0., 0., .22))) * .03) for p in ring]
+    far = tip + (ring[6] * 1.25 - tip) * (.04 / .12)
+    lock.append(straight(ring[0] * 1.15 + Vector((0., .002, 0.)), tip + Vector((0., .0005, -.003)))
+                + straight(tip + Vector((0., .0005, -.003)), far, 5)[1:])
+    mended = oc.cut_turned_back(lock, .8)[0]
+    trace = flow.trace
+    try:
+        edge, at = {}, {}
+        for name, given, share in (("Whole", lock, 0.), ("Cut", lock, .8), ("Mended", mended, 0.)):
+            flow.trace = lambda *a, **kw: ([list(l) for l in given], {"lines": len(given)})    # the lines as if traced
+            info = shapes.flow_group(None, name, walls="CLOSED", segs=2, root_end="HIGHER", spacing=.003, stubs=share,
+                                     root_gap=0.)
+            project = shapes._current()[1]
+            tips = [Vector(coords.to_blender(project.items[c].anchors[-1].pos)) for c in info["curves"]]
+            assert len(tips) == 13 and info["walls"] == 13 and info["sheets"] == [13], info
+            assert (info.get("stubs_cut"), info.get("stubs")) == ((1, 0) if share else (None, None)), info
+            assert (max((p - tip).length for p in tips) < .004) == (name != "Whole")
+            mesh = next(ob for ob in shapes.convert([info["group"]]) if ob.get("hairmesh_group") == name)
+            at[name] = [mesh.matrix_world @ v.co for v in mesh.data.vertices]
+            edge[name] = max((at[name][a] - at[name][b]).length for a, b in (e.vertices for e in mesh.data.edges))
+        # Cut by flow_group, the lock converts to the mesh it has when the line is given cut. Whole, the walls
+        # beside the line stretch from the tip back up the lock.
+        assert len(at["Cut"]) == len(at["Mended"]) and max((p - q).length for p, q in zip(at["Cut"], at["Mended"])) < 1e-6
+        assert edge["Whole"] > 1.5 * edge["Cut"], edge
+    finally:
+        flow.trace = trace
+
+
 def flat(name, corners):
     """a flat open mesh in the plane y = 0 with the given (x, z) corners: a piece of scalp, its outline the rim"""
     me = bpy.data.meshes.new(name)
@@ -633,6 +739,7 @@ if __name__ == "__main__":
     test_converging_group()
     test_sheets_in_one_group()
     test_stub_ends()
+    test_turned_back()
     test_late_starts()
     test_placed_roots()
     print("Flow checks passed")

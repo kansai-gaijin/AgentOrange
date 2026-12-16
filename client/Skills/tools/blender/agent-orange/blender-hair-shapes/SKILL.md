@@ -237,7 +237,7 @@ ornaments):
   at 40 %) of the length of the curves beside it, or when it ends that far past them or away from
   every other curve. A curve that ends where its lock ends stays, however short it is. Since 1.2.111
   a curve that begins in the air, past the rim of the hair cap (the panel's Hair Cap; without one,
-  the head), part-way down its lock goes too. The dialog's report counts the three kinds apart. With Closed walls set it to 80 %: a curve that ends well
+  the head), part-way down its lock goes too. The dialog's report counts the three kinds apart. Since 1.2.112 a curve that rounds the lock's tip and runs back along the other curves is cut where it turns, and the report says how many were. With Closed walls set it to 80 %: a curve that ends well
   before the curves beside it stretches the walls between them (see `stubs` under Hair that hangs
   from a tie, which has the rule and what was tested).
   With Root End Hangs From Tie each curve is measured from its root under the tie, its way from
@@ -438,7 +438,8 @@ ornaments):
       Stubs does. A closed plume traced with its stubs, and with a line that went round its tip
       left whole, grew flat fins beside the tip. `info["stubs"]` says how many lines went,
       `info["stubs_short"]` how many of them as stubs, `info["stubs_off"]` how many as strays
-      and `info["stubs_late"]` how many as late starters (1.2.111).
+      and `info["stubs_late"]` how many as late starters (1.2.111). `info["stubs_cut"]` says how
+      many lines were cut where they turn back (1.2.112). Those stay and are not in `stubs`.
     - **A line is judged by where it ends, not by how long it is** (1.2.109). It works for any
       lock or sheet, with or without a tie.
       - A **stub**: the lock runs on past the line's end by more than 1 − `stubs` of the length
@@ -554,6 +555,65 @@ ornaments):
       - On the saved lines 1.2.111 leaves both out at 0.4, 0.6 and 0.8. Tested on a made-up
         lock of eleven lines of 5 cm with two of 1.5 cm that leave it sideways: both go at 0.4
         to 0.9, and two of 5 cm stay at 0.8.
+    - **A line that rounds its lock's tip and runs back along the lock is cut at the turn**
+      (1.2.112). The part up to the turn stays. Without a tie, with `stubs` above 0.
+      - A trace can climb a pointed lock to its tip, turn there and run back down the other
+        side. Its end is then beside the roots of the lines that lie there. As a curve of the
+        lock it pulls the walls beside it from the tip back down the lock.
+      - Before, such a line stayed whole. Each line beside its end ran on past that end to the
+        tip, and it ran on about as far past theirs, so by the difference it ended where they
+        do. The rule that a line running against the others is a stray was only read when that
+        difference was large.
+      - Now it is cut where it turns: at its point nearest the ends of the lines it runs back
+        along. The part up to the turn begins at its own root and ends where the lock ends, a
+        line like the others. The part past the turn lies along lines that are already there,
+        so cutting loses no hair. Leaving the whole line out would lose its root's place in
+        the root row.
+      - How it is told. A line runs back along another when each runs on past the other's end
+        by more than 1 − `stubs` of the length of the lines there (a fifth at most, also at a
+        low `stubs`), and it runs against the other at its own end. It has turned back when
+        that holds for more than half the lines beside its end, and most of those have not
+        turned back themselves.
+      - Lines that all bend or hook together (a curl, a flick) are not cut: they end beside
+        each other's ends and run the same way there.
+      - `ops_curves.cut_turned_back(lines, share)` does it for root-first lines and returns the
+        lines and how many were cut. `judge_ends` and `leave_out_stubs`, given such a line
+        uncut, say `'off'` and leave it out.
+      - Seen on hair15 with 1.2.111: a pointed lock on the hairline, closed walls, `stubs=.8`.
+        Its longest line climbed to the tip the other lines share, turned and ran back down the
+        lock's other flank. Every line stayed, and a wall was stretched from the tip down the
+        flank with hair across it.
+      - 1.2.112 was run on that lock's saved lines, not rebuilt in the scene. At 0.4, 0.6, 0.8
+        and 0.9 that one line is cut at the turn, the part kept ends beside the tip, and every
+        line stays. Another saved lock of the same row loses the same lines as in 1.2.111. On
+        the other saved line sets (four locks beside the cheek, three traces of a band)
+        nothing is cut and no verdict changes.
+      - Tested on made-up lines (`tests/flow.py`):
+        - 28 lines of 2.5 to 7.6 cm that meet in one tip, and a 29th that passes 4 mm beyond
+          the tip and runs back. Up beside the longest line and 2.7 cm back along the
+          shortest, or up beside the shortest and 3.5 cm back along the longest: it is cut at
+          0.4, 0.6, 0.8, 0.9 and 0.95, the part kept ends within 4.5 mm of the tip, and all 29
+          stay.
+        - A line that leaves that lock and comes back to its flank without passing the tip is
+          not cut. It goes as a stub, as before.
+        - Twelve lines 4 mm apart that all round one turn and come 3 cm back, the two legs 3, 6
+          or 20 mm apart: none is cut and none goes, at 0.4, 0.8 and 0.9. Eleven straight lines
+          with one that hooks like that: it is cut at the turn and all twelve stay.
+        - A closed lock of twelve lines of 12 cm from a ring 2 cm across to one tip, and a
+          thirteenth that rounds the tip and comes 4 cm back up the far side, built with
+          `flow_group`. Kept whole (`stubs=0`) the longest mesh edge is 31 mm. With `stubs=.8`
+          it is 18 mm, `stubs_cut` is 1, and the mesh is the one the lock has when that line
+          is given already cut.
+        - Curves to Hair Shapes makes 29 curves of the 29 lines, every one ending at the tip.
+      - What it does not do:
+        - `guides=` are taken as given and `tie=` has its own cut (`tie_lines`).
+        - Two halves of a sheet that run against each other are left alone: neither half is
+          the lock.
+        - Lines that hook back together but end at different heights can still lose lines,
+          as in 1.2.111. Tested: the twelve lines above with their ends 0 to 12 mm apart lose
+          4 lines at 0.8 with legs 6 mm apart and 10 with legs 3 mm apart, none with legs
+          20 mm apart, and none at 0.4. There a line's end is nearer another line's first leg
+          than its end. Trace such a flick with `stubs=0` or a low share.
     - **With a tie, a line is measured as the curve it becomes** (1.2.106): from its root under
       the tie, through the opening and along the way to where its trace begins, then the trace.
       Before, only the trace counted. A lock that shows on a sculpt in pieces, between the locks

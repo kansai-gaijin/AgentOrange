@@ -433,9 +433,17 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     hair above. Pass the cap: the head has skin where no hair grows, a line beside the cheek begins over it, and
     is not judged. Without any of the three, and with tie=, no beginning is judged. Two short lines that end
     beside each other and away from every other line go as strays when both are shorter than stubs x the full
-    length (ops_curves.judge_ends). The
+    length (ops_curves.judge_ends).
+    A line that rounds its lock's tip and runs back along the lock, against the lines that lie there, is cut
+    where it turns and the part up to the turn is kept (1.2.112, ops_curves.cut_turned_back): that part begins
+    at its own root and ends where the lock ends, and the part past the turn lies along lines that are already
+    there. Left whole it ended beside those lines' roots, and the walls beside it stretched from the tip down
+    the lock. It counts as turned back when it runs back along more than half the lines beside its end by more
+    than 1 - stubs of their length (a fifth at most); lines that all hook together (a curl, a flick) are not
+    cut. With tie= tie_lines() does the cutting. The
     report's stubs says how many went, stubs_short how many of them as stubs, stubs_off how many as strays and
-    stubs_late how many as late starters. If
+    stubs_late how many as late starters; stubs_cut says how many were cut at a turn (they stay, and are not in
+    stubs). If
     fewer than two lines would stay, none goes. A closed lock
     left with two lines gets one wall between them, a ribbon (before 1.2.94 it got none and converted to nothing).
     root_gap (world units; default a quarter of spacing, 0 off) spreads neighbouring roots that coincide (1.2.107,
@@ -492,7 +500,10 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
                     raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
                 lengths = oc.tie_lengths(lines, tie, cap or skull, skull)
             free = None
-            if tie is None:                                         # where hair grows: beginnings in the air are judged
+            info["stubs_cut"] = 0
+            if tie is None:
+                lines, info["stubs_cut"] = oc.cut_turned_back(lines, stubs)     # (tie_lines cut those of hair from a tie)
+                # where hair grows: beginnings in the air are judged
                 grows = cap or (placement or {}).get("cap") or oc.hair_head(bpy.context, root)
                 if grows is not None:
                     free = oc.begins_in_air(lines, grows)
