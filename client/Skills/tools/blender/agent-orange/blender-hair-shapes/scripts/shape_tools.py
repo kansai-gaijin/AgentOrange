@@ -376,7 +376,8 @@ def spread_roots(lines, gap, closed=False):
     round a lock), `gap` is how far apart neighbouring roots are to lie, in world units. Roots nearer than that
     move apart along the root row, as little as will do and in the same order; a root with room on both sides
     stays exactly where it is, and no tip moves. A moved line bends near its root and keeps the rest of its way.
-    A row that is one point (a fan from an apex) spreads across the way its lines fan out. flow_group() does this
+    A row that is one point (a fan from an apex) spreads across the way its lines fan out. A row that doubles
+    back (the roots to either side of one root nearer than `gap`) is spread too (1.2.113). flow_group() does this
     for traced lines (root_gap=). Returns (lines, how many roots moved). Needs no project."""
     if gap < 0.:
         raise ValueError("Gap must be 0 or more")
@@ -461,7 +462,11 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     roots_moved_placed says how many moved then.
     A group of several sheets converts sheet by sheet (1.2.108, convert.buildGroupMesh): each sheet that shares no
     anchor with another and lies along none keeps its whole root row, as in a group of its own. The mesh's hs_roots
-    is then walls x segs.
+    is then walls x segs. Sheets that meet in two points, a root corner and a tip corner, lie along no stretch of
+    each other and are built apart too (1.2.113); before, they were sewn as locks along a seam and lost root
+    columns. And a root row that doubles back is spread (1.2.113, ops_curves.spread_roots): where the lines to
+    either side of one line begin on one point, the two walls beside that line had the same root row, and the mesh
+    had it once. Sheets that do lie along each other still fall short: compare hs_roots with walls x segs.
     Convert afterwards, as for any group. With several projects use() one first."""
     if not 0. <= stubs <= 1.:
         raise ValueError("Stubs must be between 0 and 1")

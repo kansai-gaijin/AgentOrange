@@ -921,10 +921,16 @@ def _simple_strip(walls):
 # Ours (1.2.108). Which locks of a group stand alone: a single strip or ring that shares no anchor with another lock
 # of the group (none of its anchors sits on another lock's curve either) and lies along none. Such a lock is built as
 # it would be in a group of its own (buildGroupMesh).
-# Two locks lie along each other where one has vertices on the other (within 0.06 loop steps of its vertices or its
-# open edges: what the trunk weld and the seam sewing take for the same place) at two spots further apart than 0.4
-# loop steps (what the sewing takes for one spot along a seam). Locks that only meet in a point are not sewn: sheets
-# traced off a sculpt begin and end on each other's corners (shape_tools.flow_group).
+# Two locks lie along each other where a run of one's vertices lies on the other (within 0.06 loop steps of its
+# vertices or its open edges: what the trunk weld and the seam sewing take for the same place): vertices that follow
+# each other along the lock's edges, two of them further apart than 0.4 loop steps (what the sewing takes for one
+# spot along a seam). Locks that only meet in a point are not sewn: sheets traced off a sculpt begin and end on each
+# other's corners (shape_tools.flow_group).
+# Nor are locks that meet in two points (1.2.113). Before, any two vertices on the other lock further apart than 0.4
+# loop steps counted, with or without a run between them. Two sheets of one flow_group call can begin on one corner
+# and end on another, a few millimetres apart between: both were then welded and sewn as locks along a seam, and
+# lost the root columns that building them apart keeps. A lock of two loops is the exception that stays: its root
+# and its tip are one edge apart, so a root and a tip on the other lock are a run.
 # simple: which locks are one strip or ring (_simple_strip); parts: every lock's mesh.
 def _standsAlone(P, locks, simple, parts, h):
     n = len(locks)
@@ -957,19 +963,9 @@ def _standsAlone(P, locks, simple, parts, h):
         for j in range(i):
             if not (alone[i] or alone[j]) or not geo[i].near(geo[j]):
                 continue
-            if _apart(geo[i].on(geo[j]), far) or _apart(geo[j].on(geo[i]), far):
+            if geo[i].along(geo[j], far) or geo[j].along(geo[i], far):
                 alone[i] = alone[j] = False
     return alone
-
-
-def _apart(pts, far):
-    """whether two of the points lie further apart than `far`"""
-    f2 = far * far
-    for i, p in enumerate(pts):
-        for q in pts[:i]:
-            if (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2 > f2:
-                return True
-    return False
 
 
 class _LockGeo:
@@ -984,8 +980,9 @@ class _LockGeo:
             for k, a in enumerate(f):
                 kk = _ek(a, f[(k + 1) % n]); ec[kk] = ec.get(kk, 0) + 1
         self.edges = [(self.pos[a], self.pos[b]) for (a, b), c in ec.items() if c == 1]
-        used = {i for f in d.faces for i in f}
-        self.verts = [self.pos[i] for i in sorted(used)]
+        self.links = list(ec)                                       # every edge, as a pair of vertices
+        self.used = sorted({i for f in d.faces for i in f})
+        self.verts = [self.pos[i] for i in self.used]
         if self.verts:
             self.lo = tuple(min(p[k] for p in self.verts) - tol for k in range(3))
             self.hi = tuple(max(p[k] for p in self.verts) + tol for k in range(3))
@@ -1013,13 +1010,41 @@ class _LockGeo:
                         eg.setdefault((x, y, z), []).append(e)
         self._vg = vg; self._eg = eg
 
+    def along(self, o, far):
+        """whether this lock lies along lock `o`: a run of its vertices that follow each other along its edges all
+        lie on `o` (on()), two of them further apart than `far`. Vertices on `o` at two places with vertices
+        between them that are not on it make no run: there the locks meet in two points (1.2.113)"""
+        hit = set(self.on(o))
+        if len(hit) < 2:
+            return False
+        run = {i: i for i in hit}
+
+        def find(x):
+            while run[x] != x:
+                run[x] = run[run[x]]; x = run[x]
+            return x
+        for a, b in self.links:
+            if a in hit and b in hit:
+                run[find(a)] = find(b)
+        runs = {}
+        for i in hit:
+            runs.setdefault(find(i), []).append(self.pos[i])
+        f2 = far * far
+        for pts in runs.values():
+            for k, p in enumerate(pts):
+                for q in pts[:k]:
+                    if (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2 > f2:
+                        return True
+        return False
+
     def on(self, o):
-        """the vertices of this lock within tol of a vertex or an open edge of lock `o`"""
+        """the vertices (indices) of this lock within tol of a vertex or an open edge of lock `o`"""
         if o._vg is None:
             o._grids()
         tol = self.tol; t2 = tol * tol; c = o.cell; lo = o.lo; hi = o.hi; vg = o._vg; eg = o._eg
         out = []
-        for p in self.verts:
+        for vi in self.used:
+            p = self.pos[vi]
             px, py, pz = p
             if px < lo[0] or px > hi[0] or py < lo[1] or py > hi[1] or pz < lo[2] or pz > hi[2]:
                 continue
@@ -1046,7 +1071,7 @@ class _LockGeo:
                     if (wx - t * ex) ** 2 + (wy - t * ey) ** 2 + (wz - t * ez) ** 2 <= t2:
                         hit = True; break
             if hit:
-                out.append(p)
+                out.append(vi)
         return out
 
 

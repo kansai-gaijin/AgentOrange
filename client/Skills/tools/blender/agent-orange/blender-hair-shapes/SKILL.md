@@ -251,7 +251,8 @@ ornaments):
   once. For a plain strip with distinct roots, the root edge count should equal the sum of its walls'
   Segments. Truly coincident roots still need a little separation to grow hair between them:
   **Spread Roots** (1.2.107, off at 0) moves neighbouring roots nearer than the distance you give
-  apart along the root row, as little as it takes. Roots with room stay, and so do the tips. See
+  apart along the root row, as little as it takes. Since 1.2.113 that includes the roots to
+  either side of one curve, where the row doubles back. Roots with room stay, and so do the tips. See
   Roots that share a point under Flow Lines.
   A hair mesh modelled on another head (a generated bust, a base mesh) doesn't sit on yours: name that
   head in **Fit From Head**. The add-on measures how far each spot of that head's skin is from yours and
@@ -401,6 +402,51 @@ ornaments):
         seam pair and a sheet apart keeps the pair as it was and the third sheet whole.
       - Still compare the mesh's `hs_roots` with walls x segments. Sheets that lie along each
         other fall short as before: build each of those as a group of its own.
+    - **Sheets that meet in two points are built apart too** (1.2.113). Two sheets of one
+      `flow_group` call can begin on one corner and end on another, with a few millimetres
+      between them on the way. 1.2.108 took any two touching spots further apart than 0.4 loop
+      steps for sheets that lie along each other, so both were welded and sewn together and
+      lost root columns. Now two sheets lie along each other only where a run of vertices
+      that follow each other along one sheet's edges all lie on the other.
+      - Seen on hair15 with 1.2.111: one `flow_group` call for a band of short hair along a
+        hairline, open walls, `segs=2`. The mesh had far fewer root edges than walls x
+        segments. Traced from three slightly different face sets the same band converted with
+        all of them. So the loss came from how the lines fell into sheets.
+      - Measured on that group's saved curves, rebuilt as one group on a test head, not on
+        hair15 itself. With 1.2.112 it fell short at every loop step tried from 5.5 to 24 mm,
+        and gave the count seen on hair15 at 10.5 to 11.5 mm. Two of its sheets were taken
+        for lying along each other. They touch at one root corner and one tip corner and
+        run a few millimetres apart between. The others were already built apart.
+      - With 1.2.113 the rebuilt group has every root edge its sheets have one by one, at
+        each loop step from 4 to 22 mm. That was still two short of walls x segments, for
+        the reason in the next point.
+      - Test, at a loop step of 14.4 mm with `segs=2`: a sheet of six curves, and a sheet of
+        five that begins on the first's last root, ends on its last tip and bows 3 mm away
+        between. As one group: 18 of 18 root edges and 118 vertices, as the two alone.
+        Before: 7 root edges and 107 vertices. The tests of 1.2.108 give the same meshes as
+        before (sheets along one seam, a sheet rooted along another's edge, a welded root).
+      - What it does not do: a sheet only two loops long has its root and its tip one edge
+        apart, so a root corner and a tip corner on another sheet still count as a run. On
+        the rebuilt band that began at a loop step of about 23 mm. Pass a finer `loop_step=`
+        for short hair.
+    - **A root row that doubles back is spread** (1.2.113). Two lines can stop on one corner
+      while the line between them in the order across stops beside it. Every neighbour then
+      has its room, so nothing was spread. But the walls to either side of the middle line
+      have the same root row, and the mesh has it once: two root edges fewer for `segs=2`.
+      - `flow_group`, `S.spread_roots`, `S.spread_placed` and Spread Roots now also set apart
+        the roots to either side of one root when those lie nearer than the gap. The later
+        one goes on past the middle root. As before the roots move as little as will do,
+        roots with room stay, and no tip moves. `roots_moved` counts them.
+      - A row that only zigzags is left alone: roots two apart in the order that lie apart
+        across the row are no fold.
+      - On the band above, one sheet had such a pair of roots on one point. With its saved
+        curves spread at 1 mm (a few roots moved, each under 1 mm, and no tip) the rebuilt
+        group had walls x segments root edges at loop steps of 4.5 to 20 mm. This was spread after placement and without the cap, not rebuilt with
+        `flow_group` on hair15.
+      - Tests: seven lines 4 mm apart, the third and the fifth from one point and the fourth
+        from 1.5 mm past it. `spread_roots` at 1 mm moves those three (0.5, 1.0 and 1.5 mm)
+        and sets them 1 mm apart in a row. Through `flow_group`: 10 root edges of 12 with
+        `root_gap=0`, and 12 of 12 by default with `roots_moved` 3.
     - **Placement can bring roots together again** (1.2.108). `placement=` takes each root to
       the cap's closest point. Roots that lie past the cap's rim land on the rim, and those
       nearest one corner of the rim land on that corner. `flow_group` now sets the roots of each

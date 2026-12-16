@@ -707,6 +707,11 @@ def spread_roots(lines, gap, closed=False, least=None, hold=(False, False)):
     A moved line keeps its tip and most of its length: its points shift with the root, in full at the root and by
     a share that falls smoothly to nothing ROOT_EASE times the move along it (ROOT_EASE_MIN gaps at least, the
     whole line at most), so the line bends and does not kink.
+    A row can also double back (1.2.113): the roots to either side of one root coincide, or lie nearer each other
+    than `gap`, while that root has its room beside both (two lines that stop on one corner, with a line between
+    them in the order across that stops beside it). The walls to either side of the middle line then have the same
+    root row, and the mesh has it once. Such a root is set on past the middle one, `gap` from the root before it,
+    by the same least squares.
     least (default the gap): neighbours at least this far apart have their room and are not set further apart;
     nearer ones are set `gap` apart (spread_placed). hold: the first / the last root of an open row stays where it
     is, and roots that share its place are set apart back along the row from it (spread_placed: the row ends on a
@@ -759,7 +764,9 @@ def spread_roots(lines, gap, closed=False, least=None, hold=(False, False)):
 
     for _ in range(ROOT_ROUNDS):
         roots = [l[0] for l in work]
-        if min(v.length for v in steps(roots)) >= least * (1 - 1e-6):
+        # where the row doubles back: the root after root k lies on the root before it (1.2.113)
+        back = [0 < k and (roots[k + 1] - roots[k - 1]).length < least * (1 - 1e-6) for k in range(n - 1)]
+        if min(v.length for v in steps(roots)) >= least * (1 - 1e-6) and not any(back):
             break
         rows = {}
         way = [across(k, rows) for k in range(n)]
@@ -774,7 +781,11 @@ def spread_roots(lines, gap, closed=False, least=None, hold=(False, False)):
             e = e.normalized() if e.length > 1e-9 else way[k]
             along = v.dot(e)
             g = math.sqrt(max(0.0, gap * gap - (v - e * along).length_squared))
-            if v.length >= least:                                   # apart already: asked for no more than it has
+            if back[k]:                                             # on past both: its room after the root before the last
+                u = roots[k + 1] - roots[k - 1]
+                past = math.sqrt(max(0.0, gap * gap - (u - e * u.dot(e)).length_squared))
+                g = max(g, past - (room[-1] - room[-2]))
+            elif v.length >= least:                                 # apart already: asked for no more than it has
                 g = min(g, along)
             place.append(place[-1] + along)
             room.append(room[-1] + g)
@@ -1930,7 +1941,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
     merge_roots: FloatProperty(name='Merge Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
                                description="Leave out interior curves whose roots are closer than this to a neighbour. Use for duplicate roots in imported loops. Zero keeps every root")
     spread_roots: FloatProperty(name='Spread Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
-                                description="Move neighbouring roots that are closer than this apart along the root row, as little as it takes; roots with room stay, and so do the tips. Hair grows between neighbouring roots, so none grows where curves share a root (a fan from one point, a whorl). Not for Root End Hangs From Tie, which spaces the roots itself. Zero keeps every root")
+                                description="Move neighbouring roots that are closer than this apart along the root row, as little as it takes; roots with room stay, and so do the tips. Hair grows between neighbouring roots, so none grows where curves share a root (a fan from one point, a whorl). The roots to either side of one curve that are closer than this are set apart too. Not for Root End Hangs From Tie, which spaces the roots itself. Zero keeps every root")
     fit_from: StringProperty(name='Fit From Head', default='',
                              description="The head the curves were made on (a hair mesh's own bust): each point moves onto the project's head at the same height over the skin. Empty: the points stay where they are")
     root_end: EnumProperty(name='Root End', default='AUTO',

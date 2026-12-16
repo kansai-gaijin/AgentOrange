@@ -192,6 +192,20 @@ def test_spread_roots():
     assert min(root_gaps(out, True)) > .999 * gap
     # Each goes half a gap along the chord to its neighbours, which on a ring of eight leaves the circle a little.
     assert all(abs(out[k][0].xy.length - .01) < .5 * gap and abs(out[k][0].z - .1) < 1e-7 for k in (0, 7))
+    # A row that doubles back (1.2.113): two lines begin on one point, and the line between them in the order
+    # across begins 1.5 mm past it. Neighbours all have their room, but the walls to either side of the middle
+    # line have the same root row. The three are set 1 mm apart in a row about the middle of their places.
+    xs = [0., .004, .008, .0095, .008, .016, .02]
+    folded = [straight((x, 0., .1), (.004 * k, 0., .06)) for k, x in enumerate(xs)]
+    assert min(root_gaps(folded)) > 1.4 * gap and (folded[2][0] - folded[4][0]).length == 0
+    out, moved = oc.spread_roots(folded, gap)
+    assert moved == 3 and all(out[k] is folded[k] for k in (0, 1, 5, 6))
+    assert max(abs(out[2 + k][0].x - x) for k, x in enumerate((.0075, .0085, .0095))) < 1e-7
+    assert all(abs(l[0].y) < 1e-7 and abs(l[0].z - .1) < 1e-7 for l in out)
+    assert all(new[-1] == old[-1] for old, new in zip(folded, out)) and oc.spread_roots(out, gap)[1] == 0
+    # Roots two apart in the order that lie apart across the row are no fold: a row that zigzags stays as it is.
+    zigzag = [straight((.002 * k, .003 * (k % 2), .1), (.004 * k, 0., .06)) for k in range(7)]
+    assert oc.spread_roots(zigzag, gap) == (zigzag, 0)
     # Lines given from code spread the same way.
     again, moved = shapes.spread_roots([[tuple(p) for p in l] for l in sheet], gap)
     assert moved == 6 and all((a[0] - b[0]).length < 1e-7 for a, b in zip(again, oc.spread_roots(sheet, gap)[0]))
@@ -255,6 +269,20 @@ def test_converging_group():
         assert 'Root gap' in str(e)
     else:
         raise AssertionError("Accepted a negative root gap")
+    # A root row that doubles back (1.2.113): seven lines, the third and the fifth from one point, the fourth from
+    # 1.5 mm past it. As traced, two of the six walls have the same root row. flow_group sets the three apart.
+    flow = shapes._mods()[1]('blender.flow')
+    xs = [0., .004, .008, .0095, .008, .016, .02]
+    folded = [straight((x, .5, .1), (.004 * k, .5, .06)) for k, x in enumerate(xs)]
+    trace = flow.trace
+    flow.trace = lambda *a, **kw: ([list(l) for l in folded], {"lines": len(folded)})  # the lines as if traced
+    try:
+        info, gaps, edges = made("Folded", root_gap=0.)
+        assert info["walls"] == 6 and min(gaps) > .0014 and edges == 2 * 6 - 2, (info, gaps, edges)
+        info, gaps, edges = made("Unfolded")
+        assert info["walls"] == 6 and info["roots_moved"] == 3 and edges == 2 * 6, (info, gaps, edges)
+    finally:
+        flow.trace = trace
     # Curves to Hair Shapes > Spread Roots does the same for curves drawn from one point.
     apex = Vector((0., 0., .1))
     fan = [straight(apex, apex + Vector((math.sin(a), 0., -math.cos(a))) * .04) for a in (.15 * (i - 4) for i in range(9))]
@@ -342,6 +370,20 @@ def test_sheets_in_one_group():
     # A sheet apart from two that lie along each other: those two as before, the third whole.
     got, quads, same, before = made("Mixed", seam + [fan(.2, 6)], 1.8)
     assert got == (79 + 55, 64 + 40, 10 + 10) and not same, (got, same)
+    # Two sheets that meet in two points (1.2.113): the second begins on the first's last root and ends on its last
+    # tip, and bows 3 mm away from it between. They lie along no stretch of each other, so each keeps its whole
+    # root row. Taken for lying along each other, as before, they lost root columns.
+    first = fan(0., 6)
+    edge = first[-1]
+
+    def bowed(k):
+        root, tip = edge[0] + Vector((.001 * k, 0., 0.)), edge[-1] + Vector((.008 * k, 0., 0.))
+        return [root, root.lerp(tip, .5) + Vector((0., .003, 0.)), tip]
+    corners = [first, [bowed(k) for k in range(5)]]
+    whole = [made(f"Corner {k}", [lines], 2.1 + .3 * k)[0] for k, lines in enumerate(corners)]
+    got, quads, same, before = made("Corners", corners, 2.7)
+    assert got == tuple(a + b for a, b in zip(*whole)) and got[2] == 2 * (5 + 4) and quads and not same, (got, whole, same)
+    assert before[0] < got[0], before                               # built together they lost columns
 
 
 def by_length(oc, lines, share):
