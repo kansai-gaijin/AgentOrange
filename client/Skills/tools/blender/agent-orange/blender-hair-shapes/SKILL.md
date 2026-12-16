@@ -236,6 +236,8 @@ ornaments):
   curves (1.2.102). Half of them can be stubs, and one overlong curve does not count. Before, it was
   the median of all the curves. With Closed walls set it to 80 %: a curve much shorter than the
   curves beside it stretches the walls between them (see `stubs` under Hair that hangs from a tie).
+  With Root End Hangs From Tie each curve is measured from its root under the tie, its way from
+  the tie to where it begins included (1.2.106).
   Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet.
   **Merge Roots** defaults to zero (1.2.71). Leave it there for a tight fan that opens into a wide
   fringe. Convert preserves the columns of a single open strip or closed ring down to coincident
@@ -334,11 +336,34 @@ ornaments):
       flat fins beside the tip. `info["stubs"]` says how many lines went.
     - The full length is the median of the longer half of the lines (1.2.102). Half the lines can be
       stubs, and one overlong line does not count. Before, the share was of the median of all the
-      lines. In a lock where most lines are short that median is a short line's own length. One
-      pigtail lock of hair15 reported 17 lines, 7 stubs and 10 curves with `stubs=.8`. Two of the 10
-      were still 16 and 23 cm, beside eight of 33 to 34 cm. A test lock with that pattern (eight
-      lines of 33 cm, two of 20 and 23 cm, seven stubs) now loses all nine short lines at
-      `stubs=.8`, and the seven stubs at `stubs=.4`.
+      lines. In a lock where most lines are short that median is a short line's own length.
+      Tested on a made-up lock that hangs from no tie: eight lines of 33 cm, two of 20 and 23 cm
+      and seven shorter. It loses all nine short lines at `stubs=.8`, and the seven at `stubs=.4`.
+    - **With a tie, a line is measured as the curve it becomes** (1.2.106): from its root under
+      the tie, through the opening and along the way to where its trace begins, then the trace.
+      Before, only the trace counted. A lock that shows on a sculpt in pieces, between the locks
+      lying over it, gives lines that begin at different heights, and their traced lengths don't
+      say where they end. Without a tie a line's own length counts, as before.
+      - Seen on hair15 with 1.2.102 and `stubs=.8`. One pigtail lock shows in three pieces that
+        begin 5, 11 and 20 cm from the tie. Its 17 lines were traced 4 to 9 cm long. The 7 under
+        7.0 cm went (80 % of 8.8 cm). The 10 that stayed made curves of 16 and 23 cm and eight
+        of 33 to 34 cm: the two pieces nearer the tie ended 19 and 11 cm above the others, and
+        the lock still grew strands across it. So 1.2.102 did not mend that lock. Another lock
+        of the pigtail has 54 lines, and 27 went: lines that begin lower on the lock are short
+        as traced but make full-length curves. With `stubs=.4` in 1.2.101 it had 51 curves, 50
+        of them over 80 % of the full curve length (45.6 cm).
+      - Tested for 1.2.106 on a made-up lock, not yet on hair15. Eight lines of 9 cm begin 20 cm
+        below the tie, lines of 4, 5 and 6 cm begin with them, and pieces of 7, 8 and 4 cm begin
+        5, 11 and 16 cm below it. The eight make curves of 32 to 33 cm, the three pieces 18, 22
+        and 23 cm. At `stubs=.8` the three pieces go and the other eleven stay. Twelve lines that
+        begin 5 to 23 cm below the tie and all end at the same height: none goes at 0.2, 0.4,
+        0.6 or 0.8. By their traced lengths six of them would at 0.8.
+      - The share is of the whole curve now, the way up from the scalp included. The lines of 4
+        to 6 cm in that test end 3 to 5 cm above the others and make curves of 28 to 30 cm, over
+        80 % of the full curve, so they stay at 0.8. Those of 4 and 5 cm go at `stubs=.9`.
+        A test lock whose lines all begin 3 cm below the tie has a way of 6 to 10 cm on every
+        line: its line of 23 cm beside eight of 33 cm is a curve of 32 cm beside curves of 39 to
+        43 cm, 80 % of the full curve, and stays at 0.8.
     - On hair15 three of a pigtail's ten closed locks grew a ladder of strands across the lock. They
       were built with `stubs=.4`. Each had a curve much shorter than the rest: 49 %, 66 % and 70 %
       of the lock's median length. Locks whose curves all reach about 75 % had none. Rebuilt with
@@ -356,9 +381,9 @@ ornaments):
       16 to 33 cm down, like rungs.
     - The same through a tie: ten lines round a ring 4 cm across, eight of 26 cm, one of 16 cm and
       one of 9 cm. With every line kept the longest mesh edge is 90 mm and the walls reach 3.8 cm
-      from the lock's middle. `stubs=.4` leaves out the 9 cm line only: 57 mm and 2.7 cm.
-      `stubs=.8` leaves out both: 14 mm and 2.1 cm, as far as the lock itself reaches. Converting
-      does not mend a short curve. Leave it out.
+      from the lock's middle. Without the 9 cm line: 57 mm and 2.7 cm. Without both: 14 mm and
+      2.1 cm, as far as the lock itself reaches. (In 1.2.103, which judged the traces alone,
+      those were `stubs=.4` and `stubs=.8`.) Converting does not mend a short curve. Leave it out.
     - Several locks from one tie (spikes fanned over a pigtail): trace the cluster once with
       `S.flow_lines` over every face past the tie, then group the lines by where their tips meet.
       Give each face to the lock of its nearest line and call `flow_group` once per lock. Lines

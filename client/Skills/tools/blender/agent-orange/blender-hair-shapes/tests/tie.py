@@ -327,13 +327,14 @@ def test_operator(head, tie):
     assert all(on_head(head, Vector(coords.to_blender(c.anchors[0].pos))) for c in made)
 
 
-def hanging(lengths, radius=.02):
-    """lines that hang straight down round a ring beside the tie, in order round it, each as long as asked"""
-    top = TIE_CENTRE + Vector((.04, 0., -.03))
+def hanging(lengths, radius=.02, below=None):
+    """lines that hang straight down round a ring beside the tie, in order round it, each as long as asked. They
+    begin 3 cm below the tie, or each as far below it as `below` says"""
+    top = TIE_CENTRE + Vector((.04, 0., 0.))
     lines = []
     for i, length in enumerate(lengths):
         a = math.tau * i / len(lengths)
-        first = top + Vector((math.cos(a), math.sin(a), 0.)) * radius
+        first = top + Vector((math.cos(a), math.sin(a), -(below[i] if below else .03) / radius)) * radius
         lines.append([first - Vector((0., 0., .01 * k)) for k in range(int(round(length / .01)) + 1)])
     return lines
 
@@ -358,10 +359,11 @@ def strips(name, lines, width=.002):
     return ref
 
 
-def test_stubs(tie):
-    """Leave Out Stubs measures a line against the lock's full-length lines, however many of its lines are short."""
+def test_stubs():
+    """Leave Out Stubs measures a line against the lock's full-length lines, however many of its lines are short.
+    The lock hangs from no tie, so each line's own length counts (with one: test_stubs_from_tie)."""
     coords = shapes._mods()[1]('blender.coords')
-    opts = dict(walls="CLOSED", tie=tie, hair_only=False, texture=False, spacing=.007, min_length=.04)
+    opts = dict(walls="CLOSED", hair_only=False, texture=False, spacing=.007, min_length=.04)
 
     def traced(name, lines, stubs, convert=False):
         ref = strips(name, lines)
@@ -406,7 +408,7 @@ def test_stubs(tie):
     root.select_set(True)
     bpy.context.view_layer.objects.active = root
     before = set(project.items)
-    done = bpy.ops.hairmesh.curves_to_shapes(root_end='TIE', tie=tie.name, walls='CLOSED', join=0., stubs=.8)
+    done = bpy.ops.hairmesh.curves_to_shapes(walls='CLOSED', join=0., stubs=.8)
     assert done == {'FINISHED'}
     project = shapes._current()[1]
     made = [it for i, it in project.items.items() if i not in before and it.type == 'curve']
@@ -423,6 +425,74 @@ def test_stubs(tie):
     assert oc.leave_out_stubs(hanging([.05, .33]), .8)[1] == 0
 
 
+def test_stubs_from_tie(head, tie):
+    """With a tie, Leave Out Stubs judges a line by its curve from the root under the tie, not by its trace."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    coords = shapes._mods()[1]('blender.coords')
+    opts = dict(walls="CLOSED", segs=2, tie=tie, hair_only=False, texture=False, spacing=.007, min_length=.03)
+
+    def traced(name, lines, stubs):
+        """the lock traced off strips down `lines`: the report, and for each curve where it ends and its length"""
+        ref = strips(name, lines)
+        info = shapes.flow_group(ref, name, stubs=stubs, **opts)
+        project = shapes._current()[1]
+        made = [[Vector(coords.to_blender(a.pos)) for a in project.items[c].anchors] for c in info["curves"]]
+        shapes.delete(info["group"])
+        bpy.data.objects.remove(ref)
+        return info, [l[-1].z for l in made], [sum((q - p).length for p, q in zip(l, l[1:])) for l in made]
+
+    # A lock that shows in three pieces: its end from 20 to 29 cm below the tie (eight lines of 9 cm, and lines of
+    # 4, 5 and 6 cm that begin with them), a piece from 5 to 12 cm, a piece from 11 to 19 cm and one from 16 to 20.
+    length = [.09, .07, .09, .04, .09, .09, .08, .09, .05, .09, .04, .09, .06, .09]
+    below = [.20, .05, .20, .20, .20, .20, .11, .20, .20, .20, .16, .20, .20, .20]
+    pieces = hanging(length, below=below)
+    end = TIE_CENTRE.z - .29
+    # The curves' lengths, as measured: the way from the root to where a line begins, then the line.
+    curve = oc.tie_lengths(pieces, tie, head, head)
+    full = oc.full_length(curve)
+    assert all(b + x < c < b + x + .08 for b, x, c in zip(below, length, curve))
+    assert abs(full - max(curve)) < .01 and max(curve) < .36
+    # By their own lengths (before 1.2.106) the lines of 4 to 6 cm at the lock's end went, and the piece of 8 cm
+    # that ends 10 cm above it stayed.
+    kept, gone = oc.leave_out_stubs(pieces, .8)
+    assert gone == 5 and pieces[6] in kept and not any(pieces[i] in kept for i in (3, 8, 12))
+    # By their curves the three that end 9 to 17 cm above the lock's end go, and the eight that reach it stay.
+    kept, gone = oc.leave_out_stubs(pieces, .8, curve)
+    assert gone == 3 and not any(pieces[i] in kept for i in (1, 6, 10))
+    assert all(pieces[i] in kept for i, x in enumerate(length) if x == .09)
+    info, tips, made = traced("Pieces", pieces, .8)
+    assert info["lines"] == 14 and info["stubs"] == 3 and len(info["curves"]) == 11
+    assert max(tips) < end + .055 and sum(z < end + .005 for z in tips) == 8
+    assert min(made) > .8 * max(made)
+    # The share is of the whole curve: the lines of 4 and 5 cm end 5 and 4 cm above the others, are over 80 % of
+    # the full curve and stay at 0.8. They go at 0.9.
+    info, tips, made = traced("Pieces", pieces, .9)
+    assert info["stubs"] in (5, 6) and max(tips) < end + .035
+    # Lines that begin at different heights and all reach the lock's end: none goes.
+    below = [.05, .20, .08, .17, .11, .14, .23, .06, .19, .10, .21, .13]
+    reach = hanging([.29 - b for b in below], below=below)
+    assert oc.leave_out_stubs(reach, .8)[1] == 6                    # (by their own lengths six would)
+    for share in (.2, .4, .6, .8):
+        info, tips, made = traced("Reach", reach, share)
+        assert info["lines"] == 12 and info["stubs"] == 0 and len(info["curves"]) == 12
+        assert max(tips) - min(tips) < .005
+    # Curves to Hair Shapes > Hangs From Tie applies the same rule.
+    flow = shapes._mods()[1]('blender.flow')
+    curves = flow.curve_object(pieces, "Pieces")
+    bpy.ops.object.select_all(action='DESELECT')
+    root, project = shapes._current()
+    curves.select_set(True)
+    root.select_set(True)
+    bpy.context.view_layer.objects.active = root
+    before = set(project.items)
+    done = bpy.ops.hairmesh.curves_to_shapes(root_end='TIE', tie=tie.name, walls='CLOSED', join=0., stubs=.8)
+    assert done == {'FINISHED'}
+    project = shapes._current()[1]
+    made = [it for i, it in project.items.items() if i not in before and it.type == 'curve']
+    tips = [Vector(coords.to_blender(c.anchors[-1].pos)).z for c in made]
+    assert len(made) == 11 and max(tips) < end + .055
+
+
 if __name__ == "__main__":
     head_object, tie_object = scene()
     test_frame(head_object, tie_object)
@@ -435,5 +505,6 @@ if __name__ == "__main__":
     test_group(head_object, tie_object)
     test_collections()
     test_operator(head_object, tie_object)
-    test_stubs(tie_object)
+    test_stubs()
+    test_stubs_from_tie(head_object, tie_object)
     print("Tie checks passed")

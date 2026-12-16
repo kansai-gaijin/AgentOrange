@@ -352,10 +352,15 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     stretch into a fin, and the strands on them run across the lock (why, with figures: ops_curves.leave_out_stubs).
     Use 0.8 on a closed lock (1.2.103): at 0.4 three pigtail locks of hair15 kept a curve at 49, 66 and 70 % of the
     rest and grew such strands, and a lock of them rebuilt at 0.8 was clean. A test lock through a tie, eight lines
-    of 26 cm with one of 16 and one of 9 cm, had mesh edges up to 90 mm with both kept, 57 mm at 0.4 (the 16 cm
-    line stays) and 14 mm at 0.8. The full length is the median of the longer half of the lines (1.2.102): half the
+    of 26 cm with one of 16 and one of 9 cm, had mesh edges up to 90 mm with both kept, 57 mm without the 9 cm
+    line and 14 mm without both. The full length is the median of the longer half of the lines (1.2.102): half the
     lines can be stubs, and one overlong line does not count. Before, it was the median of all the lines, a stub's
-    own length where most lines were short, so stubs stayed. The report's stubs says how many went. A closed lock
+    own length where most lines were short, so stubs stayed. With tie= a line is judged by the length its curve will
+    have (1.2.106; ops_curves.tie_lengths): from its root under the tie, through the opening and along the way to
+    where its trace begins, to its tip, measured by taking every line through the tie as traced. A line that begins
+    low on the lock and reaches its end is full length however short its trace, and a piece near the tie that ends
+    well above the others goes however long its trace. Without a tie a line's own length counts, as before. The
+    report's stubs says how many went. A closed lock
     left with two lines gets one wall between them, a ribbon (before 1.2.94 it got none and converted to nothing).
     Convert afterwards, as for any group. With several projects use() one first."""
     if not 0. <= stubs <= 1.:
@@ -386,7 +391,13 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         else:
             lines = oc.roots_first(lines, head, root_end, tips_at)
         if stubs > 0 and len(lines) > 2:
-            lines, info["stubs"] = oc.leave_out_stubs(lines, stubs)
+            lengths = None
+            if tie is not None:                                     # judged by the curves they will be
+                skull = oc.hair_head(bpy.context, root)
+                if (cap or skull) is None:
+                    raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
+                lengths = oc.tie_lengths(lines, tie, cap or skull, skull)
+            lines, info["stubs"] = oc.leave_out_stubs(lines, stubs, lengths)
         order = oc.order_across(lines)
     flow = get("blender.flow")
     spacing = kw.get("spacing", 0.008)

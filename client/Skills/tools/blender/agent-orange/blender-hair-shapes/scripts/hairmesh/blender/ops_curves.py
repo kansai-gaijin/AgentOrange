@@ -234,8 +234,8 @@ def full_length(lengths):
     a stub (a trace that ends at the region's edge, a loop a triangle ends, a piece a cut at the tie left) can be any
     length under them, so the full length is read off the longer lines. Half the lines can be stubs and it is still
     a full-length line's. The median of all the lines (before 1.2.102) is a stub's own length there, and a share of
-    it leaves stubs in: one pigtail lock of hair15 had 9 short lines among its 17, 80 % of the median of the 17 took
-    out 7, and curves of 16 and 23 cm stayed beside eight of 33 to 34. Nor is it ever the one longest line, which
+    it leaves stubs in: of a test lock's 17 lines, eight of 33 cm, two of 20 and 23 cm and seven shorter, 80 % of
+    the median of the 17 took out the seven and kept the two. Nor is it ever the one longest line, which
     can be a trace that rounded the lock's tip and came back up its other side (tie_lines() cuts it only where it
     comes back more than half the way). Of three lines or more at least two are as long as it, so two always stay."""
     x = sorted(lengths)
@@ -243,9 +243,12 @@ def full_length(lengths):
     return x[n // 2 + (n - n // 2 - 1) // 2]
 
 
-def leave_out_stubs(lines, share):
+def leave_out_stubs(lines, share, lengths=None):
     """Leave Out Stubs: the lines without those shorter than `share` of their lock's full length (full_length()), and
     how many went. A share of 0 is off, and two lines are left as they are.
+    `lengths` gives the length to judge each line by; without it, the line's own. Hair that hangs from a tie gives
+    tie_lengths(): a line's way from the tie to where its trace begins is part of its curve, so a line that begins
+    low on the lock and reaches its end is full length, and a piece near the tie is as short as it ends up.
     Why a short line goes and is not walled in: every curve of a lock gets the lock's loops (core/rows.py,
     buildRowTables), a short one's packed into its own length, so a loop of the wall beside it joins it to a point
     much further down its long neighbour. The wall stretches along the lock by the length the line lacks and bulges
@@ -256,7 +259,7 @@ def leave_out_stubs(lines, share):
     Nothing later mends that, so on a closed lock the share is best 0.8."""
     if share <= 0 or len(lines) < 3:
         return lines, 0
-    ln = [sum((b - a).length for a, b in zip(l, l[1:])) for l in lines]
+    ln = [sum((b - a).length for a, b in zip(l, l[1:])) for l in lines] if lengths is None else list(lengths)
     cut = share * full_length(ln)
     kept = [l for l, x in zip(lines, ln) if x >= cut]
     return kept, len(lines) - len(kept)
@@ -610,6 +613,20 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
             new += _way(inside, l[0], a, leave, step, head, clearance, tangent) or span(inside, l[0], step)
         out.append(new + l[1:])
     return out
+
+
+def tie_lengths(lines, tie, surface, head=None, clearance=TIE_CLEAR):
+    """what Leave Out Stubs measures for hair that hangs from a tie (1.2.106): the length of the curve through_tie()
+    makes of each root-first line, from its root on `surface` under the tie, through the opening and along the way
+    to where the trace begins, to the line's tip. A lock that shows on a sculpt in pieces between the locks lying
+    over it gives lines that begin at different heights. Their own lengths say nothing about where they end: a short
+    line low on the lock reaches its tip, and a piece near the tie ends far above it and stretches the walls beside
+    it (leave_out_stubs()), though it can be as long as the lines that run to the tip.
+    The lines are taken through the tie as they are, all of them, before any is left out, ordered or placed, so the
+    curves made afterwards pass the opening in other spots: their lengths differ from these by less than the
+    opening's width."""
+    return [sum((b - a).length for a, b in zip(l, l[1:])) for l in through_tie(lines, tie, surface, head=head,
+                                                                              clearance=clearance)]
 
 
 REST_CLEAR = 0.005                                                  # how far off the skin a line that rests on the body lies
@@ -1443,7 +1460,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
     anchors: IntProperty(name='Anchors', default=0, min=0, max=200,
                          description="Anchors per curve, evenly along it (0: the spline's own points)")
     stubs: FloatProperty(name='Leave Out Stubs', default=0.4, min=0.0, max=1.0, subtype='FACTOR',
-                         description="After the joins, a curve shorter than this share of its group's full length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours. The full length is the median of the longer half of the group's curves, so half of them can be stubs and one overlong curve does not count (0: keep every curve). With Closed walls use 0.8: a curve much shorter than the curves beside it stretches the walls between them, and strands run across the lock")
+                         description="After the joins, a curve shorter than this share of its group's full length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours. The full length is the median of the longer half of the group's curves, so half of them can be stubs and one overlong curve does not count (0: keep every curve). With Closed walls use 0.8: a curve much shorter than the curves beside it stretches the walls between them, and strands run across the lock. With Root End Hangs From Tie a curve is measured from its root under the tie, its way from the tie to where it begins included: a piece that begins low on the lock and reaches its end stays, and one that ends well above the others goes")
     merge_roots: FloatProperty(name='Merge Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
                                description="Leave out interior curves whose roots are closer than this to a neighbour. Use for duplicate roots in imported loops. Zero keeps every root")
     fit_from: StringProperty(name='Fit From Head', default='',
@@ -1510,6 +1527,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             self.report({'WARNING'}, 'Root End Hangs From Tie needs the tie in Tie, and a head: the project\'s, '
                                      'or the one in Hair from Shapes > Head')
             return {'CANCELLED'}
+        cap = getattr(context.scene, 'hs_cap', None)                # Hair from Shapes' hair cap, where the scene has one
+        surface = cap if cap is not None and cap.type == 'MESH' else skull   # (where hair from a tie is rooted)
         made, nwalls, short, stubs, merged = [], 0, 0, 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
             lines = []
@@ -1523,9 +1542,17 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 continue
             if self.join > 0:
                 lines = join_pieces(lines, self.join)
+            lengths = None
             if tie is not None:                                     # before the stubs: a cut can leave one
                 lines = tie_lines(lines, tie)
-            lines, gone = leave_out_stubs(lines, self.stubs)
+                if self.stubs > 0 and len(lines) > 2:               # judged by the curves they will be (tie_lengths())
+                    try:
+                        lengths = tie_lengths([fit(l) for l in lines] if fit is not None else lines, tie, surface,
+                                              skull)
+                    except ValueError as e:
+                        self.report({'WARNING'}, str(e))
+                        return {'CANCELLED'}
+            lines, gone = leave_out_stubs(lines, self.stubs, lengths)
             stubs += gone
             if fit is not None:                                     # after the joins: a fit can bring apart ends together
                 lines = [fit(l) for l in lines]
@@ -1553,9 +1580,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 order = kept
             lines = [lines[i] for i in order]
             if tie is not None:
-                cap = getattr(context.scene, 'hs_cap', None)        # Hair from Shapes' hair cap, where the scene has one
                 try:
-                    lines = through_tie(lines, tie, cap if cap is not None and cap.type == 'MESH' else skull, head=skull)
+                    lines = through_tie(lines, tie, surface, head=skull)
                 except ValueError as e:
                     self.report({'WARNING'}, str(e))
                     return {'CANCELLED'}
