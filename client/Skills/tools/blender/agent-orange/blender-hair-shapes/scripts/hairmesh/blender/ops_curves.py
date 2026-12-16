@@ -368,6 +368,9 @@ ROOT_NEED = 4.0                                                     # the root r
 ROOT_EASE = 6.0                                                     # a line follows its moved root over this many times the move,
 ROOT_EASE_MIN = 8.0                                                 # and over this many gaps at least
 ROOT_ROUNDS = 4                                                     # rounds of spreading, while a pair is still nearer than the gap
+ROOT_SLACK = 0.05                                                   # placed roots this share short of the gap still have their room,
+ROOT_PLACED_ROUNDS = 8                                              # and this many rounds set the others apart on the surface
+ROOT_HELD = 0.5                                                     # an end root the surface gave under this share of its move stays there
 
 
 def _isotonic(y):
@@ -393,7 +396,22 @@ def _point_along(l, a):
     return l[-1]
 
 
-def spread_roots(lines, gap, closed=False):
+def _shift_root(l, shift, gap):
+    """line l (in place) with its root moved by `shift`: its points go along, in full at the root and by a share that
+    falls smoothly to nothing ROOT_EASE times the move along it (ROOT_EASE_MIN gaps at least, the whole line at
+    most), so the line bends and does not kink, and its tip stays"""
+    at = [0.0]
+    for p, q in zip(l, l[1:]):
+        at.append(at[-1] + (q - p).length)
+    ease = min(at[-1], max(ROOT_EASE * shift.length, ROOT_EASE_MIN * gap))
+    if ease <= 0:
+        return
+    for i, x in enumerate(at):
+        t = min(1.0, x / ease)
+        l[i] = l[i] + shift * (1 - t * t * (3 - 2 * t))
+
+
+def spread_roots(lines, gap, closed=False, least=None, hold=(False, False)):
     """root-first lines in order across (one sheet, or with `closed` the ring of a lock) with neighbouring roots
     that coincide, or lie nearer each other than `gap`, spread apart along the root row; and how many roots moved.
     Hair grows from a sheet's root row, between the roots of neighbouring curves: where two neighbours share a root
@@ -412,12 +430,17 @@ def spread_roots(lines, gap, closed=False):
     chords wrap round it, and the gap is no more than the ring has room for (roots all in one point stay there).
     A moved line keeps its tip and most of its length: its points shift with the root, in full at the root and by
     a share that falls smoothly to nothing ROOT_EASE times the move along it (ROOT_EASE_MIN gaps at least, the
-    whole line at most), so the line bends and does not kink."""
+    whole line at most), so the line bends and does not kink.
+    least (default the gap): neighbours at least this far apart have their room and are not set further apart;
+    nearer ones are set `gap` apart (spread_placed). hold: the first / the last root of an open row stays where it
+    is, and roots that share its place are set apart back along the row from it (spread_placed: the row ends on a
+    corner of the surface)."""
     lines = list(lines)
     n = len(lines)
     ring = closed and n >= 3
     if gap <= 0 or n < 2:
         return lines, 0
+    least = gap if least is None else min(least, gap)
     given = [l[0] for l in lines]
 
     def steps(roots):
@@ -427,6 +450,7 @@ def spread_roots(lines, gap, closed=False):
     if ring:
         between = [v.length for v in steps([Vector(p) for p in given])]
         gap = min(gap, sum(between) / n)
+        least = min(least, gap)
         if gap <= 1e-9:
             return lines, 0
         first = (max(range(n), key=between.__getitem__) + 1) % n    # the row is laid out from its widest gap
@@ -459,7 +483,7 @@ def spread_roots(lines, gap, closed=False):
 
     for _ in range(ROOT_ROUNDS):
         roots = [l[0] for l in work]
-        if min(v.length for v in steps(roots)) >= gap * (1 - 1e-6):
+        if min(v.length for v in steps(roots)) >= least * (1 - 1e-6):
             break
         rows = {}
         way = [across(k, rows) for k in range(n)]
@@ -474,31 +498,60 @@ def spread_roots(lines, gap, closed=False):
             e = e.normalized() if e.length > 1e-9 else way[k]
             along = v.dot(e)
             g = math.sqrt(max(0.0, gap * gap - (v - e * along).length_squared))
-            if v.length >= gap:                                     # apart already: asked for no more than it has
+            if v.length >= least:                                   # apart already: asked for no more than it has
                 g = min(g, along)
             place.append(place[-1] + along)
             room.append(room[-1] + g)
         y = [a - b for a, b in zip(place, room)]
-        for k, (u, v) in enumerate(zip(_isotonic(y), y)):
+        fit = _isotonic(y)
+        if not ring and (hold[0] or hold[1]):                       # (the least squares within bounds: the fit, clipped)
+            low, high = y[0] if hold[0] else -math.inf, y[-1] if hold[1] else math.inf
+            fit = [min(max(u, low), high) for u in fit]
+        for k, (u, v) in enumerate(zip(fit, y)):
             if u == v:
                 continue
-            shift = way[k] * (u - v)
-            l = work[k]
-            at = [0.0]
-            for p, q in zip(l, l[1:]):
-                at.append(at[-1] + (q - p).length)
-            ease = min(at[-1], max(ROOT_EASE * shift.length, ROOT_EASE_MIN * gap))
-            if ease <= 0:
-                continue
-            for i, x in enumerate(at):
-                t = min(1.0, x / ease)
-                l[i] = l[i] + shift * (1 - t * t * (3 - 2 * t))
+            _shift_root(work[k], way[k] * (u - v), gap)
     moved = 0
     for i, l in zip(turn, work):
         if (l[0] - given[i]).length > 0:
             lines[i] = l
             moved += 1
     return lines, moved
+
+
+def spread_placed(lines, gap, under, closed=False):
+    """spread_roots() for lines that placement has put on a surface: neighbouring roots it brought together are set
+    `gap` apart again along the placed root row, each at the height over the surface it had; and how many roots
+    moved. Placement takes every root to the surface's closest point. Roots that lie past the rim of a hair cap land
+    on the rim, and those nearest one corner of it land on that corner, however far apart they were.
+    under(p) -> (the unit direction from world point p to the surface, how far it is; negative inside, with the
+    direction on into it), or None: shape_tools' place_flow() measures with the same.
+    Neighbours no more than ROOT_SLACK short of the gap have kept their room and stay where they are (roots a little
+    over a round scalp come a few per cent nearer on it). A spread root leaves the surface where the row runs on
+    past it: it goes back to its height. Where that undoes the move of the row's end root (the row runs off a
+    corner of the cap: its last roots all lie on the corner), that root is held there from then on and the others
+    are set apart back along the rim from it. No tip moves."""
+    lines = list(lines)
+    n = len(lines)
+    if gap <= 0 or n < 2:
+        return lines, 0
+    given = [l[0] for l in lines]
+    hold = [False, False]
+    for _ in range(ROOT_PLACED_ROUNDS):
+        new, moved = spread_roots(lines, gap, closed, gap * (1 - ROOT_SLACK), tuple(hold))
+        if not moved:
+            break
+        for k, (old, l) in enumerate(zip(lines, new)):
+            if l is old:
+                continue
+            asked = (l[0] - old[0]).length
+            was, now = under(old[0]), under(l[0])
+            if was is not None and now is not None:
+                _shift_root(l, now[0] * (now[1] - was[1]), gap)
+            if k in (0, n - 1) and (l[0] - old[0]).length < ROOT_HELD * asked:
+                hold[0 if k == 0 else 1] = True
+        lines = new
+    return lines, sum((l[0] - p).length > 0 for l, p in zip(lines, given))
 
 
 TIE_FILL = 0.7                                                      # the share of a tie's opening its hair fills

@@ -48,19 +48,34 @@ def _densify(G, up):
     return D.reshape(-1, 3), np.repeat(np.arange(len(D)) / up, G.shape[1])
 
 
-def row_index(root, P, m, V, up=4):
-    """each vertex's loop along its lock (0 on the root row), read off the nearest point of its walls' grids; None
-    when the mesh has no walls (a profile lock: the strands then count hops from the root)"""
+def _tree(A):
     from mathutils.kdtree import KDTree
+    kd = KDTree(len(A))
+    for i, p in enumerate(A):
+        kd.insert(p, i)
+    kd.balance()
+    return kd
+
+
+def row_index(root, P, m, V, up=4, E=None):
+    """each vertex's loop along its lock (0 on the root row), read off the nearest point of its walls' grids; None
+    when the mesh has no walls (a profile lock: the strands then count hops from the root). E (the mesh's edges, as
+    vertex pairs): a piece of the mesh that is one lock's own grid (a lock that stands alone, convert._standsAlone)
+    reads that lock's loops only. Where a sheet begins on another sheet's tip, or two sheets share a root (sheets
+    traced off a sculpt do, flow_group), the nearest point of all the grids is as often the other sheet's: the root
+    vertex then had the other sheet's last loop and grew no hair, or a tip was taken for a root."""
     from .meshes import tables
     T = tables(root, P)
     g = P.items.get(m.parent)
     sym = CV.symOf(P, g) if g is not None else None
-    pts, rows = [], []
-    for sid in m.srcSurfs or []:
-        sf = P.items.get(sid)
-        if sf is None or sf.type != 'surface':
-            continue
+    pts, rows, owner = [], [], []
+    surfs = [sf for sf in (P.items.get(sid) for sid in m.srcSurfs or []) if sf is not None and sf.type == 'surface']
+    lock = {}                                                       # wall id -> its lock (walls joined by shared curves)
+    if E is not None:
+        for li, walls in enumerate(CV.lockGroups(P, surfs)):
+            for sf in walls:
+                lock[sf.id] = li
+    for sf in surfs:
         d = SF.surfaceData(P, sf, T)
         if d is None or not d.pos:
             continue
@@ -71,20 +86,43 @@ def row_index(root, P, m, V, up=4):
         halves = [d.pos[:nr * w]]
         if sym:
             halves.append([CV.mirrorPt(P, p, sym['axis']) for p in d.pos[:nr * w]])
-        for half in halves:
+        for side, half in enumerate(halves):
             G = np.array([to_blender(p) for p in half], dtype=float).reshape(nr, w, 3)
             p, r = _densify(G, up)
             pts.append(p)
             rows.append(r)
+            owner.append(np.full(len(p), 2 * lock.get(sf.id, 0) + side))   # (a mirrored half is a lock of its own)
     if not pts:
         return None
     A = np.vstack(pts)
     R = np.concatenate(rows)
-    kd = KDTree(len(A))
-    for i, p in enumerate(A):
-        kd.insert(p, i)
-    kd.balance()
-    return np.array([R[kd.find(v)[1]] for v in V])
+    kd = _tree(A)
+    found = [kd.find(v) for v in V]
+    out = np.array([R[i] for _co, i, _d in found])
+    K = np.concatenate(owner)
+    if E is None or len(E) == 0 or K.min() == K.max():
+        return out
+    mine = K[[i for _co, i, _d in found]]                           # the lock each vertex was read from
+    piece = np.arange(len(V))                                       # the mesh's connected pieces
+    while True:
+        low = np.minimum(piece[E[:, 0]], piece[E[:, 1]])
+        if (low == piece[E[:, 0]]).all() and (low == piece[E[:, 1]]).all():
+            break
+        np.minimum.at(piece, E[:, 0], low)
+        np.minimum.at(piece, E[:, 1], low)
+        piece = piece[piece]
+    span = float(np.linalg.norm(V.max(axis=0) - V.min(axis=0)))
+    tol = 1e-5 * span + 1e-9
+    mixed = np.unique(piece[mine != mine[piece]])                   # (a piece is named by its first vertex)
+    for first in mixed:
+        vs = np.flatnonzero(piece == first)
+        locks, counts = np.unique(mine[vs], return_counts=True)
+        sel = np.flatnonzero(K == locks[np.argmax(counts)])
+        own = _tree(A[sel])
+        near = [own.find(V[v]) for v in vs]
+        if all(d <= tol for _co, _i, d in near):                    # this lock's own grid, vertex for vertex
+            out[vs] = [R[sel[i]] for _co, i, _d in near]
+    return out
 
 
 def _dist_to_rows(V, rows):
@@ -115,7 +153,7 @@ def mark(me, root, P, m):
     me.edges.foreach_get('vertices', E)
     E = E.reshape(-1, 2)
     try:
-        r = row_index(root, P, m, V) if rows else None
+        r = row_index(root, P, m, V, E=E) if rows else None
     except Exception as e:                                          # (the strands fall back to hops from the root)
         print(f'Hair from Shapes: no loops for {m.name!r}: {e!r}')
         r = None

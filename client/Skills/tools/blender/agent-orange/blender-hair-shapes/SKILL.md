@@ -241,7 +241,9 @@ ornaments):
   Open walls with Segments 1 and Bulge 0 give back the retopo's own sheet.
   **Merge Roots** defaults to zero (1.2.71). Leave it there for a tight fan that opens into a wide
   fringe. Convert preserves the columns of a single open strip or closed ring down to coincident
-  boundaries. It checks loop numbers when marking roots so a fold near the first row grows hair only
+  boundaries. Since 1.2.108 that holds for every strip or ring of a group that shares no anchor with
+  another and lies along none (see Several sheets in one group under Flow Lines).
+  It checks loop numbers when marking roots so a fold near the first row grows hair only
   once. For a plain strip with distinct roots, the root edge count should equal the sum of its walls'
   Segments. Truly coincident roots still need a little separation to grow hair between them:
   **Spread Roots** (1.2.107, off at 0) moves neighbouring roots nearer than the distance you give
@@ -352,11 +354,67 @@ ornaments):
       neighbours goes from 0 to 1.0 mm. No tip moves. The lines are 1 to 7 cm long and their
       lengths change by -8 to +11 %. Converted with each sheet as a group of its own: 96 root
       edges before, 130 after.
-    - **A group of several sheets can still lose narrow root columns.** Convert keeps every
-      column only where the group is one sheet (1.2.71). The same 73 lines converted as one
-      group of 8 sheets had 71 root edges before spreading and 105 after. With `root_gap=.002`
-      it had 124, and roots moved up to 14 mm. So compare the mesh's `hs_roots` with walls x
-      segments. Where it falls short, build each sheet as a group of its own.
+    - **Several sheets in one group keep their root rows** (1.2.108). Before, Convert kept every
+      column only where the group was one sheet (1.2.71). In a group of several, every sheet was
+      welded, sewn and cleaned of slivers by distances that are shares of the loop step: 4 % for
+      the weld, 6 % for the weld between sheets and for what lies on an open edge, 40 % along a
+      seam. Roots 1 mm apart with two segments make columns 0.5 mm wide, which is under 4 % of a
+      14 mm loop step. Now a sheet or closed lock that shares no anchor with another lock of its
+      group, and lies along none, converts as it would in a group of its own. Sheets that only
+      meet in a point count as apart: a contact shorter than 0.4 loop steps. Sheets that lie
+      along each other, share an anchor, or have an anchor on each other's curve convert
+      together as before.
+      - Seen on hair15 with 1.2.107. One `flow_group` call over a band of short hair along a
+        hairline, with `segs=2`, `spacing=0.004` and `placement=dict(cap=cap, rise=0.003)`, gave
+        73 lines in 8 sheets `[1, 2, 39, 5, 22, 1, 2, 1]`, 65 walls and `roots_moved` 47. The
+        mesh had 811 vertices and `hs_roots` 59 where 130 were expected. Its 3,816 strands grew
+        in three patches with bald hairline between them. The same call with `bridge=30` made
+        one sheet of 72 walls: 1,003 vertices, `hs_roots` 142 of 144 and 9,432 strands along the
+        whole hairline.
+      - The 1.2.107 notes had the same 73 lines, as one group of 8 sheets on a test head, at 71
+        root edges before spreading, 105 after and 124 with `root_gap=.002`.
+      - Measured for 1.2.108 on those lines as traced, as one group of 8 sheets on a test head,
+        not yet on hair15 itself. Spread to 1 mm, before: 105 root edges at a loop step of 5.8 mm
+        and 66 at 14.4 mm. Now 130 of 130 at both, with the vertices and faces the sheets have
+        one group each (1,522 and 1,358; 748 and 606). Without spreading: 62 and 45 before, now
+        94 at both, as sheet by sheet.
+      - Which step took the columns, on the spread lines at 14.4 mm: with only the welds 74 root
+        edges were left, with only the sewing 43, with welds, sewing and slivers 66. At 5.8 mm:
+        117, 116 and 105. The sewing welds a vertex that lies within 6 % of a loop step of an
+        edge of its own open rim to the nearest vertex within 40 % along it. That closes a
+        narrow root row onto itself.
+      - Two pairs of the band's sheets meet in a point and none lies along another. One sheet's
+        root is on another's tip, and two sheets' end roots are 0.03 mm apart after spreading.
+      - A sheet that stands apart also reads its loops (`hs_row`) from its own grid. A root on
+        another sheet's tip could take that sheet's last loop and grow no hair. With the sheets
+        converted apart but their loops read the old way, the unspread lines at 14.4 mm had 93
+        root edges as one group against 94 sheet by sheet. Now 94.
+      - Tests, at a loop step of 14.4 mm with roots 1 mm apart and `segs=2`. Three sheets apart
+        in one group: 32 of 32 root edges and 175 vertices, as the three alone (before: 13 and
+        156). Three sheets that meet in points: 24 of 24 (before: 9). Two sheets along one seam,
+        a sheet rooted along another's edge, and two sheets with a welded root convert to the
+        same mesh as in 1.2.107 (79, 68 and 128 vertices; 10, 7 and 7 root edges). A group of a
+        seam pair and a sheet apart keeps the pair as it was and the third sheet whole.
+      - Still compare the mesh's `hs_roots` with walls x segments. Sheets that lie along each
+        other fall short as before: build each of those as a group of its own.
+    - **Placement can bring roots together again** (1.2.108). `placement=` takes each root to
+      the cap's closest point. Roots that lie past the cap's rim land on the rim, and those
+      nearest one corner of the rim land on that corner. `flow_group` now sets the roots of each
+      sheet that placement left under 95 % of `root_gap` apart to `root_gap` again, along the
+      placed root row and at their height over the cap. `info["roots_moved_placed"]` says how
+      many moved. Roots that kept their room stay where they are, and so does every tip. For
+      your own lines: `S.spread_placed(lines, gap, cap=cap)` after `S.place_flow`.
+      - Seen on hair15 with 1.2.107, in the band above. After `placement=`, three of the 72 gaps
+        between neighbouring roots were 0.0, 0.1 and 0.2 mm and a few were 0.6 to 0.9 mm. Before
+        placement none was under 1.0 mm.
+      - Tests. A flat cap whose rim rises to a corner, with 25 roots 6 mm past the rim: placement
+        leaves six gaps of 0.0 mm. Set apart again, every gap is 1.0 mm or more and every root is
+        on the cap. 13 roots moved, and the 12 with room did not. A row that runs on past the end
+        of a cap puts 14 roots on its corner. They are set 1 mm apart back along the rim from
+        the corner.
+      - Not yet tried on hair15's cap. On the band's 73 lines with a stand-in cap cut 2 mm inside
+        the root row, placement closed 28 of 65 gaps, the lowest to 0.0 mm. Set apart again the
+        lowest was 0.95 mm. 51 roots moved, 9 mm at most, and no tip moved.
     - Test: a triangle whose 23 traced lines all run up to its apex makes 22 walls. With
       `root_gap=0` the mesh has 30 root edges. By default it has 44, two for every wall.
   - **Hair that hangs from a tie** (1.2.92: a ponytail, a pigtail, the plume above one). Its traced

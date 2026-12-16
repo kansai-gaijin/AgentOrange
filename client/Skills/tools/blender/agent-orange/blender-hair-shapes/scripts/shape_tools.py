@@ -13,6 +13,7 @@ row of walls is a lock), Convert turns the locks into quad meshes, and strands()
   place_flow(line, rise=..., ...)     Freehand's Root Rise, Depth and Deeper at Tip on an entire traced line
   flow_group(mesh, name, faces, ...)  one call from a region of a reference to a group: flow lines, roots, order, walls
   spread_roots(lines, gap, closed)    root-first lines in order across, roots that coincide spread along the root row
+  spread_placed(lines, gap, cap)      the same after place_flow(): roots it brought together, apart again on the cap
   tie_lines(lines, tie)               lines of hair hanging from a tie, the end at the tie first; one passing it is cut
   through_tie(lines, tie, cap)        root them on the scalp under the tie and take them through its opening
   rest(groups, body=None, ...)        Rest On Body: curves that run into a shoulder pushed out of it or laid on it
@@ -295,6 +296,44 @@ def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None, relax=0):
     return [root.matrix_world @ Vector(coords.to_blender(p)) for p in lifted]
 
 
+def _under(cap=None):
+    """under(world point) -> (the unit direction to the closest point of the cap, or of the project's head, and how
+    far it is; negative inside, with the direction on into it), as place_flow() measures"""
+    _pkg, get = _mods()
+    root, P = _current()
+    under = get("blender.pick").reference_under(P, root, cap)
+    if under is None:
+        raise ValueError("Set the project's head, or pass the cap")
+    scale = root.matrix_world.to_scale()
+    if min(scale) <= 0 or max(scale) > min(scale) * 1.00001:
+        raise ValueError("The project root needs a uniform, nonzero scale")
+    coords, V3 = get("blender.coords"), get("core.vec3").V3
+    inv, turn, unit = root.matrix_world.inverted(), root.matrix_world.to_3x3(), scale.x
+
+    def world(p):
+        got = under(V3(*coords.from_blender(*(inv @ Vector(p)))))
+        if got is None:
+            return None
+        way, far = got
+        return (turn @ Vector(coords.to_blender(way))).normalized(), far * unit
+    return world
+
+
+def spread_placed(lines, gap, cap=None, closed=False):
+    """spread_roots() for lines that place_flow() has put on the cap (or on the project's head): neighbouring roots
+    that placement brought together are set `gap` apart again along the placed root row, each at the height over
+    the cap it had. Placement takes every root to the cap's closest point, so roots that lie past the cap's rim
+    land on the rim, and those nearest one corner of it on that corner. Neighbours no more than 5 % short of the
+    gap have kept their room: they stay exactly where they are, and so does every tip. Where the row runs off a
+    corner of the cap, the roots are set apart back along its rim. flow_group() does this after placement=.
+    `lines`: root first, in order across one sheet (closed=True: round a lock). Returns (lines, how many roots
+    moved)."""
+    if gap < 0.:
+        raise ValueError("Gap must be 0 or more")
+    _pkg, get = _mods()
+    return get("blender.ops_curves").spread_placed([[Vector(p) for p in l] for l in lines], gap, _under(cap), closed)
+
+
 def tie_lines(lines, tie):
     """Hair that hangs from a tie (a ponytail, a pigtail, the plume above one): each line with its end at the tie
     first. `tie` is the elastic's object. A trace over a whole plume can run up one lock, past the tie and on down
@@ -384,6 +423,14 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     before placement=, which puts the moved roots back at their height over the cap. The report's roots_moved says
     how many moved. Hair through a tie is left alone (through_tie() keeps its roots apart), and so are guides=
     unless root_gap is given.
+    Placement can bring roots together again (1.2.108): it takes every root to the cap's closest point, and roots
+    that lie past the cap's rim land on the rim, those nearest one corner of it on that corner. After placement=
+    the roots of each sheet that it left under 95 % of root_gap apart are set root_gap apart again along the
+    placed root row, at their height over the cap (spread_placed()); the others and all tips stay. The report's
+    roots_moved_placed says how many moved then.
+    A group of several sheets converts sheet by sheet (1.2.108, convert.buildGroupMesh): each sheet that shares no
+    anchor with another and lies along none keeps its whole root row, as in a group of its own. The mesh's hs_roots
+    is then walls x segs.
     Convert afterwards, as for any group. With several projects use() one first."""
     if not 0. <= stubs <= 1.:
         raise ValueError("Stubs must be between 0 and 1")
@@ -437,6 +484,14 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
             info["roots_moved"] += moved
     if placement:
         lines = [place_flow(line, **placement) for line in lines]
+        if root_gap > 0 and tie is None:                            # roots it brought together: apart again, on the cap
+            under = _under(placement.get("cap"))
+            info["roots_moved_placed"] = 0
+            for run in sheets:
+                spread, moved = oc.spread_placed([lines[i] for i in run], root_gap, under, walls == "CLOSED")
+                for i, line in zip(run, spread):
+                    lines[i] = line
+                info["roots_moved_placed"] += moved
     if tie is not None:
         skull = oc.hair_head(bpy.context, root)                     # (a project that keeps only a copy of its head: the panel's)
         surface = cap or skull

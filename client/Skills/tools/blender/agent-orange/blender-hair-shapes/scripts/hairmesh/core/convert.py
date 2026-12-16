@@ -684,8 +684,10 @@ def lockQuery(G, p):
 
 # Merge shared trunks (only between locks of one converted group that run along welded curves); the original's
 # comment block at 9050-9056 describes the three steps.
-def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None):
+def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None, tipCurves=None):
     # port of mergeTrunks (hair-modeler.clean.html:13933); mergeDist: CP.mergeDist of the original (the group's conv)
+    # tipCurves (ours, 1.2.108): the curves of the group's locks that are built apart from these (_standsAlone). Their
+    # tips keep welds away as they did when every lock of the group came through here
     dbg = dbg if dbg is not None else {'mergeOpts': {}, 'mergeWhy': {}}
     opts = dbg.setdefault('mergeOpts', {})
     # Merge distance (Convert → Merge distance; typed in or picked with the brush): how far apart vertices of connected
@@ -694,7 +696,7 @@ def mergeTrunks(P, parts, grids, lockCurves, h, dbg=None, mergeDist=None):
     gapTol = md if md is not None else h * nullish(opts.get('gap'), 0.25); snapTol = md * 1.4 if md else h * 0.35
     # lock tips (the curves' last anchors) never take part: within a loop step of one nothing is welded across locks
     tipA = {}
-    for cs in lockCurves:
+    for cs in [*lockCurves, *(tipCurves or [])]:
         for c in cs:
             a = at(c.anchors, len(c.anchors) - 1)
             if a is not None:
@@ -916,38 +918,193 @@ def _simple_strip(walls):
     return len(seen) == len(neighbours)
 
 
+# Ours (1.2.108). Which locks of a group stand alone: a single strip or ring that shares no anchor with another lock
+# of the group (none of its anchors sits on another lock's curve either) and lies along none. Such a lock is built as
+# it would be in a group of its own (buildGroupMesh).
+# Two locks lie along each other where one has vertices on the other (within 0.06 loop steps of its vertices or its
+# open edges: what the trunk weld and the seam sewing take for the same place) at two spots further apart than 0.4
+# loop steps (what the sewing takes for one spot along a seam). Locks that only meet in a point are not sewn: sheets
+# traced off a sculpt begin and end on each other's corners (shape_tools.flow_group).
+# simple: which locks are one strip or ring (_simple_strip); parts: every lock's mesh.
+def _standsAlone(P, locks, simple, parts, h):
+    n = len(locks)
+    alone = list(simple)
+    if n < 2 or not any(alone):
+        return alone
+    held = {}; home = {}; sits = []                                 # anchor -> its locks; curve id -> its lock; (lock, the curve an anchor sits on)
+    for li, walls in enumerate(locks):
+        for cid in dict.fromkeys(x for s in walls for x in (s.a, s.b)):
+            home[cid] = li
+            c = P.items.get(cid)
+            for a in (getattr(c, 'anchors', None) or []):
+                held.setdefault(id(a), set()).add(li)
+                att = getattr(a, 'att', None)
+                if att is not None:
+                    sits.append((li, att.c))
+    for ls in held.values():
+        if len(ls) > 1:
+            for li in ls:
+                alone[li] = False
+    for li, cid in sits:
+        lj = home.get(cid)
+        if lj is not None and lj != li:
+            alone[li] = alone[lj] = False
+    tol = 0.06 * h; far = 0.4 * h
+    if not tol > 0:
+        return alone
+    geo = [_LockGeo(d, tol, h) for d in parts]
+    for i in range(n):
+        for j in range(i):
+            if not (alone[i] or alone[j]) or not geo[i].near(geo[j]):
+                continue
+            if _apart(geo[i].on(geo[j]), far) or _apart(geo[j].on(geo[i]), far):
+                alone[i] = alone[j] = False
+    return alone
+
+
+def _apart(pts, far):
+    """whether two of the points lie further apart than `far`"""
+    f2 = far * far
+    for i, p in enumerate(pts):
+        for q in pts[:i]:
+            if (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2 > f2:
+                return True
+    return False
+
+
+class _LockGeo:
+    """a lock's vertices and open edges, to find the vertices of another lock that lie on them (_standsAlone)"""
+
+    def __init__(self, d, tol, h):
+        self.tol = tol
+        self.pos = [(p.x, p.y, p.z) for p in d.pos]
+        ec = {}
+        for f in d.faces:
+            n = len(f)
+            for k, a in enumerate(f):
+                kk = _ek(a, f[(k + 1) % n]); ec[kk] = ec.get(kk, 0) + 1
+        self.edges = [(self.pos[a], self.pos[b]) for (a, b), c in ec.items() if c == 1]
+        used = {i for f in d.faces for i in f}
+        self.verts = [self.pos[i] for i in sorted(used)]
+        if self.verts:
+            self.lo = tuple(min(p[k] for p in self.verts) - tol for k in range(3))
+            self.hi = tuple(max(p[k] for p in self.verts) + tol for k in range(3))
+        else:
+            self.lo = (math.inf,) * 3; self.hi = (-math.inf,) * 3
+        # cells no smaller than the longest open edge: an edge reaches few of them
+        self.cell = max([h, tol] + [math.dist(a, b) for a, b in self.edges])
+        self._vg = None; self._eg = None
+
+    def near(self, o):
+        return all(self.lo[k] <= o.hi[k] and o.lo[k] <= self.hi[k] for k in range(3))
+
+    def _grids(self):
+        tol = self.tol; c = self.cell
+        vg = {}
+        for p in self.verts:
+            vg.setdefault((math.floor(p[0] / tol), math.floor(p[1] / tol), math.floor(p[2] / tol)), []).append(p)
+        eg = {}
+        for e in self.edges:
+            a, b = e
+            r = [range(math.floor((min(a[k], b[k]) - tol) / c), math.floor((max(a[k], b[k]) + tol) / c) + 1) for k in range(3)]
+            for x in r[0]:
+                for y in r[1]:
+                    for z in r[2]:
+                        eg.setdefault((x, y, z), []).append(e)
+        self._vg = vg; self._eg = eg
+
+    def on(self, o):
+        """the vertices of this lock within tol of a vertex or an open edge of lock `o`"""
+        if o._vg is None:
+            o._grids()
+        tol = self.tol; t2 = tol * tol; c = o.cell; lo = o.lo; hi = o.hi; vg = o._vg; eg = o._eg
+        out = []
+        for p in self.verts:
+            px, py, pz = p
+            if px < lo[0] or px > hi[0] or py < lo[1] or py > hi[1] or pz < lo[2] or pz > hi[2]:
+                continue
+            cx = math.floor(px / tol); cy = math.floor(py / tol); cz = math.floor(pz / tol)
+            hit = False
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for dz in (-1, 0, 1):
+                        for q in vg.get((cx + dx, cy + dy, cz + dz), ()):
+                            if (q[0] - px) ** 2 + (q[1] - py) ** 2 + (q[2] - pz) ** 2 <= t2:
+                                hit = True; break
+                        if hit:
+                            break
+                    if hit:
+                        break
+                if hit:
+                    break
+            if not hit:
+                for a, b in eg.get((math.floor(px / c), math.floor(py / c), math.floor(pz / c)), ()):
+                    ex = b[0] - a[0]; ey = b[1] - a[1]; ez = b[2] - a[2]
+                    wx = px - a[0]; wy = py - a[1]; wz = pz - a[2]
+                    l2 = ex * ex + ey * ey + ez * ez
+                    t = min(1.0, max(0.0, (wx * ex + wy * ey + wz * ez) / l2)) if l2 > 0 else 0.0
+                    if (wx - t * ex) ** 2 + (wy - t * ey) ** 2 + (wz - t * ez) ** 2 <= t2:
+                        hit = True; break
+            if hit:
+                out.append(p)
+        return out
+
+
 # Every lock is welded within itself (its walls, its tip). Neighbouring locks are not stitched — they get matching
 # loops instead. Exception ("Merge shared trunks"): where locks run along welded curves, their geometry coincides.
 def buildGroupMesh(P, surfs, T, dbg=None):
     # port of buildGroupMesh (hair-modeler.clean.html:13769); T must come from buildRowTables (computed once per
     # project, where the original recomputes it per call — same table)
-    parts = []; grids = []; lockCurves = []
+    # Ours: a lock that stands alone (_standsAlone; 1.2.71 a group of one strip or ring, 1.2.108 any such lock that
+    # shares no anchor with another lock of the group and lies along none) keeps every column. At a narrow root
+    # adjacent columns lie much closer than a step along the hair, and every distance below is a share of that step:
+    # the weld (0.04), the trunk weld (0.06), the seam sewing (a vertex within 0.06 of an edge of its own open rim is
+    # welded to the nearest vertex within 0.4 along it) and the slivers. So of such a lock only coincident boundaries
+    # and tips are welded, and it is neither sewn nor cleaned of slivers. The other locks of the group go on together
+    # as the original's do. mergeOpts' alone=False (tests) sends every lock of a group of several that way.
+    opts = dbg.get('mergeOpts', {}) if dbg is not None else {}
     locks = lockGroups(P, wallsOf(surfs))
-    strip = len(locks) == 1 and _simple_strip(locks[0])
-    for walls in locks:
+    simple = [_simple_strip(walls) for walls in locks]
+    datas = []; steps = []; grids = []; lockCurves = []
+    own = []                                                        # a strip or ring with only coincident vertices welded
+    old = {}                                                        # a lock welded as the original welds it
+
+    def welded(li):
+        if li not in old:
+            part = mergeWeld(datas[li], steps[li] * 0.04)
+            if not grids[li] and any(s.p.get('jfade') is not None for s in locks[li]):
+                part = sewSeams(part, steps[li] * 0.4)              # a lock with junction walls
+            old[li] = part
+        return old[li]
+    for li, walls in enumerate(locks):
         CP = convOf(P, P.items.get(walls[0].a) or walls[0]); hL = levelH_of(P, CP)
-        # At a narrow root, adjacent columns can be much closer than a step along the hair.
-        # Weld only coincident boundaries and tips on a continuous strip.
-        g = lockGrid(P, walls, T); eps = hL * (1e-5 if strip else 0.04)
+        g = lockGrid(P, walls, T)
         if g and CP.get('tipMode') == 'gradual':
             g = taperTip(g)
         cap = capOf(P, walls[0]) if g else None                      # Cap modifier of the group: open ends closed
         if cap:
             g = capGrid(g, cap.p) or g
-        part = mergeWeld([g], eps) if g else mergeWeld([d for d in (surfaceData(P, s, T) for s in walls) if d], eps)
-        if not g and any(s.p.get('jfade') is not None for s in walls):
-            part = sewSeams(part, hL * 0.4)                         # a lock with junction walls
-        parts.append(part); grids.append(g)
+        data = [g] if g else [d for d in (surfaceData(P, s, T) for s in walls) if d]
+        datas.append(data); steps.append(hL); grids.append(g)
+        own.append(mergeWeld(data, hL * 1e-5) if simple[li] else None)
         lockCurves.append([c for c in (P.items.get(i) for i in dict.fromkeys(x for s in walls for x in (s.a, s.b))) if c and len(c.samples)])
     CP = convOf(P, surfs[0]) if surfs else settings_conv(P)
-    if truthy(CP.get('mergeTrunks')) and len(parts) > 1:
+    h = levelH_of(P, CP)
+    if len(locks) > 1 and opts.get('alone') is False:
+        alone = [False] * len(locks)
+    else:
+        alone = _standsAlone(P, locks, simple, [own[li] or welded(li) for li in range(len(locks))], h)
+    rest = [li for li in range(len(locks)) if not alone[li]]
+    if not rest:
+        return concatMeshes(own)
+    parts = [welded(li) for li in rest]
+    if truthy(CP.get('mergeTrunks')) and len(locks) > 1:
         _br('buildGroupMesh.mergeTrunks')
-        out = mergeTrunks(P, parts, grids, lockCurves, levelH_of(P, CP), dbg, CP.get('mergeDist'))
+        out = mergeTrunks(P, parts, [grids[li] for li in rest], [lockCurves[li] for li in rest], h, dbg, CP.get('mergeDist'),
+                          [lockCurves[li] for li in range(len(locks)) if alone[li]])
     else:
         out = concatMeshes(parts)
-    opts = dbg.get('mergeOpts', {}) if dbg is not None else {}
-    if not strip and opts.get('sew') is not False:                  # seams along shared anchors; slivers; seams again
-        h = levelH_of(P, CP)
+    if opts.get('sew') is not False:                                # seams along shared anchors; slivers; seams again
         out = sewAnchorSeams(out, h, dbg)
         for _pass in range(2):
             if opts.get('slivers') is False:
@@ -956,7 +1113,7 @@ def buildGroupMesh(P, surfs, T, dbg=None):
             if o2 is out:
                 break
             out = sewAnchorSeams(o2, h, dbg)
-    return out
+    return concatMeshes([out] + [own[li] for li in range(len(locks)) if alone[li]]) if len(rest) < len(locks) else out
 
 
 def _num(x):

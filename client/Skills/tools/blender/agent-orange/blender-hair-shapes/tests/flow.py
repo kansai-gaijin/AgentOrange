@@ -275,6 +275,153 @@ def test_converging_group():
         assert len(roots) == 9 and least <= gaps[0] <= most, gaps[:3]
 
 
+def fan(x, count, tip_x=None, z=.1, length=.06, gap=.001, tip_gap=.008):
+    """a sheet's lines in order across: roots `gap` apart from x on, tips tip_gap apart about tip_x"""
+    tip_x = x + gap * (count - 1) / 2 if tip_x is None else tip_x
+    return [straight((x + gap * i, 0., z), (tip_x + tip_gap * (i - (count - 1) / 2), 0., z - length))
+            for i in range(count)]
+
+
+def test_sheets_in_one_group():
+    """Sheets of one group that stand apart, or meet in a point, keep their whole root rows; sheets that lie along
+    each other or share an anchor convert as before."""
+    _, get = shapes._mods()
+    convert = get('core.convert')
+    step = .01438                                                   # the loop step of a bust half a metre tall
+    assert .04 * step > .0005                                       # root columns of 0.5 mm are under every weld distance
+
+    def made(name, sheets, at, weld=()):
+        with shapes.batch():
+            group = shapes.group(name, loop_step=step)
+            ids = [[shapes.curve(group, [p + Vector((0., 0., at)) for p in line]) for line in lines] for lines in sheets]
+            for curves in ids:
+                shapes.walls(curves, segs=2, bulge=0.)
+        root, project = shapes._current()
+        for (sheet, curve), (other, its) in weld:                   # the first anchors of two curves made one
+            project.items[ids[other][its]].anchors[0] = project.items[ids[sheet][curve]].anchors[0]
+            project.items[ids[other][its]].dirty = True
+        if weld:
+            get('core.curves').rebuild_dirty(project)
+            shapes._commit(root, project)
+            root, project = shapes._current()
+        ob = next(o for o in shapes.convert([group]) if o.get("hairmesh_group") == name)
+        tables = get('blender.meshes').tables(root, project)
+        walls = convert.collect(project, group, set(), ['surface'])
+        new = convert.buildGroupMesh(project, walls, tables, {'mergeOpts': {}})
+        old = convert.buildGroupMesh(project, walls, tables, {'mergeOpts': {'alone': False}})   # every lock together, as before 1.2.108
+        same = new.faces == old.faces and len(new.pos) == len(old.pos) and all(
+            a.distanceTo(b) == 0 for a, b in zip(new.pos, old.pos))
+        quads = all(len(f.vertices) == 4 for f in ob.data.polygons)
+        return (len(ob.data.vertices), len(ob.data.polygons), ob["hs_roots"]), quads, same, (len(old.pos), len(old.faces))
+
+    apart = [fan(0., 6), fan(.1, 4), fan(.2, 9)]
+    alone = [made(f"Alone {k}", [lines], .3)[0] for k, lines in enumerate(apart)]
+    assert alone == [(55, 40, 10), (35, 24, 6), (85, 64, 16)], alone   # five loops: rows x (2 x walls + 1) vertices
+    # Three sheets a hand apart: each as it converts alone, two root edges for every wall.
+    got, quads, same, before = made("Apart", apart, 0.)
+    assert got == (175, 128, 32) and quads and not same, (got, quads, same)
+    assert before == (156, 128), before                             # converted together they lost root columns
+    # Sheets that meet in a point, as sheets traced off a sculpt do: the second begins on the first's last root, the
+    # third on the tip of the first's first line.
+    first = fan(0., 6, tip_x=-.03)
+    tip = first[0][-1]
+    meet = [first, fan(.005, 5, tip_x=.05), fan(tip.x, 4, z=tip.z, tip_x=tip.x - .02)]
+    got, quads, same, before = made("Meet", meet, .6)
+    assert got == (175, 132, 24) and quads and not same, (got, quads, same)
+    # Sheets that lie along each other are sewn as before: the same mesh, vertex for vertex. Vertices, faces and
+    # root edges as counted at 1.2.107.
+    first = fan(0., 6)
+    edge = first[-1]
+    seam = [first, [list(edge)] + [[p + Vector((.006 * k, 0., 0.)) for p in edge] for k in (1, 2, 3)]]
+    tee = [first, [straight(edge[k], edge[k] + Vector((.03, 0., -.002 * k))) for k in (1, 3, 5, 7)]]
+    welded = [fan(0., 6, tip_x=-.03), fan(.005, 5, tip_x=.05)]
+    for name, sheets, at, weld, want in (("Seam", seam, .9, (), (79, 64, 10)), ("Tee", tee, 1.2, (), (68, 54, 7)),
+                                         ("Welded", welded, 1.5, [((0, 5), (1, 0))], (128, 108, 7))):
+        got, quads, same, before = made(name, sheets, at, weld)
+        assert got == want and same and before == want[:2], (name, got, same, before)
+    # A sheet apart from two that lie along each other: those two as before, the third whole.
+    got, quads, same, before = made("Mixed", seam + [fan(.2, 6)], 1.8)
+    assert got == (79 + 55, 64 + 40, 10 + 10) and not same, (got, same)
+
+
+def roof(name, peak, y):
+    """a flat cap in the plane at y whose rim rises to a corner at `peak` (x, z), under 45 degrees on both sides"""
+    x, z = peak
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([(x - .1, y, z - .16), (x + .1, y, z - .16), (x + .1, y, z - .1), (x, y, z), (x - .1, y, z - .1)], [],
+                   [(0, 1, 2, 3, 4)])
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    bpy.context.view_layer.update()
+    return ob
+
+
+def off(cap, p):
+    """how far world point p is from the cap"""
+    inv = cap.matrix_world.inverted()
+    return (cap.matrix_world @ cap.closest_point_on_mesh(inv @ p)[1] - p).length
+
+
+def test_placed_roots():
+    """Placement takes roots that lie past a cap's rim to the rim, several of them to one corner of it. They are set
+    apart again on the cap; roots that kept their room and all tips stay."""
+    gap = .001
+    # A band combed back from a hairline: the roots 6 mm past the rim and 3 mm over the cap, 1 mm apart in a
+    # cluster over the corner and 4 mm apart beside it.
+    xs = [-.03 + .004 * k for k in range(6)] + [-.006 + gap * k for k in range(13)] + [.01 + .004 * k for k in range(6)]
+    cap = roof("Roof", (0., .3), -.003)
+    lines = [straight((x, 0., .306 - abs(x)), (x * 1.5, 0., .25)) for x in xs]
+    placed = [shapes.place_flow(l, cap=cap, rise=.003) for l in lines]
+    before = root_gaps(placed)
+    assert min(root_gaps(lines)) > .999 * gap and sum(g < .1 * gap for g in before) >= 4, before
+    assert max(off(cap, l[0]) for l in placed) < 1e-6
+    out, moved = shapes.spread_placed(placed, gap, cap=cap)
+    after = root_gaps(out)
+    assert min(after) > .95 * gap and 4 < moved < len(lines), (min(after), moved)
+    assert max(off(cap, l[0]) for l in out) < 1e-6                  # still on the cap
+    assert all(new[-1] == old[-1] and len(new) == len(old) for old, new in zip(placed, out))
+    room = [k for k in range(len(xs)) if all(g > 2 * gap for g in before[max(k - 1, 0):k + 1])]
+    assert len(room) == 12 and all(out[k] == placed[k] for k in room)  # roots with room: their lines as given
+    assert all((b[0] - a[0]).x > 0 for a, b in zip(out, out[1:]))  # the order across is kept
+    assert shapes.spread_placed(out, gap, cap=cap)[1] == 0          # a second time nothing moves
+    # A row that runs on past the end of the cap: its last roots all land on the cap's corner, and are set apart
+    # back along the rim from it.
+    me = bpy.data.meshes.new("Square")
+    me.from_pydata([(-.05, -.05, .5), (.05, -.05, .5), (.05, .05, .5), (-.05, .05, .5)], [], [(0, 1, 2, 3)])
+    square = bpy.data.objects.new("Square", me)
+    bpy.context.scene.collection.objects.link(square)
+    bpy.context.view_layer.update()
+    lines = [[Vector((.04 + gap * i, .055, .504)), Vector((.04 + gap * i, .03, .51)), Vector((.04 + .003 * i, -.02, .51))]
+             for i in range(24)]
+    placed = [shapes.place_flow(l, cap=square, rise=.003) for l in lines]
+    assert sum(g < 1e-6 for g in root_gaps(placed)) == 13
+    out, moved = shapes.spread_placed(placed, gap, cap=square)
+    assert min(root_gaps(out)) > .95 * gap and max(off(square, l[0]) for l in out) < 1e-6
+    assert (out[-1][0] - Vector((.05, .05, .5))).length < 1e-6 and all(new[-1] == old[-1] for old, new in zip(placed, out))
+    try:
+        shapes.spread_placed(out, -1., cap=square)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted a negative gap")
+    # flow_group does it after placement=: lines traced to one apex, 6 mm past the corner of a cap.
+    field = converging()
+    cap = roof("Peak", (0., .094), -.003)
+    info = shapes.flow_group(field, "Placed", walls="OPEN", segs=2, root_end="HIGHER", spacing=.004, min_length=.01,
+                             placement=dict(cap=cap, rise=.003))
+    project = shapes._current()[1]
+    coords = shapes._mods()[1]('blender.coords')
+    roots = [Vector(coords.to_blender(project.items[c].anchors[0].pos)) for c in info["curves"]]
+    gaps = [(b - a).length for a, b in zip(roots, roots[1:])]
+    assert info["sheets"] == [len(roots)] and info["roots_moved"] > 4 and info["roots_moved_placed"] > 4, info
+    assert min(gaps) > .95 * gap and max(off(cap, p) for p in roots) < 1e-6, (min(gaps), max(off(cap, p) for p in roots))
+    mesh = next(ob for ob in shapes.convert([info["group"]]) if ob.get("hairmesh_group") == "Placed")
+    assert mesh["hs_roots"] == 2 * info["walls"], (mesh["hs_roots"], info["walls"])
+    off_info = shapes.flow_group(field, "Unspread", walls="OPEN", segs=2, root_end="HIGHER", spacing=.004,
+                                 min_length=.01, root_gap=0., placement=dict(cap=cap, rise=.003))
+    assert "roots_moved_placed" not in off_info
+
+
 if __name__ == "__main__":
     reference = panels()
     test_sampling(reference)
@@ -284,4 +431,6 @@ if __name__ == "__main__":
     test_conform()
     test_spread_roots()
     test_converging_group()
+    test_sheets_in_one_group()
+    test_placed_roots()
     print("Flow checks passed")
