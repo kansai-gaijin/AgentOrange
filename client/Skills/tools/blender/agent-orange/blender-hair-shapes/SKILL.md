@@ -243,7 +243,10 @@ ornaments):
   fringe. Convert preserves the columns of a single open strip or closed ring down to coincident
   boundaries. It checks loop numbers when marking roots so a fold near the first row grows hair only
   once. For a plain strip with distinct roots, the root edge count should equal the sum of its walls'
-  Segments. Truly coincident roots still need a little separation to grow hair between them.
+  Segments. Truly coincident roots still need a little separation to grow hair between them:
+  **Spread Roots** (1.2.107, off at 0) moves neighbouring roots nearer than the distance you give
+  apart along the root row, as little as it takes. Roots with room stay, and so do the tips. See
+  Roots that share a point under Flow Lines.
   A hair mesh modelled on another head (a generated bust, a base mesh) doesn't sit on yours: name that
   head in **Fit From Head**. The add-on measures how far each spot of that head's skin is from yours and
   moves every point by a smooth blend of the nearby offsets (2 cm radius), so neighbouring curves move
@@ -318,6 +321,44 @@ ornaments):
     Elsewhere it starts a new sheet. One sheet across a whole region bridged a long side-lock line to a
     short fringe line, and its wall cut across the face. With Open walls, only the outside of the hair is
     used (Outside Only), not its underside. For a lock that needs every side, use walls="CLOSED".
+  - **Roots that share a point** (1.2.107). Hair grows from a sheet's root row, between the roots
+    of neighbouring curves. Where two neighbours' roots are one point nothing grows between them,
+    however wide their wall is further along. Traced lines often share a root. A sculpted clump
+    tapers to a point where it starts (at the hairline, at a part) and its lines run together
+    there. And a trace that steps off the region ends on the region's nearest point, so several
+    lines stop on the same corner.
+    - `flow_group` now spreads such roots. In each sheet, neighbouring roots nearer than
+      `root_gap` are set that far apart along the root row. The default is a quarter of `spacing`,
+      and `root_gap=0` turns it off. `info["roots_moved"]` says how many moved.
+    - The roots move as little as will do, about their own place and in the same order. A root
+      with room on both sides stays exactly where it is. No tip moves. A moved line bends near its
+      root and keeps the rest of its way.
+    - A sheet whose roots are all one point (a fan from an apex) has no root row. Its roots
+      spread across the way its lines fan out. A closed lock's roots spread round its ring.
+    - It runs before `placement=`, so moved roots get their height over the cap like the rest.
+      Hair through a tie is left alone, as `through_tie` keeps its roots apart. So are `guides=`,
+      unless you pass `root_gap`.
+    - `S.spread_roots(lines, gap, closed=False)` does it for your own root-first lines in order
+      across, and returns the lines and how many roots moved. By hand: Curves to Hair Shapes >
+      **Spread Roots**.
+    - Seen on hair15 before this: a band of short hair combed back from a hairline, traced at
+      `spacing=0.004`, gave 73 lines and 65 walls in 8 sheets. 22 walls joined two curves whose
+      roots were under 0.1 mm apart, 30 under 0.5 mm. Nine lines in a row started at one point,
+      six at another and six at a third. The mesh had 49 root edges where 65 walls of 2 segments
+      would give 130, and hair grew in two patches. A fringe that fans from one point at the
+      part had 38 curves, about 10 root gaps of 0.0 mm and `hs_roots` 66 of 74.
+    - Checked on those 73 lines as traced, without placement, not yet on hair15 itself. At the
+      default 1 mm, 47 roots move, 5.7 mm at most and 1.8 mm on average. The smallest gap between
+      neighbours goes from 0 to 1.0 mm. No tip moves. The lines are 1 to 7 cm long and their
+      lengths change by -8 to +11 %. Converted with each sheet as a group of its own: 96 root
+      edges before, 130 after.
+    - **A group of several sheets can still lose narrow root columns.** Convert keeps every
+      column only where the group is one sheet (1.2.71). The same 73 lines converted as one
+      group of 8 sheets had 71 root edges before spreading and 105 after. With `root_gap=.002`
+      it had 124, and roots moved up to 14 mm. So compare the mesh's `hs_roots` with walls x
+      segments. Where it falls short, build each sheet as a group of its own.
+    - Test: a triangle whose 23 traced lines all run up to its apex makes 22 walls. With
+      `root_gap=0` the mesh has 30 root edges. By default it has 44, two for every wall.
   - **Hair that hangs from a tie** (1.2.92: a ponytail, a pigtail, the plume above one). Its traced
     lines start where the hair leaves the elastic, in mid-air, and hair grows only from the cap.
     Pass the elastic:

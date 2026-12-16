@@ -12,6 +12,7 @@ row of walls is a lock), Convert turns the locks into quad meshes, and strands()
   flow_field(mesh, faces=None, ...)   read a reference once and reuse it in flow_lines or flow_group
   place_flow(line, rise=..., ...)     Freehand's Root Rise, Depth and Deeper at Tip on an entire traced line
   flow_group(mesh, name, faces, ...)  one call from a region of a reference to a group: flow lines, roots, order, walls
+  spread_roots(lines, gap, closed)    root-first lines in order across, roots that coincide spread along the root row
   tie_lines(lines, tie)               lines of hair hanging from a tie, the end at the tie first; one passing it is cut
   through_tie(lines, tie, cap)        root them on the scalp under the tie and take them through its opening
   rest(groups, body=None, ...)        Rest On Body: curves that run into a shoulder pushed out of it or laid on it
@@ -331,9 +332,22 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005):
     return oc.through_tie(lines, tie, cap, fill, head=head, clearance=clearance)
 
 
+def spread_roots(lines, gap, closed=False):
+    """Spread neighbouring roots that coincide: `lines` are root first and in order across one sheet (closed=True:
+    round a lock), `gap` is how far apart neighbouring roots are to lie, in world units. Roots nearer than that
+    move apart along the root row, as little as will do and in the same order; a root with room on both sides
+    stays exactly where it is, and no tip moves. A moved line bends near its root and keeps the rest of its way.
+    A row that is one point (a fan from an apex) spreads across the way its lines fan out. flow_group() does this
+    for traced lines (root_gap=). Returns (lines, how many roots moved). Needs no project."""
+    if gap < 0.:
+        raise ValueError("Gap must be 0 or more")
+    _pkg, get = _mods()
+    return get("blender.ops_curves").spread_roots([[Vector(p) for p in l] for l in lines], gap, closed)
+
+
 def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root_end="AUTO", tips_at=None,
                fit_from=None, outside=None, bridge=2.5, placement=None, loop_step=None, tie=None, cap=None,
-               stubs=0., **kw):
+               stubs=0., root_gap=None, **kw):
     """One call from a region of a reference mesh to a Hair Shapes group: flow_lines() over the region, each line
     with its root first (Curves to Hair Shapes' rule: the higher end, or the end on the head where the other hangs
     free; root_end HIGHER, LOWER or TIPS_AT with tips_at=<mesh>), in order across, then walls: "OPEN" a sheet,
@@ -362,9 +376,19 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     well above the others goes however long its trace. Without a tie a line's own length counts, as before. The
     report's stubs says how many went. A closed lock
     left with two lines gets one wall between them, a ribbon (before 1.2.94 it got none and converted to nothing).
+    root_gap (world units; default a quarter of spacing, 0 off) spreads neighbouring roots that coincide (1.2.107,
+    ops_curves.spread_roots): hair grows from a sheet's root row, between neighbouring curves' roots, and where
+    two share a root nothing grows between them. Lines traced off a sculpt often do, where a clump tapers to a
+    point at the hairline or a part. In each sheet, roots nearer than root_gap are set that far apart along the
+    root row, about their own place; roots that have their room stay where they are, and so do the tips. It runs
+    before placement=, which puts the moved roots back at their height over the cap. The report's roots_moved says
+    how many moved. Hair through a tie is left alone (through_tie() keeps its roots apart), and so are guides=
+    unless root_gap is given.
     Convert afterwards, as for any group. With several projects use() one first."""
     if not 0. <= stubs <= 1.:
         raise ValueError("Stubs must be between 0 and 1")
+    if root_gap is not None and root_gap < 0.:
+        raise ValueError("Root gap must be 0 or more")
     _pkg, get = _mods()
     oc = get("blender.ops_curves")
     root, P = _current()
@@ -402,6 +426,15 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     flow = get("blender.flow")
     spacing = kw.get("spacing", 0.008)
     sheets = flow.runs(lines, order, spacing, bridge) if walls != "CLOSED" and not guided else [order]
+    if root_gap is None:
+        root_gap = 0. if guided else spacing / 4
+    if root_gap > 0 and tie is None:
+        lines, info["roots_moved"] = list(lines), 0
+        for run in sheets:
+            spread, moved = oc.spread_roots([lines[i] for i in run], root_gap, walls == "CLOSED")
+            for i, line in zip(run, spread):
+                lines[i] = line
+            info["roots_moved"] += moved
     if placement:
         lines = [place_flow(line, **placement) for line in lines]
     if tie is not None:

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run with blender -b --factory-startup --python-exit-code 1 -P tests/flow.py."""
+import math
 import sys
 from pathlib import Path
 
@@ -134,6 +135,146 @@ def test_conform():
         raise AssertionError("A relaxed span ignored Snap Distance")
 
 
+def straight(root, tip, count=9):
+    return [Vector(root).lerp(Vector(tip), k / (count - 1)) for k in range(count)]
+
+
+def length(line):
+    return sum((q - p).length for p, q in zip(line, line[1:]))
+
+
+def root_gaps(lines, closed=False):
+    roots = [l[0] for l in lines]
+    return [(b - a).length for a, b in zip(roots, roots[1:] + roots[:1] if closed else roots[1:])]
+
+
+def test_spread_roots():
+    """Neighbouring roots that coincide are spread along the root row. Roots with room and all tips stay."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    gap = .001
+    # A fan from one apex: there is no root row, so the roots spread the way the lines fan out.
+    apex = Vector((0., 0., .1))
+    fan = [straight(apex, apex + Vector((math.sin(a), 0., -math.cos(a))) * .04)
+           for a in (.15 * (i - 4) for i in range(9))]
+    out, moved = oc.spread_roots(fan, gap)
+    gaps = root_gaps(out)
+    assert moved == 8 and out[4] is fan[4]                          # the middle line is where the others part from
+    assert min(gaps) > .999 * gap and max(gaps) < 1.2 * gap, gaps
+    assert all((b[0] - a[0]).dot(b[-1] - a[-1]) > 0 for a, b in zip(out, out[1:]))   # the order across is kept
+    assert all(new[-1] == old[-1] and len(new) == len(old) for old, new in zip(fan, out))
+    assert max(abs(length(new) / length(old) - 1) for old, new in zip(fan, out)) < .02
+    middle = sum((l[0] for l in out), Vector()) / 9 - apex          # about its own place, across each line's way
+    assert abs(middle.x) < 1e-6 and abs(middle.y) < 1e-9 and 0 < middle.z < .0015
+    turns = [math.degrees((b - a).angle(c - b)) for l in out for a, b, c in zip(l, l[1:], l[2:])]
+    assert max(turns) < 12, max(turns)                              # a bend near the root, no kink
+    assert max((new[5] - old[5]).length for old, new in zip(fan, out)) < 1e-9       # the far half has not moved
+    # Roots that are apart already: every line comes back as it was given.
+    apart = [straight((.004 * k, 0., .1), (.004 * k, 0., .06)) for k in range(8)]
+    out, moved = oc.spread_roots(apart, gap)
+    assert moved == 0 and all(new is old for old, new in zip(apart, out))
+    assert oc.spread_roots(fan, 0.) == (fan, 0)
+    # A cluster in the middle of a sheet: five roots in one point, 1.5 mm before the next root. The five need
+    # 4 mm, so they push that one along. The least move sets the six 1 mm apart about the middle of their places.
+    xs = [0., .004, .008, .012, .012, .012, .012, .012, .0135, .02, .024]
+    sheet = [straight((x, 0., .1), (.004 * k, 0., .06)) for k, x in enumerate(xs)]
+    out, moved = oc.spread_roots(sheet, gap)
+    assert moved == 6 and all(out[k] is sheet[k] for k in (0, 1, 2, 9, 10))
+    want = [.00975 + gap * k for k in range(6)]
+    assert max(abs(out[3 + k][0].x - x) for k, x in enumerate(want)) < 1e-7
+    assert all(abs(l[0].y) < 1e-7 and abs(l[0].z - .1) < 1e-7 for l in out)         # along the row
+    assert all(new[-1] == old[-1] for old, new in zip(sheet, out))
+    # A closed lock's root row is a ring: two roots in one point part along it, and the rest stay.
+    ring = [straight((.01 * math.cos(a), .01 * math.sin(a), .1), (.012 * math.cos(a), .012 * math.sin(a), .06))
+            for a in (math.tau * k / 8 for k in range(8))]
+    ring[0][0] = ring[7][0].copy()                                  # the pair that closes the ring
+    out, moved = oc.spread_roots(ring, gap, True)
+    assert moved == 2 and all(out[k] is ring[k] for k in range(1, 7))
+    assert min(root_gaps(out, True)) > .999 * gap
+    # Each goes half a gap along the chord to its neighbours, which on a ring of eight leaves the circle a little.
+    assert all(abs(out[k][0].xy.length - .01) < .5 * gap and abs(out[k][0].z - .1) < 1e-7 for k in (0, 7))
+    # Lines given from code spread the same way.
+    again, moved = shapes.spread_roots([[tuple(p) for p in l] for l in sheet], gap)
+    assert moved == 6 and all((a[0] - b[0]).length < 1e-7 for a, b in zip(again, oc.spread_roots(sheet, gap)[0]))
+    try:
+        shapes.spread_roots(sheet, -1.)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted a negative gap")
+
+
+def converging():
+    """a flat triangle whose hair runs from its apex at the top down to its base: every trace up it ends on the apex"""
+    import numpy as np
+    flow = shapes._mods()[1]('blender.flow')
+    apex = (0., 0., .1)
+    xyz, tri, rows = [], [], []
+    for j in range(13):
+        rows.append([len(xyz) + i for i in range(j + 1)])
+        xyz += [(.005 * (i - j / 2), 0., .1 - .005 * j) for i in range(j + 1)]
+    for a, b in zip(rows, rows[1:]):
+        tri += [(a[i], b[i], b[i + 1]) for i in range(len(a))] + [(a[i], b[i + 1], a[i + 1]) for i in range(len(a) - 1)]
+    xyz = np.array(xyz)
+    axis = xyz - np.array(apex)
+    axis[0] = (0., 0., -1.)
+    axis /= np.linalg.norm(axis, axis=1)[:, None]
+    return flow.Field(xyz, np.array(tri), axis)
+
+
+def test_converging_group():
+    """Traced lines that end on one corner of their region grow hair between every pair once their roots are spread."""
+    if bpy.context.object is not None and bpy.context.object.mode != 'OBJECT':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=.09, location=(0., .2, 0.))
+    shapes.project(bpy.context.active_object, "Flow test", attach_head=False)
+    field = converging()
+    opts = dict(walls="OPEN", segs=2, root_end="HIGHER", spacing=.004, min_length=.01)
+
+    def made(name, **kw):
+        info = shapes.flow_group(field, name, **opts, **kw)
+        project = shapes._current()[1]
+        coords = shapes._mods()[1]('blender.coords')
+        roots = [Vector(coords.to_blender(project.items[c].anchors[0].pos)) for c in info["curves"]]
+        meshes = [ob for ob in shapes.convert([info["group"]]) if ob.get("hairmesh_group") == name]
+        assert len(meshes) == 1 and info["sheets"] == [len(info["curves"])]
+        return info, [(b - a).length for a, b in zip(roots, roots[1:])], meshes[0]["hs_roots"]
+
+    info, gaps, edges = made("Shared", root_gap=0.)
+    assert info["walls"] >= 8 and "roots_moved" not in info
+    shared = sum(g < 1e-5 for g in gaps)
+    assert shared >= 4 and edges < 2 * info["walls"]                # lines share the apex, and no hair grows between them
+    walls = info["walls"]
+    info, gaps, edges = made("Spread")                              # root_gap: a quarter of the spacing
+    assert info["walls"] == walls and info["roots_moved"] > shared
+    assert min(gaps) > .999 * .001 and edges == 2 * walls, (min(gaps), edges, walls)
+    info, gaps, edges = made("Wide", root_gap=.002)
+    assert min(gaps) > .999 * .002 and edges == 2 * walls
+    try:
+        shapes.flow_group(field, "Bad", **opts, root_gap=-.001)
+    except ValueError as e:
+        assert 'Root gap' in str(e)
+    else:
+        raise AssertionError("Accepted a negative root gap")
+    # Curves to Hair Shapes > Spread Roots does the same for curves drawn from one point.
+    apex = Vector((0., 0., .1))
+    fan = [straight(apex, apex + Vector((math.sin(a), 0., -math.cos(a))) * .04) for a in (.15 * (i - 4) for i in range(9))]
+    coords = shapes._mods()[1]('blender.coords')
+    for gap, least, most in ((0., 0., 1e-6), (.001, .000999, .0012)):
+        curves = shapes._mods()[1]('blender.flow').curve_object(fan, "Fan")
+        bpy.ops.object.select_all(action='DESELECT')
+        root, project = shapes._current()
+        curves.select_set(True)
+        root.select_set(True)
+        bpy.context.view_layer.objects.active = root
+        before = set(project.items)
+        assert bpy.ops.hairmesh.curves_to_shapes(join=0., stubs=0., root_end='HIGHER', spread_roots=gap) == {'FINISHED'}
+        project = shapes._current()[1]
+        roots = [Vector(coords.to_blender(it.anchors[0].pos)) for i, it in project.items.items()
+                 if i not in before and it.type == 'curve']
+        gaps = sorted((q - p).length for i, p in enumerate(roots) for q in roots[:i])
+        assert len(roots) == 9 and least <= gaps[0] <= most, gaps[:3]
+
+
 if __name__ == "__main__":
     reference = panels()
     test_sampling(reference)
@@ -141,4 +282,6 @@ if __name__ == "__main__":
     test_active_face(reference)
     test_guided(reference)
     test_conform()
+    test_spread_roots()
+    test_converging_group()
     print("Flow checks passed")

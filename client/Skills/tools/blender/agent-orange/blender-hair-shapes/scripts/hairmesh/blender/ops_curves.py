@@ -364,6 +364,143 @@ def order_across(lines):
     return o
 
 
+ROOT_NEED = 4.0                                                     # the root row's direction is read where it spans this many gaps
+ROOT_EASE = 6.0                                                     # a line follows its moved root over this many times the move,
+ROOT_EASE_MIN = 8.0                                                 # and over this many gaps at least
+ROOT_ROUNDS = 4                                                     # rounds of spreading, while a pair is still nearer than the gap
+
+
+def _isotonic(y):
+    """the nondecreasing values nearest y in least squares (pool adjacent violators). A value no neighbour presses
+    on comes back exactly as it is"""
+    blocks = []
+    for v in y:
+        blocks.append([v, 1])
+        while len(blocks) > 1 and blocks[-2][0] * blocks[-1][1] > blocks[-1][0] * blocks[-2][1]:
+            total, count = blocks.pop()
+            blocks[-1][0] += total
+            blocks[-1][1] += count
+    return [total / count if count > 1 else total for total, count in blocks for _ in range(count)]
+
+
+def _point_along(l, a):
+    """the point `a` along polyline l from its start (its end where l is shorter)"""
+    for p, q in zip(l, l[1:]):
+        d = (q - p).length
+        if a <= d and d > 0:
+            return p.lerp(q, a / d)
+        a -= d
+    return l[-1]
+
+
+def spread_roots(lines, gap, closed=False):
+    """root-first lines in order across (one sheet, or with `closed` the ring of a lock) with neighbouring roots
+    that coincide, or lie nearer each other than `gap`, spread apart along the root row; and how many roots moved.
+    Hair grows from a sheet's root row, between the roots of neighbouring curves: where two neighbours share a root
+    nothing grows between them, however wide their wall is further along. Lines traced off a sculpt often do: each
+    sculpted clump tapers to a point where it starts, and a trace that steps off the region ends on its nearest
+    point, so several lines stop on the same corner.
+    The roots move as little as will do (least squares), in the order they are given. Each has a place along the
+    row; neighbours nearer than `gap` are set `gap` apart about the middle of their places, taking along only the
+    roots they run into, so a cluster spreads into the room beside it and a root that already has its room on both
+    sides stays exactly where it is (its line comes back as it was given).
+    The row's direction at a root is the chord between the roots to either side of it, as many of them apart as it
+    takes to span ROOT_NEED gaps, so a cluster moves along the row through the roots beside it and straight on past
+    the row's end. A row that is one point all along (a fan from an apex) has no such chord: there the direction is
+    the chord between the lines next to it further along, where they have come that far apart (lines that never
+    do: their widest chord). A closed lock's row is a ring: the
+    chords wrap round it, and the gap is no more than the ring has room for (roots all in one point stay there).
+    A moved line keeps its tip and most of its length: its points shift with the root, in full at the root and by
+    a share that falls smoothly to nothing ROOT_EASE times the move along it (ROOT_EASE_MIN gaps at least, the
+    whole line at most), so the line bends and does not kink."""
+    lines = list(lines)
+    n = len(lines)
+    ring = closed and n >= 3
+    if gap <= 0 or n < 2:
+        return lines, 0
+    given = [l[0] for l in lines]
+
+    def steps(roots):
+        return [roots[(k + 1) % n] - roots[k] for k in range(n if ring else n - 1)]
+
+    first = 0
+    if ring:
+        between = [v.length for v in steps([Vector(p) for p in given])]
+        gap = min(gap, sum(between) / n)
+        if gap <= 1e-9:
+            return lines, 0
+        first = (max(range(n), key=between.__getitem__) + 1) % n    # the row is laid out from its widest gap
+    turn = [(first + k) % n for k in range(n)]
+    work = [[Vector(p) for p in lines[i]] for i in turn]
+    reach = max(sum((q - p).length for p, q in zip(l, l[1:])) for l in work)
+    need = ROOT_NEED * gap
+
+    def across(k, rows):
+        """the way across the lines at line k: the chord between the nearest roots to either side that span the
+        row; where the row is one point, between the nearest lines to either side where they have come apart;
+        else the longest chord there is (a narrow fan of two or three lines)"""
+        best = None
+        for low in (True, False):
+            for w in range(1, n // 2 + 1 if ring else n):
+                i, j = ((k - w) % n, (k + w) % n) if ring else (max(k - w, 0), min(k + w, n - 1))
+                a = 0.0 if low else gap
+                while True:
+                    if a not in rows:
+                        rows[a] = [_point_along(l, a) for l in work]
+                    chord = rows[a][j] - rows[a][i]
+                    if chord.length >= need:
+                        return chord.normalized()
+                    if chord.length > max(1e-6, best.length if best else 0.0):
+                        best = chord
+                    if low or a >= reach:
+                        break
+                    a = min(reach, 2 * a)
+        return best.normalized() if best else None
+
+    for _ in range(ROOT_ROUNDS):
+        roots = [l[0] for l in work]
+        if min(v.length for v in steps(roots)) >= gap * (1 - 1e-6):
+            break
+        rows = {}
+        way = [across(k, rows) for k in range(n)]
+        known = [k for k in range(n) if way[k] is not None]
+        if not known:
+            break                                                   # the lines never come apart: no way to spread them
+        way = [way[min(known, key=lambda j: abs(j - k))] if w is None else w for k, w in enumerate(way)]
+        place, room = [0.0], [0.0]                                  # each root's place along the row, and the room before it
+        for k in range(n - 1):
+            v = roots[k + 1] - roots[k]
+            e = way[k] + way[k + 1]
+            e = e.normalized() if e.length > 1e-9 else way[k]
+            along = v.dot(e)
+            g = math.sqrt(max(0.0, gap * gap - (v - e * along).length_squared))
+            if v.length >= gap:                                     # apart already: asked for no more than it has
+                g = min(g, along)
+            place.append(place[-1] + along)
+            room.append(room[-1] + g)
+        y = [a - b for a, b in zip(place, room)]
+        for k, (u, v) in enumerate(zip(_isotonic(y), y)):
+            if u == v:
+                continue
+            shift = way[k] * (u - v)
+            l = work[k]
+            at = [0.0]
+            for p, q in zip(l, l[1:]):
+                at.append(at[-1] + (q - p).length)
+            ease = min(at[-1], max(ROOT_EASE * shift.length, ROOT_EASE_MIN * gap))
+            if ease <= 0:
+                continue
+            for i, x in enumerate(at):
+                t = min(1.0, x / ease)
+                l[i] = l[i] + shift * (1 - t * t * (3 - 2 * t))
+    moved = 0
+    for i, l in zip(turn, work):
+        if (l[0] - given[i]).length > 0:
+            lines[i] = l
+            moved += 1
+    return lines, moved
+
+
 TIE_FILL = 0.7                                                      # the share of a tie's opening its hair fills
 TIE_PASS = 0.5                                                      # nearer the tie than this share of both ends: two locks
 
@@ -1463,6 +1600,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                          description="After the joins, a curve shorter than this share of its group's full length is left out: a loop that ends where a triangle merges its column into the next one, which would fold the walls between full-length neighbours. The full length is the median of the longer half of the group's curves, so half of them can be stubs and one overlong curve does not count (0: keep every curve). With Closed walls use 0.8: a curve much shorter than the curves beside it stretches the walls between them, and strands run across the lock. With Root End Hangs From Tie a curve is measured from its root under the tie, its way from the tie to where it begins included: a piece that begins low on the lock and reaches its end stays, and one that ends well above the others goes")
     merge_roots: FloatProperty(name='Merge Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
                                description="Leave out interior curves whose roots are closer than this to a neighbour. Use for duplicate roots in imported loops. Zero keeps every root")
+    spread_roots: FloatProperty(name='Spread Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
+                                description="Move neighbouring roots that are closer than this apart along the root row, as little as it takes; roots with room stay, and so do the tips. Hair grows between neighbouring roots, so none grows where curves share a root (a fan from one point, a whorl). Not for Root End Hangs From Tie, which spaces the roots itself. Zero keeps every root")
     fit_from: StringProperty(name='Fit From Head', default='',
                              description="The head the curves were made on (a hair mesh's own bust): each point moves onto the project's head at the same height over the skin. Empty: the points stay where they are")
     root_end: EnumProperty(name='Root End', default='AUTO',
@@ -1494,6 +1633,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         lay.prop(self, 'join')
         lay.prop(self, 'stubs')
         lay.prop(self, 'merge_roots')
+        lay.prop(self, 'spread_roots')
         lay.prop(self, 'anchors')
         lay.prop(self, 'root_end')
         if self.root_end == 'TIPS_AT':
@@ -1529,7 +1669,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             return {'CANCELLED'}
         cap = getattr(context.scene, 'hs_cap', None)                # Hair from Shapes' hair cap, where the scene has one
         surface = cap if cap is not None and cap.type == 'MESH' else skull   # (where hair from a tie is rooted)
-        made, nwalls, short, stubs, merged = [], 0, 0, 0, 0
+        made, nwalls, short, stubs, merged, spread = [], 0, 0, 0, 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
             lines = []
             for sp in ob.data.splines:
@@ -1579,6 +1719,9 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                     kept.append(i)
                 order = kept
             lines = [lines[i] for i in order]
+            if self.spread_roots > 0 and tie is None:
+                lines, moved = spread_roots(lines, self.spread_roots, self.walls == 'CLOSED')
+                spread += moved
             if tie is not None:
                 try:
                     lines = through_tie(lines, tie, surface, head=skull)
@@ -1612,6 +1755,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             msg += f' ({stubs} stub{"s" if stubs != 1 else ""} left out)'
         if merged:
             msg += f' ({merged} merged into a neighbour at a shared root)'
+        if spread:
+            msg += f' ({spread} root{"s" if spread != 1 else ""} spread apart)'
         G.panelsRendered(P, made[-1].id)
         return select.commit(context, root, P, sel=Selection([c.id for c in made], []), report=self.report, msg=msg,
                              full=True, after_save=lambda: ops_groups.sync_collections(context, root, P))
