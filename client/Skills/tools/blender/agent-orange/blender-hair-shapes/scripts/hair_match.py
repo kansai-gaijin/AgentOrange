@@ -25,6 +25,10 @@ FIT = 320  # the reference is fitted at about this many pixels across: fast, and
 
 # ---------------------------------------------------------------- pictures
 
+# What sections() and compare() print under their results, so a picture is never taken for a viewport preview.
+RENDERED = "  (a render: hair shows all its children here, viewport share 1, whatever share the viewport is set to)"
+
+
 def _load(path):
     """A picture as floats 0..1, top row first, (height, width, 4)."""
     img = bpy.data.images.load(os.path.abspath(path), check_existing=False)
@@ -145,7 +149,9 @@ def _mask(cam, white, res, alone=False):
 
 def _flat(cam, colors, res, alone=False, light="FLAT", rest=(0.0, 0.0, 0.0)):
     """A Workbench render from `cam`, each object named in `colors` in its colour, every other object
-    in `rest` (or hidden if `alone`). RGBA, top row first."""
+    in `rest` (or hidden if `alone`). RGBA, top row first.
+    A render, not a viewport drawing: hair shows every child, whatever its viewport share, and every
+    object that renders is evaluated that way, shown in the viewport or not."""
     sc = bpy.context.scene
     r, sh, vs, im = sc.render, sc.display.shading, sc.view_settings, sc.render.image_settings
     keep = [(r, "engine"), (r, "resolution_x"), (r, "resolution_y"), (r, "resolution_percentage"), (r, "filepath"),
@@ -413,7 +419,8 @@ def sections(cam, groups, out, res=None):
     see which section shows where and which lies over which. groups: collections or their names (the
     blockout's sections, with preview on), or {label: objects} (hair objects after converting).
     Prints each section's colour and how much of the visible hair it is. Where the reference shows
-    one section's hair, say the crown sweeping over the ears, its colour should be the one there."""
+    one section's hair, say the crown sweeping over the ears, its colour should be the one there.
+    The picture is a render: hair shows every child, whatever its viewport share (see compare())."""
     cam = bpy.data.objects[cam] if isinstance(cam, str) else cam
     if isinstance(groups, dict):
         items = list(groups.items())
@@ -448,6 +455,7 @@ def sections(cam, groups, out, res=None):
     s = max(1, math.ceil(pic.shape[0] / 900))
     _save(np.concatenate([p[::s, ::s] for p in panels], 1), out)
     print("\n".join(said))
+    print(RENDERED)
     return said
 
 
@@ -460,7 +468,11 @@ def compare(cam, hair, out, render=None, ref=None, hair_colors=None, tol=0.004):
     Writes `out`: the reference | yours | where they differ (red: hair in the reference that yours
     lacks; blue: yours where the reference has none; green dots: the reference's bang and hairline
     edge, yellow: yours). Prints and returns what it measured; differences under `tol` metres
-    aren't listed."""
+    aren't listed.
+    The outline is a render (Workbench), not a viewport drawing: hair shows every child, whatever
+    its viewport share, and so does all other hair that renders. hair_shapes.strand_counts() tells
+    how many strands that is without evaluating them; on a small machine look at it first, and hide
+    from renders the hair this measurement doesn't need."""
     cam, ref, a, bg, theirs, W, H, up, world = _reference(cam, ref, hair_colors)
     cover = _mask(cam, _objects(hair), (W, H))
     mine = cover > 0.4
@@ -609,4 +621,5 @@ def compare(cam, hair, out, render=None, ref=None, hair_colors=None, tol=0.004):
     _save(np.concatenate([p1, sep, p2, sep, p3], 1), out)
     res["said"] = "\n".join(said)
     print(res["said"])
+    print(RENDERED)
     return res

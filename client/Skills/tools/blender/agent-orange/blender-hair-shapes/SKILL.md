@@ -1479,6 +1479,69 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
     As of 1.2.78 the check uses the Shapes collection on each object's live modifier, following
     a bake back to its source. A short lock can point straight at the roots of another section.
     Supply `shapes=` for imported strands or a bake whose source has been removed.
+- **A viewport picture shows the viewport share, not the hair that renders.** A screenshot or an
+  offscreen draw of the viewport shows a tenth of the children by default (`viewport=0.1`). Don't
+  judge how thick the hair is, or whether scalp shows, from such a picture at the working share.
+  - Observed on hair15 (1.2.107/1.2.108, share 0.1, Strand Layers 12 × 24): every viewport picture
+    showed a tenth of the children. Black scalp hair looked see-through and was taken for thin
+    hair. At render density the same six scalp sections (63,936 strands) were solid.
+  - The add-on's own pictures (`look`, `compare`, `sections`) are Workbench renders, so they show
+    every child whatever the share. Tested on made-up hair (1.2.110, `tests/density.py`): the
+    picture is the same at share 0.125 and at 1, and changes when the children are cut. `look`
+    prints how many strands it pictures, and `compare` and `sections` print that their picture
+    shows all the children. A render evaluates all hair that renders at full density, hidden in
+    the viewport or not: count first, and hide from renders what the picture doesn't need.
+  - **Count first: `hs.strand_counts(hair_objects)`** (1.2.110; in the panel, Use > Count Strands
+    for the selected hair). It prints, biggest first, each object's guides, children per guide,
+    the strands it renders and what the viewport shows of them at the share set now, then the
+    total. It returns `{"strands", "shown", "objects": {name: {...}}, "uncounted"}`.
+    - It doesn't evaluate the children. It counts the guides on a stand-in copy that runs Shapes
+      to Hair alone, and multiplies by Layer 1 × Layer 2, or by 1 + Amount for Duplicate. The hair
+      itself isn't touched: hair disabled in viewports or in an excluded collection is counted
+      too, and every visibility flag stays as it was. (Before 1.2.110 `game_budget` counted hair
+      that was disabled in viewports as no strands.) Hair disabled in renders is counted like
+      any other: leave it out of the list if it won't render.
+    - Hair without Shapes to Hair first has its own curves as guides: a `bake_guides` copy counts
+      its curves times the children, and flyaways or a bake with `follow` count their curves.
+    - Keep Share, Clear Of and custom modifiers can change the count, so such an object is listed
+      as not counted, with the reason, and left out of the total. For the two filters `at_most`
+      is the count before they remove anything. `evaluate=True` counts those objects at render
+      density, one at a time, also on a stand-in.
+    - Observed on hair15, counting by hand the same way (the guides with only the first modifier
+      shown, times the children) before this function existed: 0.2 s for 63 sections, and
+      1,008,576 strands in all. A 1.5 cm band along a hairline had 365 guides and 105,120
+      strands. Each of 13 small pointed locks had 6,000 to 47,000. Each quarter of the scalp had
+      31 to 55 guides and about 9,000 strands. So the count can be far out of balance with what
+      a section covers, and no picture at the working share shows it.
+    - `strand_counts` itself has only been run on made-up hair (`tests/density.py`: 11 guides,
+      24 strands a guide). There its counts equal the evaluated strand counts for Duplicate,
+      Strand Layers, no children, `hair()`'s default modifiers, a bake, a `bake_guides` copy, a
+      bake with `follow`, and hidden hair.
+  - **A viewport picture at render density: `hs.render_density(objects)`** (1.2.110), a `with`
+    block. Inside it the given hair shows the modifiers that render and all its children; after
+    it every share and modifier is as before, also when the block fails.
+    ```python
+    with hs.render_density(section_objects) as shown:   # prints the share it uses
+        ...                                             # take the viewport picture here
+    # shown: {"share", "strands", "render_strands", "full"}
+    ```
+    - `max_strands` (default `hs.RENDER_DENSITY_STRANDS`, 100,000) guards the machine. If the
+      objects would show more, the share is lowered for the block to the highest one that fits,
+      and it prints `NOT full density` with the share used. Then picture fewer sections at a time,
+      or raise `max_strands` knowingly. `max_strands=None` is no guard.
+    - It counts with `strand_counts`, and only the objects you give it: other hair in view keeps
+      its own share. Hidden objects stay hidden. Hair that can't be counted is refused under a
+      guard (ValueError, nothing changed); filtered hair is counted as if nothing were removed.
+    - Observed on hair15 with a 4 GB card and 16 GB of RAM: 64,000 to 77,000 strands at full
+      density drew in about 20 s a view. About 400,000 strands at full density at once took
+      Blender to 8.4 GB and crashed the graphics driver. A background Cycles render of the whole
+      head (about 1,000,000 strands) passed 6.3 GB while still evaluating and had to be stopped;
+      after the children per guide were rebalanced the same head renders about 320,000. The
+      default of 100,000 lies between the 77,000 that drew and the 400,000 that crashed; nothing
+      in between was measured.
+    - Tested on made-up hair in background Blender only (`tests/density.py`): the share it picks
+      shows no more than `max_strands`, the next share up shows more, and everything is restored
+      after the block, also when it fails. No test draws a viewport.
 - **Render the same views again** from the reference cameras, at the references' size, with at
   least 64 samples. Show before and after side by side, plus close-ups of the hairline, a clump and
   a braid tip.
@@ -1516,14 +1579,24 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
 - **Count at render density.** Keep a low viewport share while working. Baking and Alembic export use
   the full count for both Duplicate and Strand Layers. At a 12.5% preview, a 3 × 8 layered lock with
   11 guides shows 33 strands but bakes 264. Export with `guides=True` includes the 11 guides separately.
+  - `hs.strand_counts(hair_objects)` (1.2.110) gives each object's render count without evaluating
+    the children, and `hs.render_density(objects)` pictures hair at render density under a strand
+    limit. Both are described under "Check the strands" above, with what was seen on hair15.
 - **Cut-scenes in Blender:** `hs.follow(b)` makes baked hair follow the head as it deforms (armature, shape
   keys). Tested: a 1 cm lift of the head moved the roots by exactly 1 cm.
 - **Fit the game budget first:** `hs.game_budget(hair_objects, 50000)`.
   - With Strand Layers the budget cuts Layer 2 first to preserve the coloured streaks. Only a tighter
     budget cuts Layer 1. Each guide keeps at least one strand, and baked strands take a fixed share.
-  - Ordinary layered sections are counted together from their guides and both copy counts. Clear Of,
-    Keep Share and custom modifiers can remove strands, so those sections still get a full count
-    at render density. Keep the viewport share low while setting a budget.
+  - **Balance the sections before the budget.** The cut is proportional: a section with ten times
+    the strands of another still has ten times as many afterwards. Run `hs.strand_counts` first
+    and even out the sections by their guides or Layer counts. Observed on hair15: a 1.5 cm band
+    along a hairline had 105,120 strands while each quarter of the scalp had about 9,000, and a
+    proportional cut would have kept that.
+  - The strands are counted with `strand_counts` (1.2.110): sections with Duplicate or Strand
+    Layers from their guides and children per guide, also when they are disabled in viewports.
+    Clear Of, Keep Share and custom modifiers can remove strands, so those sections still get a
+    full count at render density, one at a time on a stand-in copy. Keep the viewport share low
+    while setting a budget.
   - It cuts every object's children together, keeping their proportions, to about 50,000 strands
     rendered: Epic's MetaHuman head hair at LOD0 (25,000 at LOD1).
   - It widens the strands a little so the hair keeps its cover.
@@ -1652,6 +1725,8 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   Material Preview with all of them shown crashed Blender 5.3 (in EEVEE) on a 6 GB card. `hair()`
   shows a tenth of the children in the viewport (`viewport=0.1`); renders always get all of them. Keep
   the viewport under about 1–2 million points. The add-on's Viewport slider sets it on every hair object.
+  `hs.strand_counts` counts what renders without evaluating it, and `hs.render_density` shows it in
+  the viewport under a strand limit (see "Check the strands").
   Baked strands are all real, so bake and brush big sections one at a time.
 - **Where the method comes from:** the mesh-to-hair technique shared by Xeofrios (80 Level, 2023)
   and others. This script is Agent Orange's own build of it.

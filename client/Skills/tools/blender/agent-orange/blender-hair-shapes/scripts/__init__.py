@@ -491,6 +491,24 @@ class HS_OT_follow(_Bake, bpy.types.Operator):
         return {"FINISHED"}
 
 
+class HS_OT_strand_counts(bpy.types.Operator):
+    """Count the strands the selected hair renders: its guides times the children each one gets, without evaluating
+    the children. Viewports show only the viewport share of them. Hair that Keep Share, Clear Of or a custom
+    modifier filters is not counted. The count of each object is printed to the system console"""
+    bl_idname = "hair_shapes.strand_counts"
+    bl_label = "Count Strands"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(_hair_selected(context))
+
+    def execute(self, context):
+        r = hs.strand_counts(_hair_selected(context))
+        left = f"; {len(r['uncounted'])} object(s) not counted (see the console)" if r["uncounted"] else ""
+        self.report({"INFO"}, f"{r['strands']:,} strands render, viewports show {r['shown']:,} of them{left}")
+        return {"FINISHED"}
+
+
 class HS_OT_game_budget(_Bake, bpy.types.Operator):
     """Fit the selected live hair to a game's strand budget: fewer, slightly wider strands, still editable"""
     bl_idname = "hair_shapes.game_budget"
@@ -1628,12 +1646,13 @@ class HS_PT_panel(bpy.types.Panel):
         box = lay.box()
         box.label(text="Use")
         box.operator("hair_shapes.follow")
+        box.operator("hair_shapes.strand_counts")
         box.operator("hair_shapes.game_budget")
         box.operator("hair_shapes.export_groom")
 
 
 CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
-           HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
+           HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
            HS_OT_bun, HS_OT_braid,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_panel,
            HS_PT_settings, HS_PT_material)

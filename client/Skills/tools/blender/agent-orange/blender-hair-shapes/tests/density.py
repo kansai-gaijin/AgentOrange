@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run with blender -b --factory-startup --python-exit-code 1 -P tests/density.py."""
+import contextlib
+import importlib
+import io
+import math
 import sys
 import tempfile
 from pathlib import Path
 
 import bpy
+import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -182,15 +187,277 @@ def test_mixed():
 def test_filtered():
     regular, filtered = make("Layered"), make("Layered")
     hs._modifier(filtered, hs.keep_share_group(), {"Share": 0.4, "Seed": 3})
-    live = {ob: next(hs._children(ob))[1] for ob in (regular, filtered)}
-    visibility = [m.show_viewport for m in regular.modifiers]
-    assert hs._layer_guide_counts(live) == {regular: 11}
-    assert visibility == [m.show_viewport for m in regular.modifiers]
+    visibility = [m.show_viewport for ob in (regular, filtered) for m in ob.modifiers]
+    counts = hs.strand_counts([regular, filtered], quiet=True)
+    assert counts["objects"][regular.name]["strands"] == 264 and counts["uncounted"] == [filtered.name]
+    assert visibility == [m.show_viewport for ob in (regular, filtered) for m in ob.modifiers]
     original = hs._render_strands(filtered)
     assert 0 < original < 264
     before, after = hs.game_budget([regular, filtered], (264 + original) // 2)
     assert before == 264 + original
     assert after == hs._render_strands(regular) + hs._render_strands(filtered)
+
+
+def state(obs):
+    """What counting, and a block at render density, must leave as they found it."""
+    layer = bpy.context.view_layer
+    return [(ob.hide_viewport, ob.hide_render, ob.name in layer.objects and ob.hide_get(), ob.users_collection,
+             [(m.name, m.show_viewport, m.show_render) for m in ob.modifiers],
+             [sorted((k, s.value) for k, s in inputs.items()) for _md, inputs in hs._children(ob)])
+            for ob in obs], len(bpy.data.objects), len(bpy.data.hair_curves)
+
+
+def passes(ob, name="Custom"):
+    """A modifier the add-on doesn't know (it passes the strands on as they are)."""
+    ng = bpy.data.node_groups.get("Passes on") or bpy.data.node_groups.new("Passes on", "GeometryNodeTree")
+    if not ng.nodes:
+        for way in ("INPUT", "OUTPUT"):
+            ng.interface.new_socket("Geometry", in_out=way, socket_type="NodeSocketGeometry")
+        ng.links.new(ng.nodes.new("NodeGroupInput").outputs[0], ng.nodes.new("NodeGroupOutput").inputs[0])
+        ng.is_modifier = True
+    md = ob.modifiers.new(name, "NODES")
+    md.node_group = ng
+    return md
+
+
+def set_share(ob, share):
+    for _md, inputs in hs._children(ob):
+        inputs["viewport"].value = share
+    ob.update_tag()
+
+
+def test_strand_counts():
+    """Made-up hair: 11 guides, 24 strands a guide (3 x 8 layers, or 23 children), viewport share 0.125."""
+    layered, duplicate = make("Layered"), make("Duplicate")
+    bare = hs.hair("Bare", guides=4, children=0, clump=0, trim=0)
+    usual = hs.hair("Usual", guides=4)                                # every default modifier of hair()
+    baked = hs.bake(make("Layered"))
+    render_only = make("Layered")
+    next(hs._children(render_only))[0].show_viewport = False
+    off, eye, away = make("Layered"), make("Duplicate"), make("Layered")
+    off.hide_viewport = True                                          # disabled in viewports
+    eye.hide_set(True)
+    aside = bpy.data.collections.new("Left out")                      # a collection excluded from the view layer
+    bpy.context.scene.collection.children.link(aside)
+    for home in away.users_collection:
+        home.objects.unlink(away)
+    aside.objects.link(away)
+    bpy.context.view_layer.layer_collection.children[aside.name].exclude = True
+    filtered, custom, early = make("Layered"), make("Duplicate"), make("Layered")
+    hs._modifier(filtered, hs.keep_share_group(), {"Share": 0.4, "Seed": 3})
+    passes(custom)
+    hs._modifier(early, hs.keep_share_group(), {"Share": 0.5, "Seed": 3})
+    early.modifiers.move(len(early.modifiers) - 1, 1)                 # thins the guides, before the children
+    foreign = hs.bake(make("Layered"))
+    passes(foreign, "Made elsewhere")
+    # Hair whose guides are its own curves: combed guides with live children, a bake that follows its surface,
+    # and curves with only modifiers that keep every strand.
+    combed = hs.bake_guides(make("Layered"))
+    bpy.ops.mesh.primitive_plane_add(size=1.0)
+    following = hs.bake(make("Duplicate"), bpy.context.active_object)
+    hs.follow(following)
+    loose = hs.bake(make("Layered"))
+    hs._modifier(loose, hs._assets()["Set Hair Curve Profile"], {"Radius": 0.0001})
+    counted = [layered, duplicate, bare, usual, baked, render_only, off, eye, away, combed, following, loose]
+    everything = counted + [filtered, custom, early, foreign]
+    assert visible(off) == 0 and visible(away) == 0                   # in place they evaluate to nothing
+    before = state(everything)
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        got = hs.strand_counts(everything)
+    assert state(everything) == before
+    info = got["objects"]
+    for ob in (layered, duplicate, off, eye, away):
+        assert info[ob.name] == {"guides": 11, "per_guide": 24, "strands": 264, "share": 0.125, "shown": 33}, info[ob.name]
+    assert visible(layered) == visible(duplicate) == 33
+    assert info[render_only.name] == {"guides": 11, "per_guide": 24, "strands": 264, "share": 0.125, "shown": 11}
+    assert visible(render_only) == 11
+    assert info[bare.name] == {"guides": 11, "per_guide": 1, "strands": 11, "share": None, "shown": 11}
+    assert info[baked.name] == {"guides": None, "per_guide": None, "strands": 264, "share": None, "shown": 264}
+    assert info[combed.name] == {"guides": 11, "per_guide": 24, "strands": 264, "share": 0.125, "shown": 33}
+    assert [m.name for m in following.modifiers] == ["Follow Surface"] and loose.modifiers
+    for ob in (following, loose):
+        assert info[ob.name] == {"guides": 264, "per_guide": 1, "strands": 264, "share": None, "shown": 264}, info[ob.name]
+    usual_children = next(hs._children(usual))[1]
+    per = 1 + usual_children["amount"].value
+    assert len(usual.modifiers) > 4 and info[usual.name]["strands"] == 11 * per
+    # The counts are what evaluating every child gives (hair that evaluates to nothing in place aside).
+    for ob in counted:
+        if ob not in (off, away):
+            assert info[ob.name]["strands"] == hs._render_strands(ob), ob.name
+    assert state(everything) == before
+    # Filtered hair is not given a number it may not have.
+    assert got["uncounted"] == [filtered.name, custom.name, early.name, foreign.name]
+    assert got["strands"] == sum(info[ob.name]["strands"] for ob in counted)
+    assert got["shown"] == sum(info[ob.name]["shown"] for ob in counted)
+    assert info[filtered.name]["strands"] is None and info[filtered.name]["at_most"] == 264
+    assert "removes strands" in info[filtered.name]["why"]
+    assert info[early.name]["strands"] is None and info[early.name]["at_most"] == 264
+    assert info[custom.name]["strands"] is None and "at_most" not in info[custom.name]
+    assert "Custom can change the strand count" in info[custom.name]["why"]
+    assert info[foreign.name]["strands"] is None and "at_most" not in info[foreign.name]
+    assert "Made elsewhere can change the strand count" in info[foreign.name]["why"]
+    slow = hs.strand_counts(everything, evaluate=True, quiet=True)
+    assert state(everything) == before and not slow["uncounted"]
+    for ob in (filtered, custom, early, foreign):
+        n = slow["objects"][ob.name]["strands"]
+        assert n == hs._render_strands(ob) and slow["objects"][ob.name]["why"], ob.name
+    assert 0 < slow["objects"][filtered.name]["strands"] < 264 and 0 < slow["objects"][early.name]["strands"] < 264
+    assert slow["objects"][custom.name]["strands"] == slow["objects"][foreign.name]["strands"] == 264
+    assert slow["strands"] == got["strands"] + sum(slow["objects"][ob.name]["strands"]
+                                                   for ob in (filtered, custom, early, foreign))
+    # The table: a heading, the biggest first, the uncounted with their reason, and the total.
+    lines = said.getvalue().splitlines()
+    assert lines[0].startswith("STRAND COUNTS") and usual.name in lines[2], lines[:3]
+    assert any(filtered.name in line and "not counted" in line and "at most 264" in line for line in lines)
+    assert f"{got['strands']:,} strands in 12 object(s), 4 not counted" in lines[-1], lines[-1]
+    # Names and collections, as report() takes them; other objects in a collection are skipped.
+    some = bpy.data.collections.new("Some hair")
+    bpy.context.scene.collection.children.link(some)
+    some.objects.link(layered)
+    some.objects.link(hs.tie("In the way", (0., 0., 0.), (0., 1., 0.)))
+    assert hs.strand_counts(some.name, quiet=True)["strands"] == hs.strand_counts(layered.name, quiet=True)["strands"] == 264
+    assert hs.strand_counts([some, layered], quiet=True)["strands"] == 264
+    some.objects.unlink(layered)
+    # What the viewport shows at other shares, as the nodes round it.
+    for share in (0., .0625, .1, .19, .3, .3125, .5, .56, .9, .95, 1.):
+        for ob in (layered, duplicate):
+            set_share(ob, share)
+            now = hs.strand_counts(ob, quiet=True)["objects"][ob.name]
+            assert now["shown"] == visible(ob) and now["strands"] == 264, (ob.name, share, now, visible(ob))
+
+
+def test_render_density():
+    """Made-up hair again. Shares are found from the counts; what shows is then read off the evaluated hair."""
+    assert hs.RENDER_DENSITY_STRANDS == 100000
+    a, b = make("Layered"), make("Duplicate")
+    bare = hs.hair("Still", guides=4, children=0, clump=0, trim=0)
+    render_only = make("Layered")
+    maker = next(hs._children(render_only))[0]
+    maker.show_viewport = False
+    off = make("Layered")
+    off.hide_viewport = True
+    obs = [a, b, bare, render_only, off]
+    seen = [a, b, bare, render_only]
+    before = state(obs)
+    assert sum(visible(ob) for ob in seen) == 33 + 33 + 11 + 11
+    with hs.render_density(obs) as shown:
+        assert shown == {"share": 1.0, "strands": 1067, "render_strands": 1067, "full": True}, shown
+        assert sum(visible(ob) for ob in seen) == 264 * 3 + 11 and maker.show_viewport
+        assert off.hide_viewport and visible(off) == 0                # hidden hair stays hidden
+    assert state(obs) == before and sum(visible(ob) for ob in seen) == 88
+    # Restored when the block fails.
+    try:
+        with hs.render_density(obs):
+            assert next(hs._children(a))[1]["viewport"].value == 1
+            raise KeyError("test")
+    except KeyError:
+        pass
+    assert state(obs) == before and sum(visible(ob) for ob in seen) == 88
+    # The guard: the highest share that shows no more than max_strands, one share for all. At the lowest
+    # share the layered hair shows 3 strands a guide and the other one: 33 + 11 + 11 here.
+    three = [a, b, bare]
+    before = state(three)
+    for limit in (538, 400, 300, 123, 56, 55):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), hs.render_density(three, max_strands=limit) as shown:
+            on = sum(visible(ob) for ob in three)
+            assert shown["strands"] == on <= limit and shown["render_strands"] == 539, (limit, shown, on)
+            assert not shown["full"] and 0 <= shown["share"] < 1
+            assert abs(next(hs._children(a))[1]["viewport"].value - shown["share"]) < 1e-7
+            for ob in (a, b):                                         # the next share up is over the limit
+                set_share(ob, float(np.nextafter(np.float32(shown["share"]), np.float32(2))))
+            assert sum(visible(ob) for ob in three) > limit, (limit, shown)
+        assert state(three) == before
+        assert "NOT full density" in said.getvalue() and f"{shown['share']:.3f}" in said.getvalue(), said.getvalue()
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said), hs.render_density(three, max_strands=539) as shown:
+        assert shown["full"] and shown["share"] == 1 and sum(visible(ob) for ob in three) == 539
+    assert "share 1, all 539 strands" in said.getvalue(), said.getvalue()
+    for wrong in (54, 0):
+        try:
+            with hs.render_density(three, max_strands=wrong):
+                raise AssertionError("no share fits")
+        except ValueError as e:
+            assert "lowest share" in str(e)
+        assert state(three) == before
+    # Hair that can't be counted: refused under a guard, shown as it is without one.
+    custom, filtered = make("Layered"), make("Layered")
+    passes(custom)
+    hs._modifier(filtered, hs.keep_share_group(), {"Share": 0.4, "Seed": 3})
+    before = state([a, custom, filtered])
+    try:
+        with hs.render_density([a, custom]):
+            raise AssertionError("not counted")
+    except ValueError as e:
+        assert custom.name in str(e)
+    assert state([a, custom, filtered]) == before
+    with hs.render_density([a, custom], max_strands=None) as shown:
+        assert shown == {"share": 1.0, "strands": None, "render_strands": None, "full": True}
+        assert visible(a) == visible(custom) == 264
+    # Keep Share and Clear Of count as if they removed nothing: never more shows than was said.
+    with hs.render_density([a, filtered], max_strands=300) as shown:
+        assert visible(a) + visible(filtered) <= shown["strands"] <= 300 and shown["render_strands"] == 528
+    assert state([a, custom, filtered]) == before
+    # The default guard, on hair with more strands than it lets through: counted, not evaluated, until the block.
+    big = hs.hair("Big", guides=4, points=11, trim=0, noise=0, clump=0, frizz=0,
+                  layers=dict(layer1=100, layer2=200, viewport=.01))
+    assert hs.strand_counts(big, quiet=True)["strands"] == 220000
+    with hs.render_density(big) as shown:
+        assert shown["strands"] == visible(big) == 99000 and shown["render_strands"] == 220000 and not shown["full"]
+    assert visible(big) == 2200
+
+
+def test_pictures():
+    """The add-on's pictures are renders: they show every child, whatever the viewport share."""
+    ob = make("Layered")
+    inputs = next(hs._children(ob))[1]
+    cam = bpy.data.objects.new("Side", bpy.data.cameras.new("Side"))
+    bpy.context.scene.collection.objects.link(cam)
+    cam.data.type, cam.data.ortho_scale = "ORTHO", .03
+    cam.location, cam.rotation_euler = (0., -1., -.05), (math.pi / 2, 0., 0.)
+
+    def picture():
+        return hs._flat(cam, {ob.name: (1., 1., 1.)}, (300, 300), alone=True)
+
+    at_working_share = picture()
+    assert visible(ob) == 33
+    set_share(ob, 1.)
+    assert visible(ob) == 264 and np.array_equal(picture(), at_working_share)
+    set_share(ob, .125)
+    inputs["second"].value = 1                                        # fewer children do change the picture
+    ob.update_tag()
+    assert picture()[..., 3].sum() < .9 * at_working_share[..., 3].sum()
+    inputs["second"].value = 8
+    ob.update_tag()
+    said = io.StringIO()
+    with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(said):
+        got = hs.look(cam, directory, hair_objects=[ob])
+        assert got["strands"] == 264 and Path(got["pictures"][cam.name]).stat().st_size
+        hs.sections(cam, {"Hair": [ob]}, str(Path(directory) / "sections.png"))
+    assert said.getvalue().rstrip().endswith("viewport share 1, whatever share the viewport is set to)"), said.getvalue()
+    assert "every child shows whatever the viewport share: 264 strands" in said.getvalue(), said.getvalue()
+    assert visible(ob) == 33
+
+
+def test_panel():
+    """The Count Strands button of the Hair panel."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    addon = importlib.import_module("scripts")
+    addon.register()
+    try:
+        ob = make("Layered")
+        for other in bpy.context.selected_objects:
+            other.select_set(False)
+        assert not bpy.ops.hair_shapes.strand_counts.poll()
+        ob.select_set(True)
+        before = state([ob])
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            assert bpy.ops.hair_shapes.strand_counts() == {"FINISHED"}
+        assert state([ob]) == before and f"264      11    24        33  0.125  {ob.name}" in said.getvalue()
+    finally:
+        addon.unregister()
 
 
 def test_full_report():
@@ -316,8 +583,12 @@ test_root_taper()
 test_tie()
 test_mixed()
 test_filtered()
+test_strand_counts()
+test_render_density()
+test_pictures()
 test_full_report()
 test_section_roots()
 test_open_edge()
 test_split_skin()
+test_panel()
 print("Render-density checks passed")

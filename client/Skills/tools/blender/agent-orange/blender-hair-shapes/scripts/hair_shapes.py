@@ -49,6 +49,8 @@ Check:
   look(cams, out, cap=cap)           the blockout as hair beside each reference: judge this, not the tubes
   coverage(cap, hair)                bare scalp: its share, each patch and where; the cap coloured red there
   report(hair_objects, surface)      guide and strand counts, root gaps, roots-first, length range
+  strand_counts(hair_objects)        the strands each object renders (guides x children), without evaluating them
+  render_density(hair_objects)       a with-block for a viewport picture with all the children, under max_strands
 Hand it over:
   bake_guides(hair, head)            guides as real curves to comb; children, clumps and frizz stay live
   bake(hair, head)                   plain brushable strands; the source is kept, hidden
@@ -4109,7 +4111,9 @@ def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None, *, r
     `avoid` (horns...), by more than 0.5 mm (must be 0: no hair through the model). With `cap`,
     `off_cap`: strands whose root is more than 1 mm off the hair cap (must be 0: hair grows only
     from the cap). Check direction against each object's own section, using `shapes` as a fallback
-    for hair without a live source. By default, sample the viewport hair. With render_density=True,
+    for hair without a live source. By default, sample the viewport hair: the counts are then of the
+    viewport share of the children, not of what renders (strand_counts() gives that, without
+    evaluating the children). With render_density=True,
     check every strand at render density, one object at a time, then restore its preview settings."""
     dg = bpy.context.evaluated_depsgraph_get()
     bvh = mi = cap_bvh = cap_mi = None
@@ -4348,8 +4352,13 @@ def look(cams, out, collection=SHAPES, hair_objects=None, cap=None, head=None, c
     - Renders them from each ref_camera() camera in `cams` beside its reference picture: writes
       out/look_<camera>.png (reference | hair).
     - Runs coverage() on `cap`, if given, and adds it to the result.
+    The pictures are renders (Workbench), not viewport drawings: hair shows every child, whatever its
+    viewport share, and so does all other hair that renders. It prints how many strands the pictured
+    hair has (strand_counts()); on a small machine look at that number first, and hide from renders
+    what the picture doesn't need.
     The temporary hair is removed again, and the tubes' preview is left as it was.
-    Returns {"pictures": {camera: path}, "coverage": ...}."""
+    Returns {"pictures": {camera: path}, "coverage": ..., "strands": the pictured hair's strands,
+    None where they can't be counted without evaluating}."""
     os.makedirs(out, exist_ok=True)
     shown = _tubes_on(collection)
     tmp = None
@@ -4363,6 +4372,11 @@ def look(cams, out, collection=SHAPES, hair_objects=None, cap=None, head=None, c
         objs = _expand(hair_objects)
     pics = {}
     try:
+        count = strand_counts(objs, quiet=True)
+        strands = None if count["uncounted"] else count["strands"]
+        print("LOOK: renders, so every child shows whatever the viewport share: " +
+              (f"{strands:,} strands" if strands is not None else
+               f"strands not counted ({', '.join(count['uncounted'])}: strand_counts() says why)"))
         for cam in (cams if isinstance(cams, (list, tuple)) else [cams]):
             cam = _ob(cam)
             res = tuple(cam["hs_res"]) if "hs_res" in cam else (900, 900)
@@ -4386,7 +4400,7 @@ def look(cams, out, collection=SHAPES, hair_objects=None, cap=None, head=None, c
         if shown:
             preview(collection, on=True)
     print("LOOK: " + ", ".join(pics.values()))
-    return {"pictures": pics, "coverage": cov}
+    return {"pictures": pics, "coverage": cov, "strands": strands}
 
 
 def _ob(x):
@@ -4518,10 +4532,9 @@ def follow(curves, surface=None):
     if surf is None or "surface_uv_coordinate" not in ob.data.attributes:
         raise ValueError(f"attach({ob.name}, head) first")
     surf.add_rest_position_attribute = True
-    name = "AO Follow Surface"
-    ng = bpy.data.node_groups.get(name)
+    ng = bpy.data.node_groups.get(FOLLOW)
     if ng is None:
-        ng = bpy.data.node_groups.new(name, "GeometryNodeTree")
+        ng = bpy.data.node_groups.new(FOLLOW, "GeometryNodeTree")
         ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
         ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
         gi, go = ng.nodes.new("NodeGroupInput"), ng.nodes.new("NodeGroupOutput")
@@ -4589,34 +4602,235 @@ def _render_strands(ob):
         return len(ob.evaluated_get(dg).data.curves)
 
 
-def _layer_guide_counts(live):
-    """Count guides together for ordinary Strand Layers stacks. Never infer a count after a filter."""
-    preserve = {CLUMP_MAP, VOLUME, THIN, FADE, ROOT_TAPER, KEEP_OUT, "Clump Hair Curves", "Trim Hair Curves",
-                "Frizz Hair Curves", "Hair Curves Noise", "Curl Hair Curves", "Set Hair Curve Profile"}
-    hidden, fast = [], []
+# render_density() shows no more strands at once than this unless told to. Seen on one head of hair (hair15, 63
+# sections, about 1,000,000 strands) with a 4 GB graphics card and 16 GB of RAM: 64,000 to 77,000 strands at full
+# density drew in about 20 s a view. About 400,000 at once took Blender to 8.4 GB and crashed the graphics driver.
+# A background Cycles render of the whole head passed 6.3 GB while still evaluating and was stopped. Nothing between
+# 77,000 and 400,000 was measured: 100,000 is a round number near the end that worked.
+RENDER_DENSITY_STRANDS = 100000
+# Modifiers that give back a strand for every strand they get, and those that only take strands away.
+FOLLOW = "AO Follow Surface"
+KEEPS_COUNT = (CLUMP_MAP, VOLUME, THIN, FADE, ROOT_TAPER, KEEP_OUT, FOLLOW, "Clump Hair Curves", "Trim Hair Curves",
+               "Frizz Hair Curves", "Hair Curves Noise", "Curl Hair Curves", "Set Hair Curve Profile")
+REMOVES_STRANDS = (KEEP, CLEAR_OF)
+
+
+def _shown_per_guide(inputs, share):
+    """Strands per guide a child generator shows in the viewport at `share`, as its nodes round it (in single
+    precision): Strand Layers shows every first-layer copy with round(Layer 2 x share) copies each, one at least,
+    and Duplicate shows the guide with floor(Amount x share) children."""
+    share = np.float32(share)
+    if "amount" in inputs:
+        return 1 + int(np.floor(np.float32(inputs["amount"].value) * share))
+    second = int(np.floor(np.float32(inputs["second"].value) * share + np.float32(0.5)))
+    return inputs["first"].value * max(second, 1)
+
+
+def _stand_in_counts(obs, guides=True):
+    """The curves each object evaluates to, read off a stand-in: a copy that shares its data, linked to the scene
+    for the count and removed again. With `guides`, only its first modifier that renders runs (Shapes to Hair: the
+    guides); otherwise every modifier that renders, with all the children. The object itself is not touched, so
+    it keeps every visibility flag and setting, and hair that is disabled in viewports, or in a collection left
+    out of the view layer, is counted too (evaluated in place it has no strands)."""
+    temps = {}
     try:
-        for ob, inputs in live.items():
-            if "second" not in inputs:
-                continue
-            stack = [m for m in ob.modifiers if m.show_render]
-            if not stack or stack[0].name != "Shapes to Hair" or not stack[0].show_viewport:
-                continue
-            if len(stack) < 2 or stack[1] != next(_children(ob))[0]:
-                continue
-            if any(m.type != "NODES" or not m.node_group or m.node_group.name not in preserve for m in stack[2:]):
-                continue
-            fast.append(ob)
-            for md in ob.modifiers:
-                if md != stack[0] and md.show_viewport:
-                    hidden.append(md)
-                    md.show_viewport = False
-        if not fast:
-            return {}
+        for ob in obs:
+            t = ob.copy()
+            first = True
+            for md in list(t.modifiers):
+                if not md.show_render or (guides and not first):
+                    t.modifiers.remove(md)
+                    continue
+                md.show_viewport, first = True, False
+            if not guides:
+                for _md, inputs in _children(t):
+                    inputs["viewport"].value = 1.0
+            t.hide_viewport = False
+            bpy.context.scene.collection.objects.link(t)
+            temps[ob] = t
         dg = bpy.context.evaluated_depsgraph_get()
-        return {ob: len(ob.evaluated_get(dg).data.curves) for ob in fast}
+        return {ob: len(t.evaluated_get(dg).data.curves) for ob, t in temps.items()}
     finally:
-        for md in hidden:
-            md.show_viewport = True
+        for t in temps.values():
+            bpy.data.objects.remove(t)
+
+
+def _count_plan(ob):
+    """How an object's strands can be counted, from its modifiers that render. None: plain curves with no modifier
+    (a bake). Else a dict: core (Shapes to Hair comes first and makes the guides, so they are counted on a stand-in;
+    without it the guides are the object's own curves: bake_guides(), flyaways, imported curves), inputs (its child
+    generator's sockets, {} without one, None with more than one), why ('' when the count is guides x children,
+    else what stands in the way) and bound (guides x children is still the most it can be)."""
+    stack = [m for m in ob.modifiers if m.show_render]
+    if not stack:
+        return None
+    group = lambda m: m.node_group.name if m.type == "NODES" and m.node_group else ""
+    among = lambda m, names: bool(group(m)) and any(group(m).startswith(n) for n in names)
+    core = group(stack[0]).startswith(CORE)
+    makers = list(_children(ob))
+    if len(makers) > 1:
+        return dict(core=core, inputs=None, why="it has more than one child generator", bound=False)
+    rest = [m for m in (stack[1:] if core else stack) if not makers or m != makers[0][0]]
+    plan = dict(core=core, inputs=makers[0][1] if makers else {}, why="", bound=True)
+    other = [m.name for m in rest if not among(m, KEEPS_COUNT + REMOVES_STRANDS)]
+    removes = [m.name for m in rest if among(m, REMOVES_STRANDS)]
+    if other:
+        plan.update(why=f"{', '.join(other)} can change the strand count", bound=False)
+    elif removes:
+        plan["why"] = f"{', '.join(removes)} removes strands"
+    return plan
+
+
+def strand_counts(objects, evaluate=False, quiet=False):
+    """How many strands hair renders, without evaluating its children: each object's guides (its Shapes to Hair
+    alone, read off a stand-in copy) times the children per guide its Strand Layers (Layer 1 x Layer 2) or
+    Duplicate (1 + Amount) makes. Viewport pictures show only the viewport share of the children, so count here
+    before judging how thick hair is, and before showing or rendering it at full density.
+    objects: hair objects, their names, or collections of them (objects that are not curves are skipped). Hair
+    that is disabled in viewports or hidden is counted too, and every visibility flag and setting stays as it is.
+    An object that is disabled in renders is counted like any other: leave it out if it won't render.
+    Hair without Shapes to Hair first (a bake_guides() copy, flyaways, a bake that follows its surface) has its own
+    curves as guides, with the children per guide on top; plain curves count their curves.
+    A stack that can change the count can't be counted this way: Keep Share and Clear Of remove strands (then
+    `at_most` is guides x children), and a modifier this add-on doesn't know may do anything. Such an object gets
+    strands None and `why`, and is left out of the total. evaluate=True counts those the slow way: all their
+    children at render density, one object at a time (as report(render_density=True) evaluates them), again on a
+    stand-in.
+    Prints a table, biggest first, unless quiet. Returns {"strands": the total, "shown": what viewports show of
+    it at the shares set now, "objects": {name: {"guides", "per_guide", "strands", "share" (the viewport share
+    now, None without children), "shown" (the strands a viewport shows at that share where the object is
+    visible; None where the strands were not counted from guides), and "why" and "at_most" where it could not be
+    counted from guides}}, "uncounted": [names]}."""
+    obs = [ob for ob in dict.fromkeys(_expand(objects)) if ob.type == "CURVES"]
+    plans = {ob: _count_plan(ob) for ob in obs}
+    guides = _stand_in_counts([ob for ob in obs if plans[ob] is not None and plans[ob]["core"]])
+    guides.update({ob: len(ob.data.curves) for ob in obs if plans[ob] is not None and not plans[ob]["core"]})
+    out = {}
+    for ob in obs:
+        plan = plans[ob]
+        if plan is None:                                            # plain curves
+            n = len(ob.data.curves)
+            out[ob.name] = {"guides": None, "per_guide": None, "strands": n, "share": None, "shown": n}
+            continue
+        info = {"guides": guides.get(ob), "per_guide": None, "strands": None, "share": None, "shown": None}
+        inputs = plan["inputs"]
+        if ob in guides and inputs is not None:
+            maker = next((md for md, _i in _children(ob)), None)
+            per = (inputs["first"].value * inputs["second"].value if "second" in inputs
+                   else 1 + inputs["amount"].value if inputs else 1)
+            info["per_guide"] = per
+            if inputs:
+                info["share"] = round(inputs["viewport"].value, 4)
+            if not plan["why"]:
+                now = _shown_per_guide(inputs, inputs["viewport"].value) if maker and maker.show_viewport else 1
+                info.update(strands=guides[ob] * per, shown=guides[ob] * now)
+            elif plan["bound"]:
+                info["at_most"] = guides[ob] * per
+        if plan["why"]:
+            info["why"] = plan["why"]
+            if evaluate:
+                info["strands"] = _stand_in_counts([ob], guides=False)[ob]
+        out[ob.name] = info
+    uncounted = [name for name, info in out.items() if info["strands"] is None]
+    total = sum(info["strands"] or 0 for info in out.values())
+    shown = sum(info["shown"] or 0 for info in out.values())
+    if not quiet:
+        print("STRAND COUNTS at render density (shown: what a viewport shows of them at the share set now)")
+        print(f"  {'strands':>10} {'guides':>7} {'x':>5} {'shown':>9} {'share':>6}  object")
+        cell = lambda v, spec: format(v, spec) if v is not None else "-"
+        for name, info in sorted(out.items(), key=lambda kv: -(kv[1]["strands"] or kv[1].get("at_most") or 0)):
+            note = ""
+            if "why" in info:
+                most = f", at most {info['at_most']:,}" if "at_most" in info else ""
+                note = (f"  (evaluated: {info['why']})" if info["strands"] is not None
+                        else f"  (not counted: {info['why']}{most}; evaluate=True counts it)")
+            print(f"  {cell(info['strands'], ','):>10} {cell(info['guides'], ','):>7} {cell(info['per_guide'], ','):>5} "
+                  f"{cell(info['shown'], ','):>9} {cell(info['share'], '.3f'):>6}  {name}{note}")
+        print(f"  {total:,} strands in {len(out) - len(uncounted)} object(s)" +
+              (f", {len(uncounted)} not counted" if uncounted else "") +
+              f"; viewports show {shown:,} of them where the hair is visible")
+    return {"strands": total, "shown": shown, "objects": out, "uncounted": uncounted}
+
+
+@contextmanager
+def render_density(objects, max_strands=RENDER_DENSITY_STRANDS):
+    """For a viewport picture at render density: within the block the given hair shows the modifiers that render,
+    and its children at viewport share 1, not the working share (0.1 by default). Afterwards every share and
+    modifier is as it was, also when the block fails.
+        with hs.render_density(section_objects) as shown:
+            ...take the picture; shown["share"] is the share it shows...
+    max_strands guards the machine: when the hair would show more strands than that, the share is lowered for the
+    block to the highest one that fits (one share for all the objects), so the picture is NOT full density then.
+    The share used is printed and returned: {"share", "strands" (shown in the block), "render_strands" (at share
+    1), "full" (True when the share is 1)}. Raise max_strands, or pass fewer objects, for full density; None is no
+    guard (the two counts are then None where an object can't be counted). The default is RENDER_DENSITY_STRANDS:
+    on a 4 GB card about 400,000 strands at once crashed Blender.
+    A share cannot go under one strand per guide (per first-layer copy with Strand Layers): if even that is over
+    max_strands, or an object's strands can't be counted (strand_counts() says why), it raises ValueError and
+    changes nothing. Hair with Keep Share or Clear Of is counted as if they removed nothing.
+    Strands are counted with strand_counts(), not evaluated, and only those of the objects given, hidden or not:
+    other hair in view keeps its own share. Objects stay hidden or shown as they are: show the ones you want in
+    the picture, and only those. Renders (F12, compare(), look(), sections()) show every child whatever the
+    share, so this is for viewport pictures only."""
+    obs = [ob for ob in dict.fromkeys(_expand(objects)) if ob.type == "CURVES"]
+    counts = strand_counts(obs, quiet=True)["objects"]
+    live = {ob: next(_children(ob))[1] for ob in obs if counts[ob.name]["share"] is not None}
+    unknown = [ob.name for ob in obs if counts[ob.name]["strands"] is None and "at_most" not in counts[ob.name]]
+
+    def shown(share):
+        if unknown:
+            return None
+        fixed = lambda info: info["strands"] if info["strands"] is not None else info["at_most"]
+        return sum(counts[ob.name]["guides"] * _shown_per_guide(live[ob], share) if ob in live
+                   else fixed(counts[ob.name]) for ob in obs)
+
+    share = np.float32(1.0)
+    if max_strands is not None:
+        if unknown:
+            raise ValueError(f"Can't tell how many strands {', '.join(unknown)} would show (strand_counts() says why): "
+                             "leave them out, or pass max_strands=None")
+        if shown(0.0) > max_strands:
+            raise ValueError(f"Even at the lowest share {shown(0.0):,} strands show, over max_strands={max_strands:,}: "
+                             "pass fewer objects, or a higher max_strands")
+        if shown(share) > max_strands:                              # the highest share that fits, in single precision
+            low = np.float32(0.0)
+            while True:
+                mid = np.float32((low + share) / 2)
+                if mid == low or mid == share:
+                    break
+                if shown(mid) > max_strands:
+                    share = mid
+                else:
+                    low = mid
+            share = low
+    info = {"share": float(share), "strands": shown(share), "render_strands": shown(1.0), "full": bool(share == 1.0)}
+    visibility, shares = [], []
+    try:
+        for ob in obs:
+            for md in ob.modifiers:
+                if md.show_viewport != md.show_render:
+                    visibility.append((md, md.show_viewport))
+                    md.show_viewport = md.show_render
+            for _md, inputs in _children(ob):
+                sock = inputs["viewport"]
+                shares.append((sock, sock.value))
+                sock.value = info["share"]
+            ob.update_tag()
+        if unknown:
+            print(f"RENDER DENSITY: share 1, strands not counted ({', '.join(unknown)}: strand_counts() says why)")
+        elif info["full"]:
+            print(f"RENDER DENSITY: share 1, all {info['strands']:,} strands of {len(obs)} object(s)")
+        else:
+            print(f"RENDER DENSITY: share {info['share']:.3f}, NOT full density: {info['strands']:,} of "
+                  f"{info['render_strands']:,} strands of {len(obs)} object(s) (max_strands {max_strands:,})")
+        yield info
+    finally:
+        for sock, value in shares:
+            sock.value = value
+        for md, show in visibility:
+            md.show_viewport = show
+        for ob in obs:
+            ob.update_tag()
 
 
 def _reduce_children(inputs, ratio):
@@ -4639,17 +4853,20 @@ def game_budget(objects, strands=GAME_STRANDS, widen=True):
     strands, keeping their proportions. With `widen`, each strand gets wider by the square root of
     the cut (at most 2x) so the hair keeps its cover. Edit, bake and export as before. Measure the
     result with compare() (solid and detail) against the full hair: fewer strands, if too few, read
-    as see-through or stringy. Returns (strands before, after)."""
+    as see-through or stringy. Returns (strands before, after).
+    The strands are counted with strand_counts(): from the guides and the children per guide, also for hair that
+    is disabled in viewports (1.2.110; before, that counted as nothing), and at render density on a stand-in copy
+    where Keep Share, Clear Of or a custom modifier can change the count.
+    The cut is proportional: a section with ten times the strands of another still has ten times as many
+    afterwards. Look at strand_counts() first and balance the sections, by their guides or their Layer counts."""
     obs = [_ob(o) for o in (objects if isinstance(objects, (list, tuple)) else [objects])]
     live = {ob: inputs for ob in obs for _md, inputs in _children(ob)}
-    guides = _layer_guide_counts(live)
 
-    def count(ob):
-        if ob in guides:
-            return guides[ob] * live[ob]["first"].value * live[ob]["second"].value
-        return _render_strands(ob)
+    def count(some):
+        got = strand_counts(some, evaluate=True, quiet=True)["objects"]
+        return {ob: got[ob.name]["strands"] if ob.name in got else 0 for ob in some}
 
-    counts = {ob: count(ob) for ob in obs}
+    counts = count(obs)
     before = sum(counts.values())
     fixed = sum(n for ob, n in counts.items() if ob not in live)
     ratio = min(1.0, max(0, strands - fixed) / max(1, before - fixed))
@@ -4667,7 +4884,7 @@ def game_budget(objects, strands=GAME_STRANDS, widen=True):
                     sock.value = min(base * 2, sock.value / kept ** 0.5)
         ob.update_tag()
     bpy.context.view_layer.update()
-    after = before if ratio == 1 else fixed + sum(count(o) for o in live)
+    after = before if ratio == 1 else fixed + sum(count(list(live)).values())
     print(f"GAME BUDGET {before} -> {after} strands (target {strands})")
     return before, after
 
