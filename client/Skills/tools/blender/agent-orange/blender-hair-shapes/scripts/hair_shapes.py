@@ -1826,7 +1826,7 @@ def _curves_object(name, parent=None):
 
 
 KEEP_OUT = "AO Keep Out Of Head"
-KEEP_OUT_VERSION = 4
+KEEP_OUT_VERSION = 5
 RIM_DISTANCE = 0.002
 UNDER_SKIN = 0.0005                                                 # report(): a point further under the skin than this may count as inside (the modifier's Margin)
 OVER_SKIN = 0.0001                                                  # a point on the skin, or within that of it, is taken to stand this far over it when the next one goes under
@@ -1839,7 +1839,11 @@ def keep_out_group():
     A point counts as inside only when it's within Reach of the surface and mostly under it, along
     the normal. Hair hanging past a bust's open rim, or far off to the side of a horn, sits beside
     the nearest surface, not under it, and is left alone. Exclude hits on the cut edge itself even
-    where the surface faces away and its normal points straight through the overhanging hair."""
+    where the surface faces away and its normal points straight through the overhanging hair.
+    From group version 5, on a mesh that has an open edge, a point deeper under the surface than Margin
+    must also have got there through it (went_in() below): hair that passes an open edge and hangs on the
+    inner side of the faces there has not, wherever its nearest point of the mesh lies, and stays where
+    it is. report() counts by the same rule (_strand_depth)."""
     ng = bpy.data.node_groups.get(KEEP_OUT)
     if ng is not None and ng.get("hs_version", 1) >= KEEP_OUT_VERSION:
         return ng
@@ -1923,17 +1927,124 @@ def keep_out_group():
         L.new(sc.outputs["Vector"], add.inputs[1])
         return add.outputs["Vector"]
 
+    def logic(operation, a, b=None):
+        node = N.new("FunctionNodeBooleanMath")
+        node.operation = operation
+        L.new(a, node.inputs[0])
+        if b is not None:
+            L.new(b, node.inputs[1])
+        return node.outputs[0]
+
+    def went_in(solid, pos, nor, height, inner):
+        """True where a point is no deeper under the surface than Margin, or got deeper through the surface.
+        Each straight step of a strand, from one point to the next, is looked at for the last face it goes through:
+        through a face's front the strand comes in, through its back it goes out. A deep point is under the skin when
+        the strand has come in more often than it has gone out, or when it came in through the last face it met (it
+        may have got behind the mesh round an open edge before, and gone out through the skin). A root deeper than
+        Margin, and not by an open edge (`inner`), counts as having come in. The step to the first deep point after
+        one that is not deep is taken from at least OVER_SKIN over that point's nearest face, so that a point lying in
+        the skin, or just under it, still has the skin to go through. Hair that gets behind the faces round an open
+        edge goes through no face: it is beside the mesh, however far behind the faces at the edge. One ray a point,
+        back along the step: the first face it meets is the last one the strand came through."""
+        low = N.new("ShaderNodeMath")
+        low.operation = "MULTIPLY"
+        L.new(gi.outputs["Margin"], low.inputs[0])
+        low.inputs[1].default_value = -1.0
+        deep = N.new("FunctionNodeCompare")
+        deep.data_type, deep.operation = "FLOAT", "LESS_THAN"
+        L.new(height, deep.inputs["A"])
+        L.new(low.outputs[0], deep.inputs["B"])
+        before = N.new("GeometryNodeOffsetPointInCurve")
+        before.inputs["Offset"].default_value = -1
+        follows = before.outputs["Is Valid Offset"]                 # (not the root)
+
+        def last(value, data_type):
+            """`value` at the point before this one on its strand"""
+            at = N.new("GeometryNodeFieldAtIndex")
+            at.domain, at.data_type = "POINT", data_type
+            L.new(value, at.inputs["Value"])
+            L.new(before.outputs["Point Index"], at.inputs["Index"])
+            return at.outputs["Value"]
+
+        def number(value):
+            node = N.new("GeometryNodeAccumulateField")
+            node.data_type, node.domain = "INT", "POINT"
+            L.new(value, node.inputs["Value"])
+            return node
+
+        rise = N.new("ShaderNodeMath")
+        rise.operation = "SUBTRACT"
+        rise.inputs[0].default_value = OVER_SKIN
+        L.new(height, rise.inputs[1])
+        lift = N.new("ShaderNodeMath")
+        lift.operation = "MAXIMUM"
+        L.new(rise.outputs[0], lift.inputs[0])
+        lift.inputs[1].default_value = 0.0
+        up = N.new("ShaderNodeVectorMath")
+        up.operation = "SCALE"
+        L.new(nor, up.inputs[0])
+        L.new(lift.outputs[0], up.inputs["Scale"])
+        over = N.new("ShaderNodeVectorMath")
+        over.operation = "ADD"
+        L.new(pos, over.inputs[0])
+        L.new(up.outputs["Vector"], over.inputs[1])
+        start = N.new("GeometryNodeSwitch")                         # where the step to this point is taken from
+        start.input_type = "VECTOR"
+        L.new(logic("NIMPLY", deep.outputs[0], last(deep.outputs[0], "BOOLEAN")), start.inputs["Switch"])
+        L.new(last(pos, "FLOAT_VECTOR"), start.inputs["False"])
+        L.new(last(over.outputs["Vector"], "FLOAT_VECTOR"), start.inputs["True"])
+        back = N.new("ShaderNodeVectorMath")
+        back.operation = "SUBTRACT"
+        L.new(start.outputs[0], back.inputs[0])
+        L.new(pos, back.inputs[1])
+        far = N.new("ShaderNodeVectorMath")
+        far.operation = "LENGTH"
+        L.new(back.outputs["Vector"], far.inputs[0])
+        way = N.new("ShaderNodeVectorMath")
+        way.operation = "NORMALIZE"
+        L.new(back.outputs["Vector"], way.inputs[0])
+        ray = N.new("GeometryNodeRaycast")
+        L.new(solid, ray.inputs["Target Geometry"])
+        L.new(pos, ray.inputs["Source Position"])
+        L.new(way.outputs["Vector"], ray.inputs["Ray Direction"])
+        L.new(far.outputs["Value"], ray.inputs["Ray Length"])
+        facing = N.new("ShaderNodeVectorMath")
+        facing.operation = "DOT_PRODUCT"
+        L.new(ray.outputs["Hit Normal"], facing.inputs[0])
+        L.new(back.outputs["Vector"], facing.inputs[1])
+        front = N.new("FunctionNodeCompare")
+        front.data_type, front.operation = "FLOAT", "GREATER_THAN"
+        L.new(facing.outputs["Value"], front.inputs["A"])
+        front.inputs["B"].default_value = 0.0
+        met = logic("AND", follows, ray.outputs["Is Hit"])
+        came_in = logic("OR", logic("AND", met, front.outputs[0]),
+                        logic("AND", logic("NIMPLY", deep.outputs[0], follows), inner))     # (or it begins under the skin)
+        went_out = logic("NIMPLY", met, front.outputs[0])
+        change = N.new("ShaderNodeMath")                            # +1 in, -1 out, 0 where no face was met
+        change.operation = "SUBTRACT"
+        L.new(came_in, change.inputs[0])
+        L.new(went_out, change.inputs[1])
+        of_strand = N.new("GeometryNodeCurveOfPoint")
+        tally = number(change.outputs[0])                           # in less out, along each strand
+        L.new(of_strand.outputs["Curve Index"], tally.inputs["Group ID"])
+        more_in = N.new("FunctionNodeCompare")
+        more_in.data_type, more_in.operation = "INT", "GREATER_THAN"
+        L.new(tally.outputs["Leading"], more_in.inputs["A"])
+        more_in.inputs["B"].default_value = 0
+        # the last face met: the points from one such step to the next are one group, and only its first changes anything
+        since = number(logic("OR", met, logic("NOT", follows)))
+        latest = number(change.outputs[0])
+        L.new(since.outputs["Leading"], latest.inputs["Group ID"])
+        last_in = N.new("FunctionNodeCompare")
+        last_in.data_type, last_in.operation = "INT", "GREATER_THAN"
+        L.new(latest.outputs["Total"], last_in.inputs["A"])
+        last_in.inputs["B"].default_value = 0
+        return logic("OR", logic("NOT", deep.outputs[0]), logic("OR", more_in.outputs[0], last_in.outputs[0]))
+
     def push(geo_in, solid):
         """Points of geo_in inside `solid` (by up to Reach) set back out to Margin over it."""
         near, nor, height, dist = nearest(solid)
-        under = N.new("FunctionNodeCompare")
-        under.data_type, under.operation = "FLOAT", "LESS_THAN"
-        L.new(height, under.inputs["A"])
-        L.new(gi.outputs["Margin"], under.inputs["B"])
-        both = N.new("FunctionNodeBooleanMath")
-        both.operation = "AND"
-        L.new(under.outputs[0], both.inputs[0])
-        L.new(under_it(height, dist), both.inputs[1])
+        pos = N.new("GeometryNodeInputPosition").outputs[0]
         # not by an open edge (a bust's cut-off rim, an eye hole, a horn's buried base): there "under
         # the surface" means nothing, and a braid hanging past the rim would be pulled onto it
         en = N.new("GeometryNodeInputMeshEdgeNeighbors")
@@ -1965,13 +2076,41 @@ def keep_out_group():
         inner.operation = "NAND"
         L.new(rim.outputs["Is Valid"], inner.inputs[0])
         L.new(close.outputs[0], inner.inputs[1])
-        sel = N.new("FunctionNodeBooleanMath")
-        sel.operation = "AND"
-        L.new(both.outputs[0], sel.inputs[0])
-        L.new(inner.outputs[0], sel.inputs[1])
+        # What was found for each point is kept on the hair for this pass: went_in() reads it for a point and
+        # for the point before it, in fields of their own, and each would look the nearest face up again.
+        held = N.new("GeometryNodeCaptureAttribute")
+        held.domain = "POINT"
+        L.new(geo_in, held.inputs["Geometry"])
+
+        def keep(socket, kind, name):
+            held.capture_items.new(kind, name)
+            L.new(socket, held.inputs[name])
+            return held.outputs[name]
+
+        near, nor = keep(near, "VECTOR", "Near"), keep(nor, "VECTOR", "Normal")
+        height, dist = keep(height, "FLOAT", "Height"), keep(dist, "FLOAT", "Distance")
+        inner = keep(inner.outputs[0], "BOOLEAN", "Inner")
+        under = N.new("FunctionNodeCompare")
+        under.data_type, under.operation = "FLOAT", "LESS_THAN"
+        L.new(height, under.inputs["A"])
+        L.new(gi.outputs["Margin"], under.inputs["B"])
+        taken = logic("AND", logic("AND", under.outputs[0], under_it(height, dist)), inner)
+        # A mesh with no open edge has nothing to go round: each point by its nearest face, as before, and no rays.
+        open_edges = N.new("GeometryNodeAttributeDomainSize")
+        open_edges.component = "MESH"
+        L.new(edges.outputs["Selection"], open_edges.inputs[0])
+        has_open = N.new("FunctionNodeCompare")
+        has_open.data_type, has_open.operation = "INT", "GREATER_THAN"
+        L.new(open_edges.outputs["Edge Count"], has_open.inputs["A"])
+        has_open.inputs["B"].default_value = 0
+        through = N.new("GeometryNodeSwitch")
+        through.input_type = "BOOLEAN"
+        L.new(has_open.outputs[0], through.inputs["Switch"])
+        through.inputs["False"].default_value = True
+        L.new(went_in(solid, pos, nor, height, inner), through.inputs["True"])
         sp = N.new("GeometryNodeSetPosition")
-        L.new(geo_in, sp.inputs["Geometry"])
-        L.new(sel.outputs[0], sp.inputs["Selection"])
+        L.new(held.outputs["Geometry"], sp.inputs["Geometry"])
+        L.new(logic("AND", taken, through.outputs[0]), sp.inputs["Selection"])
         L.new(lifted(near, nor), sp.inputs["Position"])
         return sp.outputs[0]
 
@@ -4131,8 +4270,8 @@ def _strand_depth(tree, rim, points, near=None):
     edge; `near`: what tree.find_nearest gave for each point after the root, when the caller has it.
     A point further behind its nearest face than UNDER_SKIN is deep. On a mesh with no open edge every deep point
     after the root counts, as before 1.2.122: there is nothing to go round. On a mesh with an open edge a deep point
-    counts when the strand got there through the skin. Each straight
-    step from one point to the next is looked at for the last face it goes through: through a face's front
+    counts when the strand got there through the skin, by Keep Out Of Head's rule (keep_out_group, went_in). Each
+    straight step from one point to the next is looked at for the last face it goes through: through a face's front
     the strand comes in, through its back it goes out. A deep point is under the skin when the strand has come in
     more often than it has gone out, or came in through the last face it met. A deep root that is not by an open edge
     counts as having come in. The step to the first deep point after one that is not deep is taken from OVER_SKIN over

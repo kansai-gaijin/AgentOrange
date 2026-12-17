@@ -155,7 +155,7 @@ Then the rules carry through every step:
     edges themselves. Hair hanging past a cut bust can look fine in a report yet bend sharply
     onto the rim in an older modifier. Inspect it from below. That check lets a point be only
     when its nearest point of the mesh is within 2 mm of the open edge. It was not enough: see
-    the next note.
+    the next two notes.
   - **Hair that passes an open edge is beside the head, not in it: `report`** (1.2.122). A bust
     is cut open under the shoulders, a head at the neck. Past such an edge a point can lie far
     behind the faces at the edge with no skin gone through to get there. Up to 1.2.121 `inside`
@@ -208,6 +208,41 @@ Then the rules carry through every step:
       Only a strand with a point behind its nearest face gets rays, and of its steps only those
       with a face near enough to meet.
     - Not run: the scene itself, the whole hairdo, a render.
+  - **The same for Keep Out Of Head** (1.2.123, group version 5). Up to group version 4 the
+    modifier set a point on the skin when it lay behind its nearest face, within Reach (30 mm)
+    and not within 2 mm of an open edge. A strand end under a bust's cut whose nearest point of
+    the mesh lay further in was thrown up onto the shoulder. On the made-up cone the last two
+    points of the strand were moved 10.4 and 15.4 mm onto the skin. (On hair15 this was not
+    seen: the strand end above was 35.7 mm from the skin, out of Reach.)
+    - From group version 5, on a mesh that has an open edge, a point deeper than Margin is
+      moved only when the strand got there through the skin, by the rule `report` uses, with
+      Margin for the 0.5 mm. Points within Margin of the skin are lifted as before. On a mesh
+      with no open edge nothing changed.
+    - **A file that still has the older group must be updated.** Hair grown before 1.2.123
+      keeps the group it was grown with. Run `hs.update_keep_out(hair_objects)`. It gives the
+      modifiers the new group, keeps their Head, Cap, Avoid, Margin and Reach, and returns how
+      many it changed. The old group stays in the file as "AO Keep Out Of Head (v4)" for
+      modifiers not yet updated. Hair grown from 1.2.123 on gets version 5.
+    - What `report` counts, the modifier moves when the point is within Reach and mostly behind
+      its nearest face. What the modifier leaves because it is past an open edge, `report` does
+      not count. They still differ here:
+      - The modifier reaches 30 mm. `report` counts a deep point at any distance from the skin.
+      - The modifier leaves a point that is off to the side of its nearest face (its distance
+        more than twice its depth). `report` has no such test.
+      - The modifier lifts points within Margin of the skin. `report` does not count them.
+      - `report` does not measure the root. The modifier sets it on the cap.
+      - `report` measures from the flat faces, the modifier along the mesh's shading normals.
+    - Tested on the same made-up meshes: for every strand the modifier moved the points the
+      test's own copy of the rule names and no other, each to 0.5 mm over the skin. A point
+      40 mm deep that went in through the wall is counted by `report` and left by the modifier.
+      `tests/rest.py`: a line that turns in under a cut bust and up into its hollow is left
+      (group version 4 moved its end); a line through the shoulder's skin is moved.
+    - Tried on hair15's head mesh with that strand: only the root is moved. 50,000 copies of
+      it, each within 3 cm of it (1.9 million points): group 4 moved 80,864 points, group 5
+      64,257 and none that 4 did not. It took 7.4 s where group 4 took 6.7 s, and with a mesh
+      in Avoid 16.5 s where group 4 took 16.2 s. (Another Blender was running, and the same
+      group's time changed by a second from run to run.)
+    - Not run: the scene itself, grown hair with its other modifiers, a render.
   - **Check the first few points after the roots along a part** (1.2.104). An imported head
     can have separate rows of vertices at exactly the same positions along a seam. Older
     versions treated both rows as open edges. Strands could dip through the scalp there

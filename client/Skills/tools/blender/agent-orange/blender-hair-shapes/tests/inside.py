@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run with blender -b --factory-startup --python-exit-code 1 -P tests/inside.py.
 
-What report() counts as inside (1.2.122), on made-up meshes.
+What report() counts as inside and what Keep Out Of Head moves (1.2.122, group version 5), on made-up meshes.
 The bust is a bell: a cone closed at its top whose wall flares out at 45 degrees down to an open edge, the way a
 shoulder runs out to where a bust is cut off. Under that cut a point can lie far behind the wall's faces with its
 nearest point of the mesh some millimetres in from the edge, and no skin was gone through to get there. The closed
@@ -18,7 +18,7 @@ from mathutils import Euler, Matrix, Vector
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hair_shapes as hs
-from rest import open_edges
+from rest import behind_skin, keep_out_moves, open_edges
 
 TOP, LOW, WIDE = .3, .1, .2          # the bell: its top, the height of its open edge, the radius there
 SIDES, RINGS = 64, 40
@@ -85,15 +85,23 @@ def below(inward, down):
     return EDGE - SIDE * inward - Vector((0., 0., down))
 
 
-def strand(name, line):
-    """a hair object of one strand"""
+def strand(name, line, head=None):
+    """a hair object of one strand; with `head`, under a Keep Out Of Head modifier"""
     data = bpy.data.hair_curves.new(name)
     data.add_curves([len(line)])
     for p, co in zip(data.points, line):
         p.position = co
     ob = bpy.data.objects.new(name, data)
     bpy.context.scene.collection.objects.link(ob)
+    if head is not None:
+        hs._keep_out(ob, head)
     return ob
+
+
+def kept(ob):
+    """the strand's points as its modifiers leave them"""
+    bpy.context.view_layer.update()
+    return [p.position.copy() for p in ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.points]
 
 
 def measured(body, p):
@@ -131,6 +139,30 @@ def counted(body, name, line, inside, depth=None, avoid=None):
         assert (other["inside"], other["inside_deepest_mm"]) == (said["inside"], said["inside_deepest_mm"]), (name, other)
 
 
+def kept_out(body, edges, name, line, inside, moved=None):
+    """One strand under Keep Out Of Head on `body`: it moves the points keep_out_moves() says and no other (the root
+    aside: it is set on the head anyway), and `moved` of them (a set of indices) when given. Returns what it left."""
+    live = strand(name + " kept", line, body)
+    new = kept(live)
+    told = keep_out_moves(body, edges, line)
+    went = [(a - b).length > 1e-6 for a, b in zip(line, new)]
+    assert went[1:] == told[1:], (name, went, told)
+    if moved is not None:
+        assert {k for k, m in enumerate(went) if m and k} == moved, (name, went)
+    for k, p in enumerate(new):
+        if k and went[k]:                                           # set Margin over the skin
+            assert abs(measured(body, p)[0] - .0005) < 5e-5, (name, k)
+    # report() counts no point the modifier would leave, as long as the strand stays within its Reach
+    if all(measured(body, p)[1] < .03 for p in line):
+        assert inside == any(m and measured(body, p)[0] < -.0005 for m, p in list(zip(told, line))[1:]), name
+    return new
+
+
+def checked(body, edges, name, line, inside, depth=None, moved=None, avoid=None):
+    counted(body, name, line, inside, depth, avoid)
+    return kept_out(body, edges, name, line, inside, moved)
+
+
 def test_open(avoid):
     """The bell: past its open edge nothing is inside; through its wall, or under it from the root, is."""
     body = bell("Bell")
@@ -142,38 +174,45 @@ def test_open(avoid):
     turn = [below(-4 * MM, 3 * MM), below(0., 6 * MM)]              # round the open edge, under it
     end = [below(2 * MM, 5 * MM), wall(3 * MM, -10 * MM), wall(8 * MM, -15 * MM)]
     # The end hangs under the cut, behind the wall's faces: its nearest point of the mesh on the open edge, then
-    # 3 and 8 mm in from it.
+    # 3 and 8 mm in from it. Every point is nearer the mesh than the modifier's Reach.
     for p, (far_in, deep) in zip(end, ((0., 4.95), (3., 10.), (8., 15.))):
-        h, _d, c = measured(body, p)
+        h, d, c = measured(body, p)
         assert p.z < LOW - 4 * MM and abs((c - EDGE).length - far_in * MM) < .05 * MM and abs(h + deep * MM) < .05 * MM
+        assert d < .03
     past = outside + turn + end
     assert as_before(body, edges, past) > 14.9 * MM                 # (1.2.121 counted it, 15 mm deep)
-    counted(body, "Past the cut", past, inside=False, avoid=avoid)
+    assert [behind_skin(body, edges, p) for p in end] == [False, True, True]    # (and group version 4 moved the last two)
+    new = checked(body, edges, "Past the cut", past, inside=False, moved=set(), avoid=avoid)
+    assert all((a - b).length < 1e-6 for a, b in zip(past[1:], new[1:]))
     # On up into the hollow of the bell through its opening: no skin was gone through.
     hollow = past + [wall(.02 * k, -10 * MM) for k in (1, 2, 3)]
     assert measured(body, hollow[-1])[0] < -9.9 * MM and hollow[-1].z > LOW + .03
-    counted(body, "Into the hollow", hollow, inside=False, avoid=avoid)
+    checked(body, edges, "Into the hollow", hollow, inside=False, moved=set(), avoid=avoid)
     # The same strand pushed in through the wall above the cut: from there on it is under the skin, down to its end.
     through = outside[:4] + [wall(.07 - .01 * k, -6 * MM) for k in range(6)] + end
     deep = max(-measured(body, p)[0] for p in through)
     assert abs(deep - 15 * MM) < .05 * MM
-    counted(body, "Through the wall", through, inside=True, depth=deep, avoid=avoid)
+    new = checked(body, edges, "Through the wall", through, inside=True, depth=deep, avoid=avoid,
+                  moved={k for k in range(4, len(through)) if k != len(through) - 3})   # all but the one at the open edge
+    said = hs.report([strand("Kept out", new)], body)["Kept out"]
+    assert not said["inside"], said
     # It dips 2 mm under the wall and comes out again, then hangs past the cut: the dip counts, the end does not.
     dip = outside[:2] + [wall(.10, -2 * MM), wall(.09, -2 * MM)] + outside[3:] + turn + end
-    counted(body, "A dip", dip, inside=True, depth=2 * MM, avoid=avoid)
+    checked(body, edges, "A dip", dip, inside=True, depth=2 * MM, moved={2, 3}, avoid=avoid)
     # A root 3 mm under the wall, the strand under it from there for two points more, then out and past the cut.
     rooted = [wall(.10 - .01 * k, -3 * MM) for k in range(3)] + [wall(.07 - .01 * k, 3 * MM) for k in range(7)] + turn + end
-    counted(body, "Root under", rooted, inside=True, depth=3 * MM, avoid=avoid)
+    checked(body, edges, "Root under", rooted, inside=True, depth=3 * MM, moved={1, 2}, avoid=avoid)
     # A strand that begins under the cut, its root's nearest point of the mesh the open edge: beside the mesh.
     hanging = end + [wall(12 * MM, -20 * MM), wall(16 * MM, -25 * MM)]
     assert as_before(body, edges, hanging) > 24.9 * MM
-    counted(body, "From under the cut", hanging, inside=False, avoid=avoid)
-    # Deep in, 4 cm behind the wall: counted at any depth.
+    checked(body, edges, "From under the cut", hanging, inside=False, moved=set(), avoid=avoid)
+    # Deeper than the modifier's Reach: report() counts it, the modifier moves only what it reaches.
     far = outside[:3] + [wall(.09, -20 * MM), wall(.09, -40 * MM)]
-    counted(body, "Past Reach", far, inside=True, depth=40 * MM, avoid=avoid)
-    # In the skin, within 0.5 mm of it either side: not counted.
+    assert measured(body, far[-1])[1] > .03
+    checked(body, edges, "Past Reach", far, inside=True, depth=40 * MM, moved={3}, avoid=avoid)
+    # In the skin, within Margin of it either side: lifted as before, and not counted.
     skin = outside[:2] + [wall(.10, -.3 * MM), wall(.09, .2 * MM)] + outside[3:]
-    counted(body, "In the skin", skin, inside=False, avoid=avoid)
+    checked(body, edges, "In the skin", skin, inside=False, moved={2, 3}, avoid=avoid)
 
 
 def test_knob():
@@ -189,11 +228,11 @@ def test_knob():
     assert [measured(body, p)[0] < -.0005 for p in line] == [False, True, True, False, True, True]
     deep = as_before(body, edges, line)
     assert abs(deep - .009) < 1e-5 and max(-measured(body, p)[0] for p in line[:3]) < .0085
-    counted(body, "Through the knob", line, inside=True, depth=deep)
+    checked(body, edges, "Through the knob", line, inside=True, depth=deep, moved={1, 2, 4, 5})
     # Round the open edge and up the hollow to the same place: no skin was gone through.
     line = [wall(.03, .003), below(-4 * MM, 3 * MM), below(0., 6 * MM), below(.03, 5 * MM), wall(.06, -.009), wall(.05, -.009)]
     assert as_before(body, edges, line) > .0089
-    counted(body, "Round to the knob", line, inside=False)
+    checked(body, edges, "Round to the knob", line, inside=False, moved=set())
 
 
 def test_closed(matrix, hole=False):
@@ -218,12 +257,14 @@ def test_closed(matrix, hole=False):
     for name, (line, inside) in lines.items():
         deep = as_before(body, edges, line)
         assert (deep > 0.) == inside, (name, deep)
-        counted(body, body.name + " " + name, line, inside=inside, depth=deep)
+        new = checked(body, edges, body.name + " " + name, line, inside=inside, depth=deep)
+        assert [(a - b).length > 1e-6 for a, b in zip(line, new)][1:] == [behind_skin(body, edges, p) for p in line][1:]
 
 
 if __name__ == "__main__":
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete()
+    assert hs.keep_out_group()["hs_version"] == hs.KEEP_OUT_VERSION == 5
     turned = Matrix.Translation((1., .4, .2)) @ Euler((.4, -.7, 1.1)).to_matrix().to_4x4()
     far_off = ball("Far off", Matrix.Translation((3., 0., 0.)))     # a head the strands are nowhere near
     test_open(far_off)

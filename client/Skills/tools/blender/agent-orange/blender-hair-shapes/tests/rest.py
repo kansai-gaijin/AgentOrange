@@ -135,18 +135,58 @@ def test_pile(oc, body):
     assert heights[-1] < .6 * .04 + CLEAR + 1e-3                    # at most the share of how far apart they came down
 
 
-def keep_out_moves(body, edges, p):
-    """Keep Out Of Head's own test (hair_shapes.keep_out_group): would it take p for inside and move it?"""
-    ok, q, n, _i = body.closest_point_on_mesh(body.matrix_world.inverted() @ p)
-    c = body.matrix_world @ q
-    h, d = (p - c).dot(n), (p - c).length
-    if not (h < .0005 and d < .03 and .5 * d + h <= .0005):
-        return False
-    for a, b in edges:                                              # (not near an open edge)
+def by_open_edge(edges, c):
+    """is c, a point of the body, within 2 mm of one of its open edges?"""
+    for a, b in edges:
         t = max(0., min(1., (c - a).dot(b - a) / max((b - a).length_squared, 1e-18)))
         if (c - a - (b - a) * t).length < .002:
-            return False
-    return True
+            return True
+    return False
+
+
+def behind_skin(body, edges, p):
+    """Keep Out Of Head's test of one point alone (hair_shapes.keep_out_group, under_it and the open edge): is p
+    behind the body's nearest face, within the modifier's reach of it and not near an open edge? Up to group version
+    4 that was all of its test, and on a body with no open edge it still is; from 5, on a body with an open edge, a
+    point deeper than Margin must also have gone in through the skin (keep_out_moves)."""
+    ok, q, n, _i = body.closest_point_on_mesh(body.matrix_world.inverted() @ p)
+    c, n = body.matrix_world @ q, body.matrix_world.to_3x3() @ n    # (a body that is moved or turned, not scaled)
+    h, d = (p - c).dot(n), (p - c).length
+    return h < .0005 and d < .03 and .5 * d + h <= .0005 and not by_open_edge(edges, c)
+
+
+def keep_out_moves(body, edges, line):
+    """Keep Out Of Head's own test (hair_shapes.keep_out_group, group version 5): which points of a strand, given
+    root first, would it take for inside and move? One True or False a point.
+    A point is taken when it is behind the skin within reach (behind_skin) and, if the body has an open edge and the
+    point lies deeper than Margin, when the strand got there through the skin (went_in). Each step from one point to
+    the next is looked at for the last face it goes through, with a ray back along it: through the face's front the
+    strand comes in, through its back it goes out. The strand is under the skin when it has come in more often than
+    it has gone out, or came in through the last face it met; a deep root that is not by an open edge counts as
+    having come in. The step to the first deep point after one that is not deep is taken from 0.1 mm over that
+    point's nearest face when it lies lower."""
+    if not edges:
+        return [behind_skin(body, edges, p) for p in line]
+    to_body, turned = body.matrix_world.inverted(), body.matrix_world.to_3x3()
+    near = []
+    for p in line:
+        ok, q, n, _i = body.closest_point_on_mesh(to_body @ p)
+        c, n = body.matrix_world @ q, turned @ n
+        near.append((c, n, (p - c).dot(n)))
+    came_in = near[0][2] < -.0005 and not by_open_edge(edges, near[0][0])
+    moves, tally, latest = [behind_skin(body, edges, line[0]) and (near[0][2] >= -.0005 or came_in)], int(came_in), int(came_in)
+    for k in range(1, len(line)):
+        deep = near[k][2] < -.0005
+        start = line[k - 1]
+        if deep and near[k - 1][2] >= -.0005:
+            start = start + near[k - 1][1] * max(0., .0001 - near[k - 1][2])
+        back = start - line[k]
+        hit, _co, normal, _i = body.ray_cast(to_body @ line[k], to_body.to_3x3() @ back.normalized(), distance=back.length)
+        if hit:
+            latest = 1 if (turned @ normal).dot(back) > 0. else -1
+            tally += latest
+        moves.append(behind_skin(body, edges, line[k]) and (not deep or tally > 0 or latest > 0))
+    return moves
 
 
 def test_cut(oc):
@@ -162,9 +202,11 @@ def test_cut(oc):
     old = down(.215, bottom=1.31)
     old += [old[-1] + Vector((-.01, 0., 0.)) * k for k in range(1, 10)]
     old += [old[-1] + Vector((0., 0., .01)) * k for k in range(1, 9)]
-    assert any(keep_out_moves(body, edges, p) for p in old)         # as drawn its end lies just under the skin
+    assert any(behind_skin(body, edges, p) for p in old)            # as drawn its end lies just under the skin
+    assert not any(keep_out_moves(body, edges, old))                # (it got there past the cut: the modifier leaves it, from group version 5)
+    assert any(keep_out_moves(body, edges, down(.12)))              # (hair that goes in through the shoulder's skin it moves)
     new = oc.rest_on([old], body, CLEAR, 0.)[0]
-    assert not any(keep_out_moves(body, edges, p) for p in new)
+    assert not any(behind_skin(body, edges, p) for p in new)
     hollow = lambda p: p.z > CUT + .001 and sum(((p - SHOULDERS)[k] / RADII[k]) ** 2 for k in range(3)) < 1.
     assert any(hollow(p) for p in old) and not any(hollow(p) for p in new)   # nor into the hollow of the bust
     assert len(new) == len(old) and abs(length(new) / length(old) - 1.) < .02
