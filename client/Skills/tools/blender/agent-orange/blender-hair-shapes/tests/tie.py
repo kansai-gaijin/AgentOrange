@@ -613,6 +613,7 @@ def test_flick(head, tie):
     # A lock with no such piece reports none.
     info, made = traced("Plain", hanging([.2] * 8))
     assert info["tie_turned"] == 0 and info["tie_unsure"] == 0
+    assert info["tie_kinks"] == [] and info["tie_straight"] == []       # (1.2.120: no curve with a kink on its way)
 
 
 def off_line(p, line):
@@ -705,6 +706,144 @@ def test_follow(head, tie):
         assert max(steps) < .012 and min(steps) > 1e-4
 
 
+def bust():
+    """a head with shoulders, cut open under them: the test head's sphere on a cone that widens downwards from
+    the neck (5 cm) to 15 cm, its lower edge open at z = 1.305. Every point below that edge and inside its
+    outline is behind the face at the edge, by that face's normal"""
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=.09, matrix=Matrix.Translation(HEAD_CENTRE))
+    bmesh.ops.create_cone(bm, cap_ends=False, segments=48, radius1=.15, radius2=.05, depth=.12,
+                          matrix=Matrix.Translation((0., 0., 1.365)))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    data = bpy.data.meshes.new("Bust")
+    bm.to_mesh(data)
+    bm.free()
+    ob = bpy.data.objects.new("Bust", data)
+    bpy.context.scene.collection.objects.link(ob)
+    bpy.context.view_layer.update()
+    return ob
+
+
+def turns(line):
+    return [math.degrees((b - a).angle(c - b)) for a, b, c in zip(line, line[1:], line[2:])]
+
+
+def test_open_edge(head, tie):
+    """A way down a lock is not thrown onto the open edge of a bust, comes down to a line that begins under the
+    skin, and a line with no sound way down the lock goes straight (1.2.120)."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    axis = Vector((1., 0., 0.))
+    shoulders = bust()
+    edge = 1.305
+    assert len(oc._open_rim(shoulders)) == 96                       # the cone's two edges
+    off = lambda p: (shoulders.matrix_world @ shoulders.closest_point_on_mesh(p)[1] - p).length
+    # A pigtail that hangs straight down past the shoulder, 8 lines round it from beside the tie to 12 cm below
+    # the cut, and two pieces that begin 3.5 and 5.5 cm below the cut, inside the lock.
+    top = TIE_CENTRE + Vector((.05, 0., 0.))
+    tail = ring(top, (0., 0., -1.), radius=.012, start=.01, end=.34)
+    pieces = [[Vector((.154, .003, 1.27 - .01 * k)) for k in range(10)],
+              [Vector((.163, -.005, 1.25 - .01 * k)) for k in range(8)]]
+    lines = tail + pieces
+    # By the bust's own measure the pieces begin under its skin, 2 cm and more: there is nothing there.
+    assert all(oc._height(shoulders, l[0])[0] < -.02 for l in pieces)
+    assert sorted(oc._tie_guides(lines, TIE_CENTRE, 2 * OPENING)[0]) == [8, 9]
+    report = {}
+    out = oc.through_tie(lines, tie, shoulders, head=shoulders, report=report)
+    assert report == {"kinks": [], "straight": []}, report
+    lift = oc._in_the_way(shoulders, .005)
+    for new, old in zip(out, lines):
+        assert new[-len(old):] == old
+        k = next(i for i, p in enumerate(new) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
+        steps = [(q - p).length for p, q in zip(new[k:], new[k + 1:])]
+        assert max(steps) < .0101 and min(steps) > .001, (min(steps), max(steps))     # no doubled point
+        # Down the lock the curve runs straight down, as its lines do: no step back up, no turn.
+        down = [i for i, p in enumerate(new) if p.z < 1.45]
+        assert all(new[i + 1].z < new[i].z for i in down[:-1])
+        assert max(turns(new[down[0] - 1:])) < 12, max(turns(new[down[0] - 1:]))
+        assert all(lift(p)[1] is None for p in new[k:] if p.z < edge - .006)      # below the cut nothing is lifted
+    for i in (8, 9):                                                # the pieces stay in their lock all the way down
+        way = out[i][:len(out[i]) - len(lines[i])]
+        assert max(math.hypot(p.x - top.x, p.y) for p in way if p.z < 1.45) < .0125
+    # 1.2.116 set every point of such a way that lay below the cut on the rim, 5 mm off it: all in one place.
+    assert not [p for p in out[8] + out[9] if p.z < edge and abs(off(p) - .005) < 1e-4]
+    # Where the shoulder does stand in the way, the way keeps its clearance: 12 mm takes it off the shoulder's
+    # slope, and only there (skin further from the open edge than the clearance; nearer the edge the lift falls off).
+    wide = oc.through_tie(lines, tie, shoulders, head=shoulders, clearance=.012)
+    assert all(a[-len(l):] == l for a, l in zip(wide, lines))
+    rim = [Vector((.15 * math.cos(a), .15 * math.sin(a), edge)) for a in (math.tau * i / 480 for i in range(480))]
+    seen = 0
+    for i in (8, 9):
+        near, far = out[i][:len(out[i]) - len(lines[i])], wide[i][:len(wide[i]) - len(lines[i])]
+        for p in far:
+            foot = shoulders.matrix_world @ shoulders.closest_point_on_mesh(p)[1]
+            if edge + .002 < p.z < 1.4 and min((foot - q).length for q in rim) > .012:
+                assert off(p) > .012 - 3e-4, off(p)
+        seen += sum(off(p) < .011 for p in near if edge + .002 < p.z < 1.4)
+        assert max(turns(far[len(far) // 2:] + lines[i][:2])) < 25
+    assert seen                                                     # (with 5 mm the pieces' ways did pass nearer than that)
+    # A piece that begins under real skin: a lock down the side of the closed head, 6 mm off it, and a piece 4 mm
+    # under the skin beside it from 35 degrees down. Its way keeps 5 mm off the skin and comes down to it over the
+    # last of the way: no step down at its beginning.
+    arc = lambda r, t, y: HEAD_CENTRE + Vector((r * math.cos(math.radians(t)), y, -r * math.sin(math.radians(t))))
+    side = [[arc(.096 + .004 * math.cos(math.tau * i / 6), t, .004 * math.sin(math.tau * i / 6)) for t in range(0, 61, 4)]
+            for i in range(6)]
+    sunk = [arc(.086, t, 0.) for t in range(35, 61, 4)]
+    report = {}
+    out = oc.through_tie(side + [sunk], tie, head, head=head, report=report)
+    assert report == {"kinks": [], "straight": []} and list(oc._tie_guides(side + [sunk], TIE_CENTRE, 2 * OPENING)[0]) == [6]
+    new = out[6]
+    assert new[-len(sunk):] == sunk
+    k = next(i for i, p in enumerate(new) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
+    way = new[k:len(new) - len(sunk) + 1]
+    ran = [0.]
+    for p, q in zip(way, way[1:]):
+        ran.append(ran[-1] + (q - p).length)
+    skin = .09 * math.cos(math.pi / 48) ** 2
+    high = [(p - HEAD_CENTRE).length for p, at in zip(way, ran) if at < ran[-1] - .03]
+    assert min(high) > skin + .005 - 3e-4, min(high)
+    last = [p for p, at in zip(way, ran) if at >= ran[-1] - .03] + sunk[1:3]
+    assert max(turns(last)) < 35, turns(last)                       # (stepped down to, it turned 60 degrees and more)
+    steps = [(q - p).length for p, q in zip(new[k:], new[k + 1:])]
+    assert min(steps) > .001 and max(steps) < .0101
+    # No sound way down the lock: a piece that begins beside the hooked tail of test_follow() and runs straight
+    # out of it, across it. Down the lock it would turn 90 degrees where it begins. It goes straight from the
+    # opening, as before 1.2.116, the report says so, and Leave Out Stubs measures that curve.
+    start, bend = TIE_CENTRE + Vector((.04, 0., -.03)), .12
+
+    def at(angle, across=0., out=0.):
+        a = math.radians(angle)
+        return start + Vector((0., bend, 0.)) + Vector((0., -math.cos(a), -math.sin(a))) * (bend + out) + Vector((across, 0., 0.))
+
+    hook = [[at(t, .012 * math.cos(math.tau * i / 8), .012 * math.sin(math.tau * i / 8)) for t in range(0, 151, 5)]
+            for i in range(8)]
+    across = [at(110, .004 + .01 * k) for k in range(7)]
+    report = {}
+    out = oc.through_tie(hook + [across], tie, head, head=head, report=report)
+    assert list(oc._tie_guides(hook + [across], TIE_CENTRE, 2 * OPENING)[0]) == [8]
+    assert report == {"kinks": [], "straight": [8]}, report
+    new = out[8]
+    k = next(i for i, p in enumerate(new) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
+    length = lambda l: sum((q - p).length for p, q in zip(l, l[1:]))
+    assert new[-len(across):] == across and length(new[k:len(new) - len(across) + 1]) < 1.3 * (across[0] - new[k]).length
+    curve = oc.tie_lengths(hook + [across], tie, head, head)
+    assert all(abs(a - length(b)) < 1e-9 for a, b in zip(curve, out))
+    assert shapes.through_tie(hook + [across], tie, head, report=report) == out and report["straight"] == [8]
+    # What the report looks for: a doubled point, and a turn of more than 60 degrees within a step either side
+    # of a point, further from the opening than five radii of it.
+    line = [Vector((0., 0., -.01 * i)) for i in range(20)]
+    assert not oc._doubled(line, 0, 12, .0025) and oc._sharpest(line, 0, 12, .045) == 0.
+    twin = line[:9] + [line[9] + Vector((0., 0., .0098))] + line[9:]
+    assert oc._doubled(twin, 0, 13, .0025) and not oc._doubled(twin, 0, 8, .0025)
+    jog = line[:10] + [p + Vector((.02, 0., .01)) for p in line[10:]]
+    assert 85 < oc._sharpest(jog, 0, 12, .045) < 95 and oc._sharpest(jog, 0, 12, .12) == 0.
+    assert oc._sharpest(jog, 0, 8, .045) == 0.                      # (past the line's own first point: its own turns)
+    fine = line[:10] + [line[9] + Vector((.002 * (1 - math.cos(a)), 0., -.002 * math.sin(a)))
+                        for a in (math.radians(20 * i) for i in range(1, 10))]
+    fine += [fine[-1] + Vector((0., 0., .01 * i)) for i in range(1, 6)]
+    assert max(turns(fine)) < 25 and oc._sharpest(fine, 0, len(fine) - 2, .045, .01) > 150     # a hairpin in short steps
+    bpy.data.objects.remove(shoulders)
+
+
 if __name__ == "__main__":
     head_object, tie_object = scene()
     test_frame(head_object, tie_object)
@@ -721,4 +860,5 @@ if __name__ == "__main__":
     test_stubs_from_tie(head_object, tie_object)
     test_flick(head_object, tie_object)
     test_follow(head_object, tie_object)
+    test_open_edge(head_object, tie_object)
     print("Tie checks passed")

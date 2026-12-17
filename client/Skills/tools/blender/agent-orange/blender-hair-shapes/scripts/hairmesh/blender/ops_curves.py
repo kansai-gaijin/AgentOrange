@@ -1000,24 +1000,104 @@ def hair_head(context, root):
 
 TIE_CLEAR = 0.005                                                   # how far off the head the way from a tie to its lock stays
 TIE_TAUT = 12                                                       # rounds that draw that way taut over the head
+TIE_SINK = 0.5                                                      # a way comes down to a line that begins nearer the skin than that by this much of its run at most
+TIE_TWIN = 0.25                                                     # two points of a way nearer each other than this share of its step are one point twice
+TIE_KINK = 60.0                                                     # a way that turns more than this many degrees within a step either side of a point has a kink there
+TIE_SAME = 15.0                                                     # a way that turns no more than this many degrees more than its guide turns as its guide does
+TIE_EASED = 5.0                                                     # a way turns out of its tie and into a lock that begins beside it within this many radii of the opening (_way())
 
 
-def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR, tangent=None):
+def _in_the_way(head, clearance=TIE_CLEAR):
+    """lift(x, came=None) -> (point, normal) for a way that keeps `clearance` off mesh object `head`: x itself and
+    None where the head does not stand in the way of x, else the point `clearance` over its skin and the skin's
+    normal there. `came`: a point the way has been at, or goes by, from which x is one move on.
+    The head stands in the way where x lies nearer its skin than `clearance`, on either side of it, or where the
+    straight move from `came` to x goes in through the skin from its front (then the point is set over the skin
+    where it went in). Nothing else counts (1.2.120). The side of the nearest face x lies on says nothing by
+    itself: every point under the open edge of a bust is behind the face at that edge, however far below it, and
+    so is a point far inside the head behind a mouth bag or an eye socket. Lifted for that, the points of a way
+    that ran down past a bust's cut were all set on its rim, in about one spot, 2 to 5 cm from where they belonged
+    (hair15, 1.2.116: a hairpin in the curve). And a point that stands clear of a rim or a ridge of the skin is
+    not within `clearance` of it because it is nearly level with the face there.
+    Past an open edge there is no skin: a point whose nearest skin is the edge itself is left, and within
+    `clearance` of the edge the lift falls off to nothing, so a way that passes the edge has no step in it."""
+    if head is None:
+        return lambda x, came=None: (x, None)
+    m = reference_matrix(head)
+    inv = m.inverted()
+    turn = inv.transposed().to_3x3()
+    back = inv.to_3x3()
+    rim = _open_rim(head)
+    if len(rim):
+        M = np.array(m)
+        rim = rim @ M[:3, :3].T + M[:3, 3]
+        ra, rd = rim[:, 0], rim[:, 1] - rim[:, 0]
+        rdd = np.maximum((rd * rd).sum(1), 1e-18)
+
+    def to_rim(x):
+        """how far world point x lies from the open edge"""
+        x = np.array(x, float)
+        t = np.clip(((x - ra) * rd).sum(1) / rdd, 0.0, 1.0)
+        return float(np.sqrt((((ra + t[:, None] * rd) - x) ** 2).sum(1).min()))
+
+    def enters(a, b):
+        """where the straight move from a to b goes in through the skin from its front, and the normal there"""
+        d = b - a
+        size = d.length
+        if size < 1e-9:
+            return None, None
+        way, done = d / size, 0.0
+        local = (back @ way).normalized()
+        for _ in range(4):                                          # (out through a fold first: look on)
+            ok, c, n, _i = ray_on(head, inv @ (a + way * done), local)
+            if not ok:
+                break
+            c = m @ c
+            done = (c - a).dot(way)
+            if done > size:
+                break
+            n = (turn @ n).normalized()
+            if n.dot(way) < 0:
+                return c, n
+            done += max(1e-6, size * 1e-6)
+        return None, None
+
+    def lift(x, came=None):
+        ok, s, n, _i = nearest_on(head, inv @ x)
+        if not ok:
+            return x, None
+        s, n = m @ s, (turn @ n).normalized()
+        v = x - s
+        if v.dot(n) >= clearance:
+            return x, None
+        if v.length >= clearance:                                   # clear of the nearest skin: is it under skin all the same?
+            if v.dot(n) >= 0 or came is None:
+                return x, None
+            s, n = enters(came, x)
+            if s is None:
+                return x, None
+        share = 1.0
+        if len(rim):
+            edge = to_rim(s)
+            if edge <= 1e-5 + 1e-6 * v.length:                      # (the nearest skin is the open edge: x lies past it)
+                return x, None
+            share = min(1.0, edge / max(clearance, 1e-12))
+        return x.lerp(s + n * clearance, share), n
+
+    return lift
+
+
+def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR, tangent=None, lift=None):
     """the points after p on the way to q, q among them, at most `step` apart: out of p along `a` at first, turning
     for q within twice `leave` (hair comes out of an elastic along its hole, not through its band). A free span
     turns into the first segment of the traced lock as it arrives.
     Where `head` is in the way the points slide over it `clearance` off the skin, and the way is drawn taut, as hair
     lies from a pigtail's elastic down the side of the head to where its lock shows. Each step is lifted from just
-    under the skin, never from deep inside, so a mouth bag or a body below the neck can't catch it. None when no way
+    under the skin, never from deep inside, so a mouth bag or a body below the neck can't catch it, and not from
+    under an open edge, where there is no skin (_in_the_way(), which `lift` can pass ready made). None when no way
     round is found (a hollow that holds the steps): the caller goes straight."""
-    def lift(x):
-        """x, or the point `clearance` over the skin when x lies nearer it (or under it), and the skin's normal there"""
-        if head is None:
-            return x, None
-        s, n = _surface(head, x)
-        if s is None or (x - s).dot(n) >= clearance:
-            return x, None
-        return s + n * clearance, n
+    if lift is None:
+        lift = _in_the_way(head, clearance)
 
     cur, run, pts, held, touched, slow = p, 0.0, [], 0, False, 0
     best, kept, since = (q - p).length, 0, 0
@@ -1038,12 +1118,12 @@ def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR, tangent=None):
         t = min(1.0, run / (2 * leave)) if leave > 1e-9 else 1.0
         way = a.lerp(d.normalized(), t * t * (3 - 2 * t))
         way = way.normalized() if way.length > 1e-9 else d.normalized()
-        nxt, n = lift(cur + way * step)
+        nxt, n = lift(cur + way * step, cur)
         if n is not None:                                           # the head is in the way: along its skin instead
             touched = True
             along = way - n * way.dot(n)
             if along.length > 1e-6:
-                nxt = lift(cur + along.normalized() * step)[0]
+                nxt = lift(cur + along.normalized() * step, cur)[0]
         moved = (nxt - cur).length
         slow = slow + 1 if moved < 0.3 * step else 0
         if slow > 8 or moved < 1e-9:
@@ -1060,7 +1140,7 @@ def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR, tangent=None):
     if touched:
         for _ in range(TIE_TAUT):
             for k in range(max(held, 1), len(pts) - 1):
-                pts[k] = lift(pts[k] * 0.5 + (pts[k - 1] + pts[k + 1]) * 0.25)[0]
+                pts[k] = lift(pts[k] * 0.5 + (pts[k - 1] + pts[k + 1]) * 0.25, pts[k])[0]
     path = [p] + pts
     if not touched and tangent is not None and tangent.length > DUP and leave > DUP:
         # Keep the turn at the cord. Ease only the last few radii of the free approach.
@@ -1081,7 +1161,7 @@ def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR, tangent=None):
             for i in range(1, samples):
                 t = i / samples
                 x = start + chord * t + (chord - handle) * (strength * t * t * (1. - t))
-                if lift(x)[1] is not None:
+                if lift(x, arc[-1] if arc else start)[1] is not None:
                     break
                 arc.append(x)
             else:
@@ -1139,7 +1219,7 @@ def _tie_guides(lines, c, turn):
     return guides, [int(i) for i in order]
 
 
-def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLEAR):
+def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLEAR, report=None):
     """hair that hangs from a tie rooted on the scalp: each root-first line gets a root on `surface` (the hair cap,
     or the head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a
     reference starts where its hair comes out of the elastic, in mid-air, and hair grows only from the cap; a root
@@ -1157,7 +1237,18 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
     line's beginning, shifted. The shift eases from the line's own place in the opening to its own beginning, so
     it leaves the opening as the guide does and arrives running the way the guide runs there. Before, its way was
     one span from the opening to its beginning, through whatever lay between: across the inside of a curved tail,
-    or the air between a tail and its flick. It keeps `clearance` off `head` like any way.
+    or the air between a tail and its flick. It keeps `clearance` off `head` where the head stands in its way
+    (_in_the_way(): skin it comes nearer than that, or goes in through on its way from the guide; 1.2.120), and
+    is otherwise exactly the guide's course and the shift. Towards the line's own beginning a lift falls off, by
+    TIE_SINK of the run left at most: a line that begins nearer the skin than `clearance`, or under it, is come
+    down to over the last of the way, not stepped down to. Points that land nearer each other than TIE_TWIN of
+    the way's step are one point. A way that all the same has a kink its guide has not is not made:
+    the line goes from the opening straight to its beginning, as every line did before 1.2.116, and Leave Out
+    Stubs measures that curve. (A kink: a doubled point, _doubled(), or a turn of more than TIE_KINK degrees that
+    is more than TIE_SAME sharper than the guide's sharpest, _sharpest().)
+    `report`, a dict, gets 'kinks': the lines (indices) whose curve has a doubled point or a sharp turn on its
+    way from the tie to the line's own first point, that point included, and 'straight': the lines that have a
+    guide and went straight for that reason.
     Its root and its place in the opening are its own, measured as for every line, and no other line's way
     changes. The cross-section is still measured where the last line of all begins, so with a piece at the end
     of a lock that is near the lock's tip, where the lines meet, and lines that meet there get roots close
@@ -1211,15 +1302,23 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
         n = max(1, int(math.ceil((q - p).length / step - 1e-6)))
         return [p.lerp(q, i / n) for i in range(1, n + 1)]
 
-    def off_skin(x):
-        """x, or the point `clearance` over the head's skin where x lies nearer it or under it"""
-        if head is None:
-            return x
-        s, n = _surface(head, x)
-        return x if s is None or (x - s).dot(n) >= clearance else s + n * clearance
+    lift = _in_the_way(head, clearance)
+
+    def direct(l, inside, step):
+        """the points from the opening straight to line l's own first point, that point among them, and the
+        smallest step meant on that way"""
+        if (l[0] - inside).length <= DUP:
+            return [], step
+        leave = min(r, 0.5 * (l[0] - inside).length)
+        # A sparse stroke can step past the whole turn or go straight through the band.
+        # Resolve the turn at the scale of the opening. Keep the traced points beyond it.
+        step = min(step, max(0.0005, leave / 3), 0.005)
+        tangent = l[1] - l[0] if len(l) > 1 else None
+        return _way(inside, l[0], a, leave, step, head, clearance, tangent, lift) or span(inside, l[0], step), step
 
     guides, order = _tie_guides(kept, c, 2 * r)                     # (a way turns for its line within twice the opening's radius)
     out, opening = [None] * len(kept), [0] * len(kept)             # opening[i]: which point of out[i] lies in the opening
+    least, kinks, straight = [0.0] * len(kept), [], []             # least[i]: the smallest step meant on line i's way
     for i in order:
         l, e = kept[i], E[i]
         root, _n = _surface(surface, foot + e * scale)
@@ -1230,7 +1329,8 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
         opening[i] = len(new) - 1
         if i in guides:
             j, k, t = guides[i]
-            course = out[j][opening[j]:len(out[j]) - len(kept[j]) + k + 1]
+            mine = len(out[j]) - len(kept[j]) + k + 1               # the guide's points up to where the line begins beside it
+            course = out[j][opening[j]:mine]
             beside = kept[j][k].lerp(kept[j][k + 1], t)
             if (beside - course[-1]).length > DUP:
                 course = course + [beside]
@@ -1238,20 +1338,83 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
             for p, q in zip(course, course[1:]):
                 ran.append(ran[-1] + (q - p).length)
             first, last = inside - course[0], l[0] - beside
-            for x, at in zip(course[1:-1], ran[1:-1]):
+            least[i] = min(step, least[j])
+            twin = TIE_TWIN * least[i]
+            way = []
+            for g, at in zip(course[1:-1], ran[1:-1]):
                 f = at / max(ran[-1], 1e-12)
-                new.append(off_skin(x + first.lerp(last, f * f * (3 - 2 * f))))
-            out[i] = new + l
-            continue
-        if (l[0] - inside).length > DUP:
-            leave = min(r, 0.5 * (l[0] - inside).length)
-            # A sparse stroke can step past the whole turn or go straight through the band.
-            # Resolve the turn at the scale of the opening. Keep the traced points beyond it.
-            step = min(step, max(0.0005, leave / 3), 0.005)
-            tangent = l[1] - l[0] if len(l) > 1 else None
-            new += _way(inside, l[0], a, leave, step, head, clearance, tangent) or span(inside, l[0], step)
-        out[i] = new + l[1:]
+                x = g + first.lerp(last, f * f * (3 - 2 * f))
+                up = lift(x, g)[0] - x
+                far = TIE_SINK * (ran[-1] - at)                     # (the line's own beginning is not lifted: down to it)
+                if up.length > far:
+                    up *= far / up.length
+                x = x + up
+                if (x - (way[-1] if way else inside)).length >= twin:
+                    way.append(x)
+            while way and (way[-1] - l[0]).length < twin:
+                way.pop()
+            made = new + way + l
+            end = len(new) + len(way)
+            sharp = _sharpest(made, opening[i], end, TIE_EASED * r, step)
+            if not _doubled(made, opening[i], end, twin) and (
+                    sharp <= TIE_KINK
+                    or sharp <= _sharpest(out[j], opening[j], mine - 1, TIE_EASED * r, step) + TIE_SAME):
+                out[i] = made
+                continue
+            straight.append(i)                                      # no sound way down the lock: as before 1.2.116
+        way, least[i] = direct(l, inside, step)
+        out[i] = new + way + l[1:]
+    for i, l in enumerate(out):
+        end = len(l) - len(kept[i])
+        if _doubled(l, opening[i], end, TIE_TWIN * least[i]) or _sharpest(l, opening[i], end, TIE_EASED * r) > TIE_KINK:
+            kinks.append(i)
+    if report is not None:
+        report.update(kinks=kinks, straight=sorted(straight))
     return out
+
+
+def _doubled(line, start, end, twin):
+    """whether the way of a curve through a tie has a doubled point (1.2.120): a step shorter than `twin` between
+    its point `start`, the one in the tie's opening, and its point `end`, the traced line's own first point"""
+    return any((q - p).length < twin for p, q in zip(line[start:end], line[start + 1:end + 1]))
+
+
+def _sharpest(line, start, end, turn, window=None):
+    """the sharpest turn, in degrees, on the way of a curve through a tie (1.2.120): `line` is the curve, its point
+    `start` the one in the tie's opening and its point `end` the traced line's own first point. A point's turn is
+    the angle between the way the line runs over `window` before it and over `window` after it: measured over a
+    stretch, a turn spread over a few short steps counts as the one turn it is. `window`: default the middle step
+    of the traced line (2 mm at least). The points looked at lie further along than `turn` and a window from the
+    opening (hair turns out of an elastic and into a lock that begins beside it within that, by design: _way()),
+    up to `end`. The traced line's own turns past its first point are its own and are not looked at. 0.0 when
+    there is no such point."""
+    end = min(end, len(line) - 1)
+    if end <= start:
+        return 0.0
+    at = [0.0]
+    for p, q in zip(line, line[1:]):
+        at.append(at[-1] + (q - p).length)
+    if window is None:
+        own = sorted(at[k + 1] - at[k] for k in range(end, len(line) - 1))
+        window = max(own[len(own) // 2] if own else 0.0, 0.002)
+
+    def point(s, k):
+        """the line's point `s` along it, looking from point k"""
+        while k > 0 and at[k] > s:
+            k -= 1
+        while k < len(line) - 2 and at[k + 1] < s:
+            k += 1
+        return line[k].lerp(line[k + 1], min(1.0, max(0.0, (s - at[k]) / max(at[k + 1] - at[k], 1e-12))))
+
+    worst = 0.0
+    for k in range(start + 1, end + 1):
+        if at[k] - at[start] < turn + window or at[k] + 1e-9 >= at[-1]:
+            continue
+        came = line[k] - point(at[k] - window, k)
+        goes = point(min(at[k] + window, at[-1]), k) - line[k]
+        if came.length > 1e-9 and goes.length > 1e-9:
+            worst = max(worst, math.degrees(came.angle(goes)))
+    return worst
 
 
 def tie_lengths(lines, tie, surface, head=None, clearance=TIE_CLEAR):
@@ -2534,7 +2697,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             self.report({'WARNING'}, 'Root End Tips At needs a mesh in Tips At')
             return {'CANCELLED'}
         made, nwalls, short, stubs, astray, late, merged, spread, turned = [], 0, 0, 0, 0, 0, 0, 0, 0
-        unsure = 0
+        unsure, kinks = 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
             lines = []
             for sp in ob.data.splines:
@@ -2594,7 +2757,9 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 spread += moved
             if tie is not None:
                 try:
-                    lines = through_tie(lines, tie, surface, head=skull)
+                    ways = {}
+                    lines = through_tie(lines, tie, surface, head=skull, report=ways)
+                    kinks += len(ways['kinks'])
                 except ValueError as e:
                     self.report({'WARNING'}, str(e))
                     return {'CANCELLED'}
@@ -2632,6 +2797,9 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         if unsure:
             msg += (f' ({unsure} with both ends about as far from the tie and no line beside '
                     f'{"it" if unsure == 1 else "them"} to tell the root end: check {"it" if unsure == 1 else "them"})')
+        if kinks:
+            msg += (f' ({kinks} with a doubled point or a sharp turn on the way from the tie: '
+                    f'check {"it" if kinks == 1 else "them"})')
         if merged:
             msg += f' ({merged} merged into a neighbour at a shared root)'
         if spread:

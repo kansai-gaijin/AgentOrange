@@ -499,6 +499,20 @@ ornaments):
         alongside. Those go by the distance, as before 1.2.115, the same way as each other where
         they lie together. That is a guess. When it is not 0, call `flow_group` again with the
         faces of the lock those pieces lie on as well, so its long lines are in the same call.
+      - `info["tie_kinks"]` (1.2.120) lists the curves made, as indices into `info["curves"]`,
+        that have a kink on their way from the tie to where their line begins: a doubled point,
+        or a turn of more than 60 degrees within one step either side of a point. `[]` is what a
+        sound lock gives. A curve listed there grows as a squiggle or a spike: look at it, and
+        do not grow the lock before it is mended or left out. Not looked at: the root's way up
+        to the opening, the first five radii of the opening after it (hair turns out of an
+        elastic and into a lock that begins beside it there, by design), and the traced line's
+        own turns after its first point.
+      - `info["tie_straight"]` (1.2.120) lists the curves whose line begins part-way down the
+        lock beside another and still went from the tie straight to its beginning, because the
+        way down the lock would have had a kink. See "A way is kept off the head only where the
+        head is" below.
+      - `S.through_tie(lines, tie, cap, report=)` with a dict fills `report["kinks"]` and
+        `report["straight"]` with indices into its lines.
       - `S.tie_lines(lines, tie, report)` with a dict fills `report["turned"]` and
         `report["unsure"]` with indices into the lines it returns. Give it all the lines of the
         tail in one call. A few lines at a time have nothing beside them to tell.
@@ -506,7 +520,7 @@ ornaments):
         beginning (by more than that quarter). It goes by the distance, tip first. Nothing in
         one line tells that, so trace no piece of a flick alone.
       - Curves to Hair Shapes > Hangs From Tie does the same and names the unsure curves' count
-        in its report.
+        in its report, and since 1.2.120 the count of curves with a kink on the way from the tie.
       - Checked on the traced lines of one hair15 pigtail lock, in background, with a sphere
         standing in for the head. Of its 15 lines one is a 6.6 cm piece along the flick, its
         ends 29.7 and 29.9 cm from the tie, the tip the nearer. Before, it began at the tip.
@@ -768,7 +782,11 @@ ornaments):
       pigtail's lock that shows only below the ear starts a hand's width down the side of the head,
       and the straight way there ran through the skull. The head is the project's, or the one in
       Hair from Shapes > Head. On hair15 all 138 lines of a pigtail found a way round. A lock whose
-      first point lies under the skin is joined straight from as near as the head lets the way come.
+      first point lies under the skin is joined straight from as near as the head lets the way come:
+      that is a step down into the skin. `tie_kinks` (1.2.120) is meant to name such a curve when
+      the step is sharp and further than five radii from the opening; that case was not tested.
+      This holds for a line that begins at the tie. A line that follows a guide is come down to,
+      see below.
     - **A line that begins part-way down its lock** (1.2.116). Its way from the opening used to be
       one span to where it begins, through whatever lay between: across the inside of a curved
       tail, or the air between a tail and its flick. Now it goes down the lock with a line that
@@ -778,7 +796,10 @@ ornaments):
         than the opening's width. The nearest such line is the guide. A guide can follow another
         line itself.
       - The way is the guide's course from the opening, shifted. The shift eases from the line's
-        own place in the opening to its own beginning. It stays 5 mm off the head like any way.
+        own place in the opening to its own beginning. It stays 5 mm off the head where the head
+        stands in its way, and is otherwise exactly the guide's course and the shift (corrected
+        in 1.2.120, next note: 1.2.116 to 1.2.119 also moved points the head was not in the way
+        of).
       - Each line keeps its own root and its own place in the opening, exactly as before. Lines
         that begin together follow nobody and come out as before.
       - Leave Out Stubs with a tie measures these curves, so such a line's length is now the
@@ -797,6 +818,64 @@ ornaments):
         0.5 mm apart, before this version and after. Taking the cross-section where the lines
         from the tie begin was tried and was worse there (33 pairs): its traced lines begin in
         a few shared points beside the tie. Count the roots that coincide before growing.
+    - **A way is kept off the head only where the head is** (1.2.120). 1.2.116 to 1.2.119 lifted a
+      point of a way whenever it lay on the inner side of the nearest face of the head. Under the
+      open edge of a bust every point is on the inner side of the face at the edge, however far
+      below it. So the points of a way down a lock that hangs past the cut were all set on the
+      rim, 5 mm off it, in about one spot, and the curve jumped back to the line's own first point:
+      a hairpin, and two anchors a fraction of a millimetre apart. Grown, a squiggle standing out
+      of the pigtail and a spike under its end. Rebuild every lock made with `tie=` on 1.2.116 to
+      1.2.119 whose hair hangs lower than the head mesh is cut.
+      - The head stands in the way of a point when the point is nearer its skin than the
+        clearance, on either side of the skin, or when the straight move to the point goes in
+        through the skin from its front (from the guide's point for a line that follows a guide,
+        from the step before for a line from the tie). Nothing else is lifted: not a point far
+        inside the head behind a mouth bag or an eye socket, and not a point that is nearly
+        level with a face but stands clear of it (off a rim of an ear).
+      - Past an open edge there is no skin. A point whose nearest skin is the open edge itself is
+        left where it is, and within the clearance of the edge the lift falls off to nothing.
+        So a line that begins below a bust's cut, where the head's own measure says "under the
+        skin", is gone down to as it is: nothing is there. A head mesh with other open edges
+        (open eye sockets, an open neck) is treated the same at each of them. Only a bust's cut
+        was tested. A mouth bag, eye sockets and a full body follow from the same rule and were
+        not run.
+      - A line that follows a guide and begins under real skin, or nearer it than the clearance,
+        is come down to: towards the line's first point the lift falls off, by half the run that
+        is left at most. Its first point and the rest of the line stay where they were traced,
+        under the skin: that part is for `S.rest` or for you.
+      - Points of a way that land nearer each other than a quarter of the way's step are one
+        point.
+      - When the way down the lock still has a kink that its guide does not have (a doubled
+        point, or a turn of more than 60 degrees that is over 15 degrees sharper than the guide's
+        sharpest), it is not made. The line goes from the opening straight to its beginning, as
+        every line did before 1.2.116, Leave Out Stubs measures that shorter curve, and
+        `tie_straight` names it. The usual cause: the line's first segment runs across the lock
+        where it begins.
+      - Tests: a head on shoulders cut open under them, a pigtail of 8 lines that hangs 12 cm
+        below the cut and two pieces that begin 3.5 and 5.5 cm below it. On 1.2.119 the two
+        pieces' curves had steps of 0.01 and 0.03 mm and turns of 90 and 130 degrees. Now no
+        step is under 1 mm, no turn below the tie is over 12 degrees, and with a clearance of
+        12 mm the ways stand 12 mm off the shoulder where it is in the way. A piece 4 mm under
+        the skin of a closed head is come down to without a turn over 35 degrees. A piece that
+        runs across its lock goes straight and is named.
+      - Checked on five hair15 pigtail locks that had the fault, in background Blender, on the
+        real head and cap meshes and the traced lines as recorded from the scene (57 curves).
+        On 1.2.119, per lock: the sharpest turn at an anchor of a way 97, 131, 164, 130 and 123
+        degrees, the shortest step on a way 0.6, 0.2, 0.4, 1.2 and 0.4 mm. On 1.2.120: 53, 61,
+        29, 21 and 35 degrees before the line's own first point and 47, 61, 32, 45 and 57 at
+        it; shortest step 3.1, 3.3, 3.4, 1.3 and 2.9 mm. `tie_kinks` empty for all five; one
+        curve of the fifth lock in `tie_straight`. The 61 degrees are a corner where a line
+        from the tie meets its trace 34 mm from the opening, as since 1.2.105; two lines that
+        follow it have the same corner.
+      - The fifth lock rested on the collision proxy afterwards: on 1.2.119 the sharpest turn at
+        an anchor was 123 degrees (four curves 103 to 104 at a doubled anchor). On 1.2.120 it is
+        81 degrees on one curve and 63 or less on the others. The 81 is at the line's own fifth
+        point, where Rest On Body's push meets the part it laid on the proxy (45 degrees there
+        before the rest): Rest On Body made it, not the way. Not mended here.
+      - Not run: the scene itself, `flow_group` on the sculpt (the traced lines were taken as
+        recorded), growing the hair, any picture. Not mended: the turn where a way that follows
+        a guide meets a line whose first segment runs at an angle to the lock (up to 57 degrees
+        above, under the 60 that goes straight).
     - A closed lock left with two lines gets one wall, a ribbon (1.2.94). Before, it got no wall and
       converted to nothing.
     - **Wide point spacing at a tie** (1.2.96). On long strokes the usual distance between points

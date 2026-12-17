@@ -440,7 +440,7 @@ def tie_lines(lines, tie, report=None):
     return get("blender.ops_curves").tie_lines(lines, tie, report)
 
 
-def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005):
+def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None):
     """Root hair that hangs from a tie on the scalp: each root-first line gets a root on the cap (or the project's
     head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a reference
     starts where it comes out of the elastic, in mid-air, and hair grows only from the cap. The lines keep their
@@ -451,6 +451,15 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005):
     ops_curves._tie_guides): the guide's course from the opening, shifted from the line's own place there to its
     own beginning. Its root and its place in the opening stay its own. The head is the
     project's, or the one in Hair from Shapes' Head field when the project was made with attach_head=False.
+    A way keeps off the head only where the head stands in it (1.2.120, ops_curves._in_the_way): skin it comes
+    nearer than `clearance`, or would go in through. Past a bust's open edge there is no skin, and a line that
+    begins below the cut is gone down to as it is. A line that begins under the skin, or nearer it than
+    `clearance`, is come down to over the last of the way down its lock. Where the way down the lock would have
+    a kink its guide has not, the line goes from the opening straight to its beginning, as before 1.2.116.
+    Pass a dict as `report` to learn of both: report["kinks"] lists the lines (indices) whose curve has a
+    doubled point or a sharp turn on its way from the tie to its own first point (more than 60 degrees within
+    a step either side of a point, further than five radii of the opening from it), report["straight"] the
+    lines that have a line to follow and went straight.
     `tie`: the elastic, its hole along its local Z (hair_shapes.tie() makes one; an Empty's display size is its
     opening). Give the lines in order across for walls, as for curve(). Returns the new lines."""
     if not 0. < fill <= 1.:
@@ -467,7 +476,7 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005):
         cap = head
         if cap is None:
             raise ValueError("Set the project's head, or pass the cap")
-    return oc.through_tie(lines, tie, cap, fill, head=head, clearance=clearance)
+    return oc.through_tie(lines, tie, cap, fill, head=head, clearance=clearance, report=report)
 
 
 def spread_roots(lines, gap, closed=False):
@@ -505,7 +514,11 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     how many lines begin at their further end for that, and tie_unsure how many had no line of a clear direction
     alongside and went by the distance, a guess. Rooted from its tip such a piece runs from the tie straight to
     the lock's tip and back up the flick. Where tie_unsure is not 0, give this call the faces of the lock those
-    pieces lie on as well. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs; 0 off) leaves out lines
+    pieces lie on as well. tie_kinks lists the curves made (indices into the report's curves) that have a
+    doubled point or a sharp turn on their way from the tie to where their line begins (1.2.120,
+    through_tie()): [] is what a sound lock gives, and a curve listed there is one to look at before it is
+    grown. tie_straight lists the curves whose line begins part-way down the lock beside another and yet went
+    from the tie straight to its beginning, because the way down the lock had a kink. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs; 0 off) leaves out lines
     that don't end where the lines beside them end: on a closed lock the walls from such a line to its neighbours
     stretch into a fin, and the strands on them run across the lock (why, with figures: ops_curves.leave_out_stubs).
     A line is judged by where it ends, not by how long it is (1.2.109; ops_curves.judge_ends). It goes as a stub
@@ -669,7 +682,11 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         surface = cap or skull
         if surface is None:
             raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
-        lines = [oc.dedupe(l) for l in oc.through_tie(lines, tie, surface, head=skull)]
+        ways = {}
+        lines = [oc.dedupe(l) for l in oc.through_tie(lines, tie, surface, head=skull, report=ways)]
+        made = [i for run in sheets for i in run]                   # the curves in the order they are made
+        info["tie_kinks"] = [n for n, i in enumerate(made) if i in ways["kinks"]]
+        info["tie_straight"] = [n for n, i in enumerate(made) if i in ways["straight"]]
     make_walls = globals()["walls"]                                 # `walls` here is the argument
     ids, nwalls = [], 0
     with batch():
