@@ -1699,7 +1699,7 @@ Build all of this in one collection, `HairShapes`.
     - One weave cycle per 5 widths of length (`turns` = length / (5 × width)). At 8 widths the plaits
       stretch into a rope; at 2.4 they're small and busy.
     - The braid is then 1.8 × width across, and its plaits stand 0.85 × width off the path each side.
-  - In the panel: **Braid along Curve** (Braids box) braids the active curve, from its first point to its
+  - In the panel: **Braid along Curve** (Braids and Buns box) braids the active curve, from its first point to its
     last, with a tail, as a new section with live strands.
   - Its strands: about 28 guides round each fat strand with 90 children each, clump 0.5, spread 1.2 mm.
     16 guides with clump 0.6 came out stringy, like yarn. Clump 0.3 with a 2 mm spread blurred the
@@ -1763,8 +1763,9 @@ Build all of this in one collection, `HairShapes`.
     the depth, and it keeps its place. The reference's twisted buns: radius 3.6 cm, depth 0.79, lift 2.15 cm.
     Its front and back pictures disagreed by about a centimetre on how far out the buns reach (the reference
     mesh sided with the back): take the middle.
-  - In the panel: **Bun**, then click the middle of the bun in a reference picture that shows it from the
-    side (Click: Its middle). Its centre lands on that line of sight, as far off the scalp as the ball needs.
+  - In the panel: **Braided Bun** (Bun before 1.2.135), then click the middle of the bun in a reference picture
+    that shows it from the side (Click: Its middle). Its centre lands on that line of sight, as far off the scalp
+    as the ball needs.
     Click: Its base instead clicks the scalp where it sits. Stands out: From the scalp, Towards you (for a bun
     the picture shows face-on) or Along the 3D cursor's Z. Both sides adds its mirror image, as its own section.
     From a script it goes to the 3D cursor. Turns 0 means as many as fit.
@@ -1773,6 +1774,49 @@ Build all of this in one collection, `HairShapes`.
     in the section). A drawn section (a Hair Shapes group, listed as "(drawn)") goes as Delete Group does
     (1.2.130): out of the project with its walls, meshes and strands, so it does not come back on the next
     change or after a reload (`tests/project.py`).
+- **Buns from any shape** (1.2.135): a bun as a mesh you model, with the hair running over it from its root opening
+  to its tips. `hs.bun` and the **Bun** button (now **Braided Bun**) stay as they were, with the same output.
+  - By hand: Sections and Hair > Braids and Buns > **Add Bun**, pick a preset, then click the bun's middle in a side
+    picture (or Click: Its base), as for Bun. Presets: **Ball** (today's ball on a short neck), **Funnel** (a narrow
+    neck flaring to a fat cap), **Donut** (a ring standing on the head, cut open where it meets it), **Chignon** (a
+    wide flat disc), **Top knot** (a tall rounded cylinder). Radius, Depth and Lift size them; Both sides adds the
+    mirror image (its Swirl the other way). **Use My Mesh** (select your mesh first) makes your own mesh the bun:
+    it keeps its place, moves into its own section, and the mesh itself is never changed.
+  - Each bun is a lock section (`Bun`, `Bun.001`, ... under the project's collection) holding the shape. Nothing grows
+    until **Grow Hair** in the bun's panel (Sections and Hair > **Bun Shape**, shown while the shape is the active
+    object): that is Convert Section on the bun's section, with its redo panel.
+  - Model it like any mesh, in Edit Mode, and move, turn or scale the object: the hair reads the section live.
+    Scaling the object doesn't thicken the hair.
+  - The root: the open edge whose middle lies nearest the scalp (the Hair cap, else the Head). The tips: where the
+    shape runs out (the top, or a donut's other cut end). The hair follows the mesh's edges ring after ring from the
+    root, so a mesh of rings running round the bun traces cleanly. **Flip** takes the open edge farthest from the
+    scalp instead (a donut or a tube; with one open edge it is greyed out and says why). **Mark Root** (Edit Mode:
+    select edges first) makes those edges the root whatever the rule finds; **Clear Marks** (X) forgets them. While
+    the shape is selected, orange arrows on it run from the root to the tips (Arrows root to tip in the panel).
+  - A mesh modelled closed (a plain UV sphere) gets a hole round its point nearest the scalp: **Opening** is its
+    radius. With **Wrap** (on) rings are first wrapped onto the shape, lined up from the opening to its far side, so
+    a UV sphere lying on its side traces too: with its own edges (Wrap off) 0 of 18 guides reached its far side, with
+    Wrap 32 of 32. Wrap needs a shape that every line from its middle leaves once (a ball, a funnel, a knot).
+  - **Swirl** turns the hair round the bun from the root to the tips (an angle; 30° by default, 0 on a donut):
+    straight hair meeting at one point on top reads as a pom-pom. The shape stays as modelled (under 0.01 mm).
+  - All of it is one Geometry Nodes modifier on the shape, **AO Bun Shape** (Scalp, Flip, Opening, Wrap, Swirl): its
+    settings are kept in the file, Blender's modifier panel shows them too, and the bun works in a file sent to someone
+    without the add-on (its arrows and buttons apart).
+  - From Python: `ob = hs.bun_shape("Bun", "FUNNEL", base, axis, radius=0.03, squash=0.75, lift=0.0085,
+    scalp=cap)` (or `hs.bun_shape("Bun", my_mesh, scalp=cap)`), then `hs.hair("Hair Bun", "Bun", ...)` or Convert
+    Section. `hs.mark_root(ob, edge_indices)` (`[]` clears), `hs.bun_braid.setting(hs.bun_braid.bun_modifier(ob),
+    "Flip", True)`, `hs.bun_braid.root_info(ob)` (open edges, root edges, hops to the tip), `hs.bun_braid.arrows(ob)`.
+  - Tested in background Blender (`tests/bun.py`): every preset traces from its root to its tip (24 guides each, 12
+    on the donut), Flip runs a donut's hair from its other cut end, Mark Root and Clear Marks, a closed ball with the
+    Opening, Swirl, the hair following an Edit Mode change of the shape, and a save and reload.
+  - Cost of one change while editing (background Blender, 4-core laptop CPU): the AO Bun Shape modifier alone about
+    15 ms; with Convert Section's hair at Viewport 0.1 about 210 ms (the children are what costs).
+  - Not yet tried by hand in a window: dragging vertices in Edit Mode with the hair showing, the arrows, and the
+    click placing for Add Bun. To check: Add Bun > Funnel, click a bun's middle in a side picture; Grow Hair; Tab
+    into Edit Mode and drag the cap's vertices (G) with the hair showing; Flip on a Donut; Use My Mesh on a UV
+    sphere (Shift+A) placed at the back of the head.
+  - Not in this version: the gather point and the collar down onto the cap, Rope and Braid coverings on any shape,
+    and Grow Hair as one button for every section.
 - `hs.scalp_ring(cap, centre, radius, lift, start, sweep)` and `hs.scalp_spiral(cap, centre, r0, r1,
   turns, lift)`: paths over the scalp round a centre, with distances measured along the scalp. Use
   them for a braid that wraps a crown, a bun's base or a halo.

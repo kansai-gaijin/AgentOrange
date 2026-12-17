@@ -10,8 +10,9 @@ the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand. It
   Hair Shapes  draw locks on the head (curves, walls, crowns: HairMesh by Riel, a port of Stylized HairMesh
              Creator by catarackta), or on a mesh of the hairstyle (Freehand, Project On Reference), then
              strands on every converted group
-  Braids     a three-strand braid along a drawn curve, or a braided bun where the 3D cursor is, each a section
-             with live strands
+  Braids and Buns  a three-strand braid along a drawn curve, or a braided bun where the 3D cursor is, each a
+             section with live strands; Add Bun: a bun as a shape to model (a preset or your mesh), its hair by
+             Grow Hair in its Bun Shape panel
   Shapes     tubes on or off, stack the sections (the collection's children, the first nearest the scalp)
   Convert    a lock section picked from its menu to live hair, with its settings in the redo panel;
              Cards to Hair: imported hair cards, a section and hair each (a re-import keeps the hair)
@@ -1164,7 +1165,81 @@ class HS_OT_fit_reference(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
 
-class HS_OT_bun(_BraidProps, bpy.types.Operator):
+class _ClickPlace:
+    """A click in a reference picture (or on the scalp) that places a bun: invoke waits for it, then runs execute
+    with eye and look (the click's line of sight) and placed set. Without a 3D view (a script) execute runs at once,
+    at the 3D cursor."""
+    _status = "Bun: click the middle of the bun in a reference picture from the side (or, Click: Its base, the scalp " \
+              "where it sits)   Esc or right-click: cancel"
+
+    def invoke(self, context, event):
+        if context.area is None or context.area.type != "VIEW_3D" or self.placed:
+            return self.execute(context)
+        context.window_manager.modal_handler_add(self)
+        context.workspace.status_text_set(self._status)
+        context.window.cursor_modal_set("CROSSHAIR")
+        return {"RUNNING_MODAL"}
+
+    def _done(self, context):
+        context.workspace.status_text_set(None)
+        context.window.cursor_modal_restore()
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+            self._done(context)
+            return {"CANCELLED"}
+        if event.type != "LEFTMOUSE":
+            return {"PASS_THROUGH"}  # the view still turns and zooms
+        region = _view_region_at(context, event.mouse_x, event.mouse_y)
+        if region is None:  # a click on a panel or elsewhere ends it, and does what it does there
+            self._done(context)
+            return {"CANCELLED", "PASS_THROUGH"}
+        if event.value != "RELEASE":  # the press is kept too, so the tool under it doesn't get half a click
+            return {"RUNNING_MODAL"}
+        from bpy_extras import view3d_utils
+        xy = (event.mouse_x - region.x, event.mouse_y - region.y)
+        self.eye = view3d_utils.region_2d_to_origin_3d(region, region.data, xy)
+        self.look = view3d_utils.region_2d_to_vector_3d(region, region.data, xy)
+        self.placed = True
+        self._done(context)
+        return self.execute(context)
+
+    def _where(self, context, out):
+        """(the scalp object, (base, axis)) for the click (or the 3D cursor), out: the bun's middle off the scalp;
+        (scalp, an error) when it missed."""
+        from mathutils import Vector
+        sc = context.scene
+        on, tree = _scalp_tree(context)
+        cursor_z = sc.cursor.matrix.to_3x3() @ Vector((0.0, 0.0, 1.0))
+        if self.placed:
+            axis = {"VIEW": -Vector(self.look).normalized(), "CURSOR": cursor_z.normalized()}.get(self.axis_from)
+            at = _bun_place(tree, Vector(self.eye), Vector(self.look), self.place == "MIDDLE", out, axis)
+            if at is None:
+                return on, ("That line passes nowhere near the scalp: click the middle of a bun the picture shows from "
+                            "the side" if self.place == "MIDDLE" else f"Click on the scalp ({on.name}), where the bun sits")
+            base, axis = at
+        else:
+            base, nor, _i, _d = tree.find_nearest(sc.cursor.location)
+            if base is None:
+                return on, f"No point on {on.name} near the 3D cursor"
+            axis = cursor_z if self.axis_from == "CURSOR" else nor  # no view to face: from the scalp
+        return on, (base, axis.normalized())
+
+    def _mirror(self, context, base, axis, out):
+        """The mirror image of a bun across the head's middle: (base, axis), its centre mirrored, standing out the
+        same way."""
+        from mathutils import Vector
+        _on, tree = _scalp_tree(context)
+        head = context.scene.hs_surface
+        centre = head.matrix_world @ (sum((Vector(b) for b in head.bound_box), Vector()) / 8)
+        mid = base + axis * out
+        mid.x = 2 * centre.x - mid.x
+        ax = Vector((-axis.x, axis.y, axis.z))
+        q = tree.find_nearest(mid)[0] if self.axis_from == "SCALP" else None
+        return (q, (mid - q).normalized()) if q is not None and (mid - q).length > 1e-4 else (mid - ax * out, ax)
+
+
+class HS_OT_bun(_BraidProps, _ClickPlace, bpy.types.Operator):
     """A bun: click this, then the middle of the bun in a reference picture that shows it from the side (or, with
     Click: Its base, the scalp where it sits). A braid or a twisted rope wound into a ball, rooted on the hair cap under
     it, as a new section with live strands; Both sides adds its mirror image. Comb the hair it gathers to the bun's
@@ -1238,39 +1313,6 @@ class HS_OT_bun(_BraidProps, bpy.types.Operator):
     def poll(cls, context):
         return context.scene.hs_surface is not None
 
-    def invoke(self, context, event):
-        if context.area is None or context.area.type != "VIEW_3D" or self.placed:
-            return self.execute(context)
-        context.window_manager.modal_handler_add(self)
-        context.workspace.status_text_set("Bun: click the middle of the bun in a reference picture from the side (or, "
-                                          "Click: Its base, the scalp where it sits)   Esc or right-click: cancel")
-        context.window.cursor_modal_set("CROSSHAIR")
-        return {"RUNNING_MODAL"}
-
-    def _done(self, context):
-        context.workspace.status_text_set(None)
-        context.window.cursor_modal_restore()
-
-    def modal(self, context, event):
-        if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
-            self._done(context)
-            return {"CANCELLED"}
-        if event.type != "LEFTMOUSE":
-            return {"PASS_THROUGH"}  # the view still turns and zooms
-        region = _view_region_at(context, event.mouse_x, event.mouse_y)
-        if region is None:  # a click on a panel or elsewhere ends it, and does what it does there
-            self._done(context)
-            return {"CANCELLED", "PASS_THROUGH"}
-        if event.value != "RELEASE":  # the press is kept too, so the tool under it doesn't get half a click
-            return {"RUNNING_MODAL"}
-        from bpy_extras import view3d_utils
-        xy = (event.mouse_x - region.x, event.mouse_y - region.y)
-        self.eye = view3d_utils.region_2d_to_origin_3d(region, region.data, xy)
-        self.look = view3d_utils.region_2d_to_vector_3d(region, region.data, xy)
-        self.placed = True
-        self._done(context)
-        return self.execute(context)
-
     def draw(self, context):
         lay = self.layout
         lay.use_property_split = True
@@ -1320,35 +1362,18 @@ class HS_OT_bun(_BraidProps, bpy.types.Operator):
     def execute(self, context):
         from mathutils import Vector
         sc = context.scene
-        on, tree = _scalp_tree(context)
         out = self.lift + self.radius * self.squash  # from the scalp to the ball's centre
-        cursor_z = sc.cursor.matrix.to_3x3() @ Vector((0.0, 0.0, 1.0))
-        if self.placed:
-            axis = {"VIEW": -Vector(self.look).normalized(), "CURSOR": cursor_z.normalized()}.get(self.axis_from)
-            at = _bun_place(tree, Vector(self.eye), Vector(self.look), self.place == "MIDDLE", out, axis)
-            if at is None:
-                self.report({"ERROR"}, "That line passes nowhere near the scalp: click the middle of a bun the picture "
-                                       "shows from the side" if self.place == "MIDDLE" else "Click on the scalp "
-                                       f"({on.name}), where the bun sits")
-                return {"CANCELLED"}
-            base, axis = at
-        else:
-            base, nor, _i, _d = tree.find_nearest(sc.cursor.location)
-            if base is None:
-                self.report({"ERROR"}, f"No point on {on.name} near the 3D cursor")
-                return {"CANCELLED"}
-            axis = cursor_z if self.axis_from == "CURSOR" else nor  # no view to face: from the scalp
-        axis = axis.normalized()
+        on, at = self._where(context, out)
+        if isinstance(at, str):
+            self.report({"ERROR"}, at)
+            return {"CANCELLED"}
+        base, axis = at
         head = sc.hs_surface
         centre = head.matrix_world @ (sum((Vector(b) for b in head.bound_box), Vector()) / 8)
         clockwise = (base.x < centre.x) != self.flip
         made = [self._one(context, "Bun", base, axis, clockwise)]
         if self.pair:  # the mirror image across the head's middle: its centre mirrored, standing out the same way
-            mid = base + axis * out
-            mid.x = 2 * centre.x - mid.x
-            ax = Vector((-axis.x, axis.y, axis.z))
-            q = tree.find_nearest(mid)[0] if self.axis_from == "SCALP" else None
-            other = (q, (mid - q).normalized()) if q is not None and (mid - q).length > 1e-4 else (mid - ax * out, ax)
+            other = self._mirror(context, base, axis, out)
             made.append(self._one(context, made[0].name.removeprefix("Hair ") + " mirror", *other, not clockwise))
         for ob in made:
             ob.select_set(True)
@@ -1356,6 +1381,337 @@ class HS_OT_bun(_BraidProps, bpy.types.Operator):
         kind = "twisted" if self.style == "TWIST" else "braided"
         self.report({"INFO"}, f"{', '.join(o.name for o in made)}: {kind} on {on.name}")
         return {"FINISHED"}
+
+
+BUN_SHAPES = (("BALL", "Ball", "Today's bun: a ball on a short neck, open at the head"),
+              ("FUNNEL", "Funnel", "A narrow neck flaring to a fat cap"),
+              ("DONUT", "Donut", "A ring standing on the head, cut open where it meets it: the hair runs from one cut end "
+                                 "round to the other"),
+              ("CHIGNON", "Chignon", "A wide flat disc lying low (on the nape)"),
+              ("TOPKNOT", "Top knot", "A tall cylinder, rounded on top"),
+              ("MINE", "Use My Mesh", "The selected mesh becomes the bun's shape (it keeps its place; the mesh itself is "
+                                      "never changed: the root, the opening and the swirl are a modifier on it)"))
+
+
+def _bun_scalp(context):
+    return context.scene.hs_cap or context.scene.hs_surface
+
+
+class HS_OT_add_bun(_ClickPlace, bpy.types.Operator):
+    """A bun as a shape to model: a preset mesh (or your own) placed by a click like Bun, its own section. Edit it in
+    Edit Mode like any mesh and the hair follows. The root is the open edge nearest the scalp (Flip, Mark Root); a
+    closed mesh gets an Opening. Grow its hair with Grow Hair in its panel (Convert Section)"""
+    bl_idname = "hair_shapes.add_bun"
+    bl_label = "Add Bun"
+    bl_options = {"REGISTER", "UNDO"}
+    _status = "Add Bun: click the middle of the bun in a reference picture from the side (or, Click: Its base, the " \
+              "scalp where it sits)   Esc or right-click: cancel"
+    shape: EnumProperty(name="Shape", default="BALL", items=BUN_SHAPES)
+    radius: FloatProperty(name="Radius", default=0.030, min=0.005, unit="LENGTH", precision=4,
+                          description="The preset's size across (a ball's radius)")
+    squash: FloatProperty(name="Depth", default=0.75, min=0.2, max=1.5, subtype="FACTOR",
+                          description="The preset's depth along the way it stands out, as a share of its radius")
+    lift: FloatProperty(name="Lift", default=0.0085, min=0.0, unit="LENGTH", precision=4,
+                        description="Ball and Chignon: from the scalp to the ball (its neck)")
+    swirl: FloatProperty(name="Swirl", default=hs.bun_braid.SWIRL, min=-4 * 3.14159, max=4 * 3.14159, subtype="ANGLE",
+                         description="How far the hair turns round the bun from the root to the tips (0: straight; a "
+                                     "donut: 0). Its panel changes it later")
+    opening: FloatProperty(name="Opening", default=0.012, min=0.0, unit="LENGTH", precision=4,
+                           description="A shape with no open edge: the hole's radius round its point nearest the scalp")
+    place: EnumProperty(name="Click", default="MIDDLE", items=(
+        ("MIDDLE", "Its middle", "Click the middle of the bun in a reference picture that shows it from the side"),
+        ("BASE", "Its base", "Click the scalp where the bun sits")))
+    axis_from: EnumProperty(name="Stands out", default="SCALP", items=(
+        ("SCALP", "From the scalp", "Straight out from the scalp under it"),
+        ("VIEW", "Towards you", "Towards the view you clicked in"),
+        ("CURSOR", "Along the cursor", "Along the 3D cursor's Z (rotate the cursor to tilt the bun)")))
+    pair: BoolProperty(name="Both sides", default=False,
+                       description="A mirror-image bun on the other side of the head too, as its own section")
+    eye: FloatVectorProperty(name="Eye", size=3, options={"HIDDEN", "SKIP_SAVE"})
+    look: FloatVectorProperty(name="Look", size=3, options={"HIDDEN", "SKIP_SAVE"})
+    placed: BoolProperty(name="Placed", default=False, options={"HIDDEN", "SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        if context.scene.hs_surface is None:
+            cls.poll_message_set("Set the Head first (Project panel)")
+            return False
+        return context.mode == "OBJECT"
+
+    def _mine(self, context):
+        ob = context.active_object
+        return ob if ob is not None and ob.type == "MESH" and ob.select_get() and ob != context.scene.hs_surface \
+            and ob != context.scene.hs_cap else None
+
+    def invoke(self, context, event):
+        if self.shape == "MINE":
+            return self.execute(context)
+        return _ClickPlace.invoke(self, context, event)
+
+    def draw(self, context):
+        lay = self.layout
+        lay.use_property_split = True
+        lay.use_property_decorate = False
+        lay.prop(self, "shape")
+        if self.shape != "MINE":
+            if self.placed:
+                lay.prop(self, "place")
+            lay.prop(self, "axis_from")
+            for name in ("radius", "squash") + (("lift",) if self.shape in ("BALL", "CHIGNON") else ()):
+                lay.prop(self, name)
+            lay.prop(self, "pair")
+        lay.prop(self, "swirl")
+        if self.shape == "MINE":
+            lay.prop(self, "opening")
+
+    def execute(self, context):
+        sc = context.scene
+        scalp = _bun_scalp(context)
+        if self.shape == "MINE":
+            ob = self._mine(context)
+            if ob is None:
+                self.report({"ERROR"}, "Select your bun's mesh first (not the head or the cap)")
+                return {"CANCELLED"}
+            if hs.bun_braid.bun_modifier(ob) is not None:
+                self.report({"ERROR"}, f"{ob.name} is a bun shape already")
+                return {"CANCELLED"}
+            coll = _section_collection(context, "Bun")
+            hs.bun_shape(ob.name, ob, scalp=scalp, collection=coll.name, opening=self.opening, swirl=self.swirl)
+            made = [ob]
+        else:
+            me = hs.preset_mesh("tmp", self.shape, self.radius, self.squash, self.lift)
+            top = max(v.co.z for v in me.vertices)
+            bpy.data.meshes.remove(me)
+            out = self.lift + self.radius * self.squash if self.shape == "BALL" else top / 2  # the bun's middle
+            _on, at = self._where(context, out)
+            if isinstance(at, str):
+                self.report({"ERROR"}, at)
+                return {"CANCELLED"}
+            spots = [(at[0], at[1], self.swirl)]
+            if self.pair:
+                spots.append((*self._mirror(context, at[0], at[1], out), -self.swirl))
+            made = []
+            for k, (base, axis, swirl) in enumerate(spots):
+                coll = _section_collection(context, "Bun" if k == 0 else made[0].users_collection[0].name + " mirror")
+                made.append(hs.bun_shape(coll.name + " shape", self.shape, base, axis, radius=self.radius,
+                                         squash=self.squash, lift=self.lift, scalp=scalp, collection=coll.name,
+                                         swirl=0.0 if self.shape == "DONUT" else swirl))
+        for o in context.selected_objects:
+            o.select_set(False)
+        for ob in made:
+            ob.select_set(True)
+        context.view_layer.objects.active = made[0]
+        self.report({"INFO"}, f"{', '.join(o.name for o in made)}: edit it like any mesh; Grow Hair in its panel "
+                              "(Sections and Hair > Bun Shape)")
+        return {"FINISHED"}
+
+
+_OPEN = {}  # (mesh pointer, its size, mode) -> open edges: the Flip button's poll runs at every redraw
+
+
+def _open_count(ob, raw=False):
+    """How many open edges the bun shape has once the Opening cut its hole (a closed one has one then); raw: as
+    modelled (0: closed)."""
+    me = ob.data
+    key = (me.as_pointer(), len(me.vertices), len(me.edges), len(me.polygons), ob.mode)
+    if key not in _OPEN:
+        if ob.mode == "EDIT":
+            import bmesh
+            bm = bmesh.from_edit_mesh(me)
+            loops = {}
+
+            def find(v):
+                while loops.setdefault(v, v) != v:
+                    v = loops[v]
+                return v
+            for e in bm.edges:
+                if e.is_boundary:
+                    loops[find(e.verts[0].index)] = find(e.verts[1].index)
+            n = len({find(v) for v in loops})
+        else:
+            n = hs.bun_braid.open_edges(me)
+        if len(_OPEN) > 64:
+            _OPEN.clear()
+        _OPEN[key] = n
+    return _OPEN[key] if raw else max(1, _OPEN[key])
+
+
+class HS_OT_bun_flip(bpy.types.Operator):
+    """Swap the bun's root and tips: the hair grows from its other open edge (a donut's other cut end, a tube's
+    other end)"""
+    bl_idname = "hair_shapes.bun_flip"
+    bl_label = "Flip"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        ob = context.active_object
+        if hs.bun_braid.bun_modifier(ob) is None:
+            return False
+        if hs.bun_braid.marked(ob):
+            cls.poll_message_set("The root is marked by hand: Clear Marks first")
+            return False
+        if _open_count(ob) < 2:
+            cls.poll_message_set("This shape has one open edge, so the hair can run only one way. Mark Root picks "
+                                 "other edges")
+            return False
+        return True
+
+    def execute(self, context):
+        md = hs.bun_braid.bun_modifier(context.active_object)
+        hs.bun_braid.setting(md, "Flip", not hs.bun_braid.setting(md, "Flip"))
+        context.active_object.update_tag()
+        return {"FINISHED"}
+
+
+class HS_OT_bun_mark_root(bpy.types.Operator):
+    """The selected edges become the bun's root (Edit Mode): the hair grows from them, whatever the add-on would
+    find. For a shape the rule gets wrong"""
+    bl_idname = "hair_shapes.bun_mark_root"
+    bl_label = "Mark Root"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        ob = context.active_object
+        if hs.bun_braid.bun_modifier(ob) is None:
+            return False
+        if ob.mode != "EDIT":
+            cls.poll_message_set("In Edit Mode: select the root's edges, then Mark Root")
+            return False
+        return True
+
+    def execute(self, context):
+        ob = context.active_object
+        n = hs.bun_braid.mark_root(ob)
+        if not n:
+            hs.bun_braid.mark_root(ob, [])
+            self.report({"ERROR"}, "Select the edges the hair grows from first")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"{n} edges are the root")
+        return {"FINISHED"}
+
+
+class HS_OT_bun_clear_root(bpy.types.Operator):
+    """Forget the marked root: the root is the open edge nearest the scalp again"""
+    bl_idname = "hair_shapes.bun_clear_root"
+    bl_label = "Clear Marks"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        ob = context.active_object
+        return hs.bun_braid.bun_modifier(ob) is not None and hs.bun_braid.marked(ob)
+
+    def execute(self, context):
+        hs.bun_braid.mark_root(context.active_object, [])
+        return {"FINISHED"}
+
+
+def _section_of(ob):
+    """The section (lock section collection) a shape is in."""
+    return next((c for c in ob.users_collection if c.get(hs.bun_braid.KIND)), None) or \
+        (ob.users_collection[0] if ob.users_collection else None)
+
+
+class HS_PT_bun(bpy.types.Panel):
+    """The selected bun shape's settings (its modifier's inputs, kept in the file), its root and its hair."""
+    bl_label = "Bun Shape"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Hair"
+    bl_parent_id = "HS_PT_panel"
+
+    @classmethod
+    def poll(cls, context):
+        return hs.bun_braid.bun_modifier(context.active_object) is not None
+
+    def draw(self, context):
+        lay, ob = self.layout, context.active_object
+        md = hs.bun_braid.bun_modifier(ob)
+        lay.label(text=ob.name, icon="MESH_UVSPHERE")
+        col = lay.column(align=True)
+        for name in ("Scalp", "Swirl"):
+            h = hs.bun_braid._held(md, name)
+            if h is not None:
+                col.prop(h, "value", text=name)
+        closed = _open_count(ob, raw=True) == 0
+        for name in ("Opening", "Wrap"):  # only for a shape modelled closed
+            h = hs.bun_braid._held(md, name)
+            if h is not None:
+                row = col.row()
+                row.enabled = closed
+                row.prop(h, "value", text=name)
+        if not closed:
+            col.label(text="Opening, Wrap: for a closed shape")
+        n = _open_count(ob)
+        mark = hs.bun_braid.marked(ob)
+        lay.label(text=("Root: the edges you marked" if mark else
+                        f"Root: the open edge {'farthest from' if hs.bun_braid.setting(md, 'Flip') else 'nearest'} "
+                        "the scalp") + (f" ({n} open)" if n > 1 else ""), icon="INFO")
+        row = lay.row(align=True)
+        row.operator("hair_shapes.bun_flip", icon="ARROW_LEFTRIGHT")
+        row.operator("hair_shapes.bun_mark_root", icon="EDGESEL")
+        row.operator("hair_shapes.bun_clear_root", text="", icon="X")
+        lay.prop(context.scene, "hs_bun_arrows")
+        coll = _section_of(ob)
+        if coll is not None:
+            hair = hs.grown_from(coll)
+            if hair:
+                lay.label(text=f"{', '.join(o.name for o in hair)}: follows the shape", icon="OUTLINER_OB_CURVES")
+            else:
+                lay.operator("hair_shapes.convert", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
+
+
+# the arrows root to tip on the active bun shape, drawn while it is selected (as the Hair Shapes tool's on curves)
+_ARROWS = {}
+_draw_handle = None
+
+
+@bpy.app.handlers.persistent
+def _bun_changed(_scene, depsgraph):
+    """A bun shape changed: its arrows are worked out again when next drawn (nothing else here: undo-safe)."""
+    if not _ARROWS:
+        return
+    for u in depsgraph.updates:
+        if isinstance(u.id, bpy.types.Mesh) or (isinstance(u.id, bpy.types.Object) and u.id.name in _ARROWS):
+            _ARROWS.clear()  # (an edit in Edit Mode names the mesh)
+            return
+
+
+def _draw_bun_arrows():
+    context = bpy.context
+    ob = context.active_object
+    if not context.scene.hs_bun_arrows or hs.bun_braid.bun_modifier(ob) is None:
+        return
+    if not (ob.select_get() or ob.mode == "EDIT") or not ob.visible_get():
+        return
+    segs = _ARROWS.get(ob.name)
+    if segs is None:
+        from mathutils import Vector
+        segs = []
+        for a, b in hs.bun_braid.arrows(ob):
+            d = b - a
+            side = d.cross(context.region_data.view_rotation @ Vector((0, 0, 1)))
+            side = side.normalized() * d.length * 0.3 if side.length > 1e-9 else side
+            tip = a + d * 0.85
+            segs += [a, tip, tip, tip - d * 0.35 + side, tip, tip - d * 0.35 - side]
+        _ARROWS.clear()
+        _ARROWS[ob.name] = segs
+    if not segs:
+        return
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+    sh = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
+    batch = batch_for_shader(sh, "LINES", {"pos": segs})
+    gpu.state.blend_set("ALPHA")
+    gpu.state.depth_test_set("LESS_EQUAL")
+    sh.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+    sh.uniform_float("lineWidth", 1.5)
+    sh.uniform_float("color", (1.0, 0.55, 0.1, 0.9))
+    batch.draw(sh)
+    gpu.state.depth_test_set("NONE")
+    gpu.state.blend_set("NONE")
 
 
 def _curve_points(ob):
@@ -1853,10 +2209,12 @@ class HS_PT_panel(bpy.types.Panel):
         else:
             box.label(text="Off: the separate HairMesh add-on is enabled", icon="ERROR")
         box = lay.box()
-        box.label(text="Braids")
+        box.label(text="Braids and Buns")
+        box.operator_menu_enum("hair_shapes.add_bun", "shape", text="Add Bun", icon="MESH_UVSPHERE")
         row = box.row(align=True)
         row.operator("hair_shapes.braid", icon="CURVE_DATA")
-        row.operator("hair_shapes.bun", icon="MESH_UVSPHERE")
+        row.operator("hair_shapes.bun", text="Braided Bun", icon="MESH_UVSPHERE")
+        box.label(text="Add Bun: a shape to model, then Grow Hair", icon="INFO")
         box.label(text="Bun: click it, then the bun's middle in a side picture", icon="INFO")
         box = lay.box()
         box.label(text="Shapes")
@@ -1889,9 +2247,9 @@ class HS_PT_panel(bpy.types.Panel):
 
 CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
-           HS_OT_bun, HS_OT_braid,
+           HS_OT_bun, HS_OT_braid, HS_OT_add_bun, HS_OT_bun_flip, HS_OT_bun_mark_root, HS_OT_bun_clear_root,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project, HS_PT_panel,
-           HS_PT_settings, HS_PT_material)
+           HS_PT_settings, HS_PT_material, HS_PT_bun)
 
 
 def register():
@@ -1911,12 +2269,18 @@ def register():
     bpy.types.Scene.hs_viewport = FloatProperty(name="Viewport", default=0.1, min=0.0, max=1.0, update=_viewport_share,
                                                 description="Share of the hair shown in the viewport (renders get all). "
                                                             "A full head at 1 can crash Material Preview")
+    bpy.types.Scene.hs_bun_arrows = BoolProperty(name="Arrows root to tip", default=True,
+                                                 description="Arrows on the selected bun shape, from its root to its "
+                                                             "tips: the way its hair runs")
     ref_views.register()  # its panel comes second in the Hair tab (bl_order): after the project and its head
     for c in CLASSES:
         bpy.utils.register_class(c)
     bpy.types.Material.hs_hair = PointerProperty(type=HS_HairMaterial)
     for key, prop in _mm_props().items():
         setattr(bpy.types.Object, key, prop)
+    global _draw_handle
+    _draw_handle = bpy.types.SpaceView3D.draw_handler_add(_draw_bun_arrows, (), "WINDOW", "POST_VIEW")
+    bpy.app.handlers.depsgraph_update_post.append(_bun_changed)
     _shape_tools(True)
 
 
@@ -1948,6 +2312,13 @@ def _shape_tools(on):
 
 
 def unregister():
+    global _draw_handle
+    if _draw_handle is not None:
+        bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, "WINDOW")
+        _draw_handle = None
+    if _bun_changed in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_bun_changed)
+    _ARROWS.clear()
     _shape_tools(False)
     del bpy.types.Material.hs_hair
     for key in _mm_props():
@@ -1957,4 +2328,4 @@ def unregister():
         bpy.utils.unregister_class(c)
     ref_views.unregister()
     del bpy.types.Scene.hs_shapes, bpy.types.Scene.hs_surface, bpy.types.Scene.hs_material, bpy.types.Scene.hs_viewport
-    del bpy.types.Scene.hs_cap
+    del bpy.types.Scene.hs_cap, bpy.types.Scene.hs_bun_arrows
