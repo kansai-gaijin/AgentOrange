@@ -631,6 +631,60 @@ ornaments):
       `info["stubs_short"]` how many of them as stubs, `info["stubs_off"]` how many as strays
       and `info["stubs_late"]` how many as late starters (1.2.111). `info["stubs_cut"]` says how
       many lines were cut where they turn back (1.2.112). Those stay and are not in `stubs`.
+    - **Read `info["ends_short"]` after every `flow_group` on a closed lock** (1.2.125). It lists
+      the curves that STAYED and end short of the lines beside them: `[(n, share), ...]`, `n` an
+      index into `info["curves"]`. `share` is how far the lock runs on past that curve's end, as
+      a share of the length of the lines beside it, to three places. With `tie=` it is 1 − the
+      curve's length ÷ the lock's full curve length, the way up from the root under the tie
+      counted in both. It is the figure Leave Out Stubs holds against 1 − `stubs`.
+      `info["stubs"]` says only what went: `stubs=.4` keeps a curve that ends up to 60 % short
+      and reports `stubs` 0.
+      - Every kept curve with a share over 0.1 is listed, whatever `stubs` is, with `stubs=0`
+        too. `[]` is what a lock whose curves end together gives.
+      - What a listed curve does to the hair: the walls beside it stretch along the lock, and
+        the strands on them run across it. That is the ladder in the note "On hair15 three of
+        a pigtail's ten closed locks grew a ladder" below, with the measurements under it.
+        Converting does not mend it. Leave the curve out before you grow the lock.
+      - To leave a listed curve out, call `flow_group` again with `stubs` = 1 − share + 0.01:
+        0.69 for a share of 0.32. That leaves out that curve and every curve listed with a
+        larger share, and no curve with a smaller one. Then read `ends_short` of the new call.
+        With `tie=` this is exact. Without a tie it is exact for a `stubs` of 0.8 and over, and
+        at any `stubs` on a lock narrower than a fifth of its length. On a wider sheet a `stubs`
+        under 0.8 reads where the lock ends off more lines to either side and can judge a line
+        otherwise.
+      - Do not raise `stubs` past what the listed curves need. Through a tie the curves on one
+        side of a lock come out shorter than those on the other, by their ways up from the
+        root: 5 % on a test lock 16 mm across, up to 9.5 % on one 4 cm across. Those are full
+        curves, and they are why nothing under 0.1 is listed.
+      - On an open sheet a listed line can be the hem's own slant and no stub: neighbours that
+        end more than a tenth of their length apart. The test sheet with a slanted hem (16
+        lines 8 mm apart, 5 to 13 cm long) lists none. Its shortest line scores 0.096. Look at
+        the line before raising `stubs` there.
+      - Not given with `guides=`: those lines are taken as given. With `tie=` and `stubs=0` the
+        call now measures the curves' ways as `stubs` over 0 always did, so it takes longer
+        than before.
+      - Curves to Hair Shapes names the count and the largest share in its report when Leave
+        Out Stubs is over 0: "1 kept that ends short of the lines beside it, by up to 30%:
+        Leave Out Stubs over 0.70 leaves the shortest out". At 0 it does not measure, and it
+        does not say which curves.
+      - Tests (made-up lines). A closed lock 2 cm across: eight lines of 30 cm, one that ends
+        30 % short and one 62 % short. `stubs=0`: all ten stay, the two are listed with 0.3
+        and 0.62. `stubs=.4`: the second goes, the first is listed. `stubs=.8`: both go, `[]`.
+        `stubs=.39` leaves out the second, `.37` neither, `.71` both, `.69` the second only. A
+        line that ends 8 % short is not listed. A wedge of 28 lines that meet in one tip and
+        the slanted sheet: `[]` at 0, 0.4 and 0.8. Through a tie: eight lines of 30 cm from 3 cm
+        below the tie, one of 19 cm and one of 5 cm, listed with 0.32 and 0.68; at 0.4 the
+        second goes. Twelve lines that begin 5 to 23 cm below the tie and end together: `[]`.
+      - Checked on the three hair15 locks of the ladder note, in background Blender, on the real
+        head and cap meshes and the traced lines as recorded (11, 7 and 15 lines). At
+        `stubs=.4` nothing goes. `ends_short` lists one curve of the first lock, 29.2 cm with
+        0.323, one of the second, 19.2 cm with 0.562, and two of the third, 31.1 cm with 0.24
+        and 35.7 cm with 0.129. So 0.69, 0.45 and 0.77 leave the first-named out. At `stubs=.8`
+        each lock loses that one curve. The lists are then `[]`, `[]` and the 35.7 cm curve with
+        0.129, beside curves of 38.4 to 42.6 cm. It goes at 0.88.
+      - Not run: the scene, `flow_group` on the sculpt, growing those locks again. Not looked
+        at: whether a curve 13 % short still shows as a ladder. The made-up lock of 1.2.103
+        with a curve 15 % short had mesh edges of 26 mm where the whole lock has 5 mm.
     - **A line is judged by where it ends, not by how long it is** (1.2.109). It works for any
       lock or sheet, with or without a tie.
       - A **stub**: the lock runs on past the line's end by more than 1 − `stubs` of the length
@@ -842,7 +896,8 @@ ornaments):
     - On hair15 three of a pigtail's ten closed locks grew a ladder of strands across the lock. They
       were built with `stubs=.4`. Each had a curve much shorter than the rest: 49 %, 66 % and 70 %
       of the lock's median length. Locks whose curves all reach about 75 % had none. Rebuilt with
-      `stubs=.8`, the second lock had 8 curves of 41 to 44 cm and clean strands.
+      `stubs=.8`, the second lock had 8 curves of 41 to 44 cm and clean strands. Since 1.2.125
+      `info["ends_short"]` names such a curve in the report of the call that kept it (above).
     - Why a short curve does that (measured for 1.2.103). Every curve of a lock gets the same
       number of loops. A short curve's loops are packed into its own length. So a loop of the wall
       beside it joins a point on the short curve to a point much further down its long neighbour.

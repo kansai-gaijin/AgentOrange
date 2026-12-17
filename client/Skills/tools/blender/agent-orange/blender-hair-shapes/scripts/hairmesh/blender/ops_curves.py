@@ -539,6 +539,46 @@ def leave_out_stubs(lines, share, lengths=None, free=None):
     return (kept, len(lines) - len(kept)) if len(kept) < len(lines) else (lines, 0)
 
 
+ENDS_SHORT = 0.1                                                    # a line that stays is named as ending short when its lock runs on past its end by more than this share of the lines beside it: half of what the 0.8 a closed lock is best built with lets through. Under it lie a hem that slants and a trace that stops a little before its lock's tip
+
+
+def ends_short(lines, lengths=None):
+    """how far each root-first line's lock runs on past its end, as a share of the full length of the lines beside
+    that end (1.2.125): the figure judge_ends() holds against 1 - share to tell a stub, here for every line and
+    whatever the share, so the lines that stay can be named with it. Negative where the line runs on past where
+    its lock ends. `lengths` as for judge_ends(): with it (hair from a tie, tie_lengths()) every line is beside
+    every other, and the figure is 1 - the line's curve length / the full length of them all (full_length()).
+    Without, beside a line's end are the lines judge_ends() takes at a share of 0.8 and over: those that pass
+    within STUB_BESIDE of the length there, and its STUB_NEAR nearest lines.
+    A line whose figure is s goes at any share over 1 - s (as a stub, or as a stray where it runs against the
+    lines beside its end), unless fewer than two lines would then stay. That is exact with `lengths`, and without
+    for a share of 0.8 and over, and for any share where the lock is narrower than STUB_BESIDE of its length (a
+    closed lock mostly is). Across a wider sheet a share under 0.8 reads where the lock ends off more lines to
+    either side (within 1 - share of the length), and can judge a line otherwise than this figure says.
+    Fewer than three lines: 0.0 each, as judge_ends() leaves them be.
+    Why name them: Leave Out Stubs at 0.4 keeps a line that ends up to 60 % short, and beside such a curve the
+    walls stretch along the lock and the strands on them run across it (leave_out_stubs()). On hair15 three
+    closed locks of a pigtail built at 0.4 each kept one such curve, 24 to 56 % short, and the report said only
+    that no stub went."""
+    n = len(lines)
+    if n < 3:
+        return [0.0] * n
+    own = lengths is None
+    ln = _lengths(lines) if own else np.array(list(lengths), float)
+    if own:
+        gap, on, _same = _beside_ends(lines)
+        past = on - on.T                                            # past[i, j]: how far line j ends past the end of line i
+        nearest = np.sort(gap, axis=1)[:, :STUB_NEAR]
+    else:
+        past = ln[None, :] - ln[:, None]
+    out = []
+    for i in range(n):
+        beside = _beside(i, 1 - STUB_BESIDE, gap, ln, nearest) if own else np.ones(n, bool)
+        full = full_length(ln[beside])
+        out.append(float(full_length(past[i][beside]) / full) if full > DUP else 0.0)
+    return out
+
+
 FREE = 0.008                                                        # an end this far off the head hangs free: a tip
 
 
@@ -3032,7 +3072,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             self.report({'WARNING'}, 'Root End Tips At needs a mesh in Tips At')
             return {'CANCELLED'}
         made, nwalls, short, stubs, astray, late, merged, spread, turned = [], 0, 0, 0, 0, 0, 0, 0, 0
-        unsure, kinks = 0, 0
+        unsure, kinks, ending, lacking = 0, 0, 0, 0.0
         for ob in sorted(obs, key=lambda o: o.name):
             lines = []
             for sp in ob.data.splines:
@@ -3066,6 +3106,9 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                     turned += cut
                 free = begins_in_air(lines, surface) if tie is None and surface is not None else None
                 verdict = judge_ends(lines, self.stubs, lengths, free)
+                lacks = [s for s, v in zip(ends_short(lines, lengths), verdict) if not v and s > ENDS_SHORT]
+                ending += len(lacks)
+                lacking = max([lacking] + lacks)
                 lines = [l for l, v in zip(lines, verdict) if not v]
                 stubs += verdict.count('short')
                 astray += verdict.count('off')
@@ -3127,6 +3170,10 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             msg += f' ({astray} left out that end{"s" if astray == 1 else ""} off the lock)'
         if late:
             msg += f' ({late} left out that begin{"s" if late == 1 else ""} in the air part-way down the lock)'
+        if ending:
+            msg += (f' ({ending} kept that end{"s" if ending == 1 else ""} short of the lines beside '
+                    f'{"it" if ending == 1 else "them"}, by up to {lacking:.0%}: Leave Out Stubs over '
+                    f'{1 - lacking:.2f} leaves the shortest out)')
         if turned:
             msg += f' ({turned} cut where {"it turns" if turned == 1 else "they turn"} back along the lock)'
         if unsure:

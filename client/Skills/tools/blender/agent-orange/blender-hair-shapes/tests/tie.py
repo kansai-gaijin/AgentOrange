@@ -521,6 +521,63 @@ def test_stubs_from_tie(head, tie):
     assert len(made) == 11 and max(tips) < end + .055
 
 
+def test_ends_short(head, tie):
+    """With a tie, flow_group names the curves it keeps that end short of the others, by the curves' lengths from
+    the root under the tie: the figure Leave Out Stubs holds against 1 - stubs (1.2.125)."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    coords = shapes._mods()[1]('blender.coords')
+    opts = dict(walls="CLOSED", segs=2, tie=tie, hair_only=False, texture=False, spacing=.007, min_length=.03)
+
+    def traced(name, lines, stubs):
+        """the lock traced off strips down `lines`: the report, and where each curve ends"""
+        ref = strips(name, lines)
+        info = shapes.flow_group(ref, name, stubs=stubs, **opts)
+        project = shapes._current()[1]
+        tips = [Vector(coords.to_blender(project.items[c].anchors[-1].pos)).z for c in info["curves"]]
+        shapes.delete(info["group"])
+        bpy.data.objects.remove(ref)
+        return info, tips
+
+    # A lock 16 mm across that hangs from 3 cm below the tie: eight lines of 30 cm that end together, one of
+    # 19 cm and one of 5 cm. As curves, with their way up to the root under the tie, they end about 30 % and
+    # 65 % short.
+    lengths = [.30] * 10
+    lengths[3], lengths[7] = .19, .05
+    lock = hanging(lengths, radius=.008)
+    top = lock[0][0].z
+    curve = oc.tie_lengths(lock, tie, head, head)
+    full = oc.full_length(curve)
+    want = oc.ends_short(lock, curve)
+    assert all(abs(w - (1 - c / full)) < 1e-9 for w, c in zip(want, curve))    # 1 - the curve's length / the full one
+    assert .25 < want[3] < .35 and .62 < want[7] < .72, want
+    # (The eight differ by their ways from the root: the lines on one side of the lock make curves 5 % shorter
+    # than those on the other, and on a lock 4 cm across up to 9.5 %. That is under the floor and not named.)
+    assert max(abs(want[i]) for i in range(10) if i not in (3, 7)) < .06, want
+    wide = hanging(lengths)
+    far = oc.ends_short(wide, oc.tie_lengths(wide, tie, head, head))
+    assert .08 < max(far[i] for i in range(10) if i not in (3, 7)) < oc.ENDS_SHORT, far
+    for stubs, gone, short in ((0., 0, [3, 7]), (.4, 1, [3]), (.8, 2, [])):
+        info, tips = traced("Short ends", lock, stubs)
+        assert info["lines"] == 10 and info.get("stubs", 0) == gone and len(info["curves"]) == 10 - gone, (stubs, info)
+        assert len(info["ends_short"]) == len(short), (stubs, info["ends_short"])
+        for (n, share), i in zip(sorted(info["ends_short"], key=lambda e: e[1]), short):
+            assert abs(share - want[i]) < .02 and abs(tips[n] - (top - lengths[i])) < .005, (stubs, n, share, want[i])
+    # Read off the list: stubs = 1 - share + 0.01 leaves that curve out and keeps the one with the smaller share.
+    info, tips = traced("Short ends", lock, 0.)
+    least, most = sorted(share for _n, share in info["ends_short"])
+    info, tips = traced("Short ends", lock, 1 - most + .01)
+    assert info["stubs"] == 1 and [abs(share - least) < .005 for _n, share in info["ends_short"]] == [True]
+    info, tips = traced("Short ends", lock, 1 - least + .01)
+    assert info["stubs"] == 2 and info["ends_short"] == []
+    # Lines that begin 5 to 23 cm below the tie and all reach the lock's end: their traces are 6 to 24 cm long,
+    # their curves end together, and none is named.
+    below = [.05, .20, .08, .17, .11, .14, .23, .06, .19, .10, .21, .13]
+    reach = hanging([.29 - b for b in below], below=below)
+    for stubs in (0., .8):
+        info, tips = traced("Reach", reach, stubs)
+        assert info["ends_short"] == [] and len(info["curves"]) == 12, (stubs, info["ends_short"])
+
+
 def flick(count=8, radius=.012, bend=.04, turn=170):
     """lines round a lock that hangs straight down beside the tie to 28 cm below it and then flicks: it turns
     through `turn` degrees in the YZ plane, round and back up towards the tie. The lines, root first, in order
@@ -1056,6 +1113,7 @@ if __name__ == "__main__":
     test_operator(head_object, tie_object)
     test_stubs()
     test_stubs_from_tie(head_object, tie_object)
+    test_ends_short(head_object, tie_object)
     test_flick(head_object, tie_object)
     test_follow(head_object, tie_object)
     test_open_edge(head_object, tie_object)

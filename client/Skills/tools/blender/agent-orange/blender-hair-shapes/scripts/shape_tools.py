@@ -583,7 +583,21 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     report's stubs says how many went, stubs_short how many of them as stubs, stubs_off how many as strays and
     stubs_late how many as late starters; stubs_cut says how many were cut at a turn (they stay, and are not in
     stubs). If
-    fewer than two lines would stay, none goes. A closed lock
+    fewer than two lines would stay, none goes.
+    ends_short (1.2.125) names the lines that STAYED and end short of the lines beside them: [(n, share), ...],
+    n an index into curves, share how far the lock runs on past that line's end as a share of the length of the
+    lines beside it, to three places (ops_curves.ends_short(): the figure Leave Out Stubs holds against
+    1 - stubs; with tie= it is 1 - the curve's length / the lock's full curve length, the way up from the root
+    under the tie in both). Every line that stays with a share over 0.1 is listed, whatever stubs is, 0
+    included; [] is what a lock whose lines end together gives, a wedge whose lines meet in its tip and a sheet
+    with a slanted hem among them. A line listed with share s is left out by any stubs over 1 - s: call again
+    with stubs = 1 - s + 0.01 (0.69 for a share of 0.32) to leave out that line and every line listed with a
+    larger share, and no line with a smaller one. That is exact with tie=, and without it for a stubs of 0.8
+    and over, and at any stubs on a lock narrower than a fifth of its length; on a wider sheet a stubs under
+    0.8 reads where the lock ends off more lines to either side, so read the report of the new call. Read
+    ends_short after every call on a closed lock: a curve that ends short stretches the walls beside it along
+    the lock and the strands there run across it (ops_curves.leave_out_stubs), and stubs=0.4 keeps a curve that
+    ends up to 60 % short without a word in stubs. Not given with guides=. A closed lock
     left with two lines gets one wall between them, a ribbon (before 1.2.94 it got none and converted to nothing).
     root_gap (world units; default a quarter of spacing, 0 off) spreads neighbouring roots that coincide (1.2.107,
     ops_curves.spread_roots): hair grows from a sheet's root row, between neighbouring curves' roots, and where
@@ -640,13 +654,14 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
             info["tie_unsure"] = len(set(ways["unsure"]) & set(keep))
         else:
             lines = oc.roots_first(lines, head, root_end, tips_at)
+        lacks = [0.] * len(lines)                                   # how far each line's lock runs on past its end
+        lengths = None
+        if tie is not None and len(lines) > 2:                      # judged and measured by the curves they will be
+            skull = oc.hair_head(bpy.context, root)
+            if (cap or skull) is None:
+                raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
+            lengths = oc.tie_lengths(lines, tie, cap or skull, skull)
         if stubs > 0 and len(lines) > 2:
-            lengths = None
-            if tie is not None:                                     # judged by the curves they will be
-                skull = oc.hair_head(bpy.context, root)
-                if (cap or skull) is None:
-                    raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
-                lengths = oc.tie_lengths(lines, tie, cap or skull, skull)
             free = None
             info["stubs_cut"] = 0
             if tie is None:
@@ -656,10 +671,13 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
                 if grows is not None:
                     free = oc.begins_in_air(lines, grows)
             verdict = oc.judge_ends(lines, stubs, lengths, free)
+            lacks = [s for s, v in zip(oc.ends_short(lines, lengths), verdict) if not v]
             lines = [l for l, v in zip(lines, verdict) if not v]
             info["stubs_short"], info["stubs_off"] = verdict.count('short'), verdict.count('off')
             info["stubs_late"] = verdict.count('late')
             info["stubs"] = info["stubs_short"] + info["stubs_off"] + info["stubs_late"]
+        else:                                                       # Leave Out Stubs off: measured all the same
+            lacks = oc.ends_short(lines, lengths)
         order = oc.order_across(lines)
     flow = get("blender.flow")
     spacing = kw.get("spacing", 0.008)
@@ -715,6 +733,9 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
             if walls and len(cs) >= 2:                              # two curves can't close: one wall, a ribbon
                 nwalls += len(make_walls(cs, closed=walls == "CLOSED" and len(cs) >= 3, segs=segs, bulge=bulge))
     info.update(group=g, curves=ids, walls=nwalls, sheets=[len(r) for r in sheets])
+    if not guided:                                                  # (the curves in the order they are made)
+        info["ends_short"] = [(n, round(lacks[i], 3)) for n, i in enumerate(i for run in sheets for i in run)
+                              if lacks[i] > oc.ENDS_SHORT]
     return info
 
 

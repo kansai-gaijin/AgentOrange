@@ -462,6 +462,94 @@ def test_stub_ends():
     assert len(tips) == 28 and max((p - tip).length for p in tips) < .001
 
 
+def test_ends_short():
+    """flow_group names the lines it keeps that end short of the lines beside them, with the share Leave Out Stubs
+    holds against 1 - stubs (1.2.125)."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    flow = shapes._mods()[1]('blender.flow')
+    coords = shapes._mods()[1]('blender.coords')
+    assert oc.ENDS_SHORT == .1 and oc.STUB_BESIDE == .2
+
+    def made(name, lines, stubs, **kw):
+        """the group flow_group makes of `lines`, as if traced: its report, and where each of its curves ends"""
+        trace = flow.trace
+        flow.trace = lambda *a, **k: ([list(l) for l in lines], {"lines": len(lines)})
+        try:
+            info = shapes.flow_group(None, name, segs=2, root_end="HIGHER", stubs=stubs, root_gap=0., **kw)
+        finally:
+            flow.trace = trace
+        project = shapes._current()[1]
+        ends = [Vector(coords.to_blender(project.items[c].anchors[-1].pos)) for c in info["curves"]]
+        shapes.delete(info["group"])
+        return info, ends
+
+    # a) A closed lock 2 cm across: eight lines of 30 cm that end together, one that ends 30 % short and one that
+    # ends 62 % short. The figure is the same whatever stubs is; what changes is which lines are there to list.
+    top, full = .45, .30
+    lengths = [full] * 10
+    lengths[3], lengths[7] = .70 * full, .38 * full
+    lock = [straight((.01 * math.cos(a), .01 * math.sin(a), top), (.01 * math.cos(a), .01 * math.sin(a), top - x), 31)
+            for a, x in zip((math.tau * k / 10 for k in range(10)), lengths)]
+    share = oc.ends_short(lock)
+    assert abs(share[3] - .30) < 1e-6 and abs(share[7] - .62) < 1e-6 and max(abs(share[i]) for i in (0, 1, 2, 4, 5, 6, 8, 9)) < 1e-6
+    for stubs, gone, listed in ((0., 0, [.30, .62]), (.4, 1, [.30]), (.8, 2, [])):
+        info, ends = made("Lock", lock, stubs, walls="CLOSED", spacing=.003)
+        assert info.get("stubs", 0) == gone and len(info["curves"]) == 10 - gone, (stubs, info)
+        assert sorted(s for _n, s in info["ends_short"]) == listed, (stubs, info["ends_short"])
+        for n, s in info["ends_short"]:                             # n: the curve that ends there
+            assert abs(ends[n].z - (top - (1 - s) * full)) < 1e-4
+        assert [n for n, _s in info["ends_short"]] == sorted(n for n, _s in info["ends_short"])
+    # Read off the list: a stubs just over 1 - share leaves that line out, and every line listed with a larger
+    # share; one just under it keeps the line.
+    for stubs, gone in ((1 - .62 + .01, 1), (1 - .62 - .01, 0), (1 - .30 + .01, 2), (1 - .30 - .01, 1)):
+        info, ends = made("Lock", lock, stubs, walls="CLOSED", spacing=.003)
+        assert info["stubs"] == gone and len(info["ends_short"]) == 2 - gone, (stubs, info)
+    # A line under the floor is not named: one that ends 8 % short of the others (it goes only over 0.92).
+    near = [list(l) for l in lock[:3]] + [straight(lock[3][0], lock[3][0] - Vector((0., 0., .92 * full)), 31)] + lock[4:7] + lock[8:]
+    assert abs(oc.ends_short(near)[3] - .08) < 1e-6
+    for stubs in (0., .8):
+        info, ends = made("Near", near, stubs, walls="CLOSED", spacing=.003)
+        assert info["ends_short"] == [] and len(info["curves"]) == 9
+    # b) A wedge whose 28 lines of 2.5 to 7.6 cm meet within 1 mm of one tip (test_stub_ends a): none ends short.
+    tip = Vector((0., 0., .1))
+    wedge = [straight((-.012 + .034 * k / 27, 0., .122 + .051 * k / 27),
+                      tip + Vector(((7 * k % 11 - 5) * 1e-4, 0., (3 * k % 7 - 3) * 1e-4))) for k in range(28)]
+    assert max(oc.ends_short(wedge)) < .03
+    # c) A sheet whose hem slants, 16 lines 8 mm apart and 5 to 13 cm long (test_stub_ends d): none is named. Its
+    # shortest line, at the sheet's edge, scores 0.096: the two lines beside it end 5 and 11 mm lower. A hem that
+    # slants more than a tenth of its lines' length between neighbours is named, and is no stub: SKILL.md says so.
+    hem = [straight((.008 * k, 0., .2), (.008 * k, 0., .15 - .08 * k / 15)) for k in range(16)]
+    share = oc.ends_short(hem)
+    assert max(share) == share[0] and .09 < share[0] < .1, share
+    for stubs in (0., .4, .8):
+        for name, lines, spacing in (("Wedge", wedge, .003), ("Hem", hem, .008)):
+            info, ends = made(name, lines, stubs, walls="OPEN", spacing=spacing)
+            assert info["ends_short"] == [] and info.get("stubs", 0) == 0 and len(info["curves"]) == len(lines), (name, stubs, info)
+    # The figure is the one judge_ends() goes by: a line goes as a stub exactly when it is over 1 - stubs, and
+    # as a stray when the line runs on that far past its lock's end (the figure is negative there). On lines
+    # side by side with ends at uneven heights, at 0.8 and over (under 0.8 a sheet's lines are read wider).
+    ragged = [straight((.008 * k, 0., .2), (.008 * k, 0., .1 + .004 * (7 * k * k % 11)), 21) for k in range(14)]
+    share = oc.ends_short(ragged)
+    for stubs, short in ((.8, 2), (.9, 6), (.95, 9)):
+        verdict = oc.judge_ends(ragged, stubs)
+        assert verdict.count('short') == short and verdict.count('off') == 2, (stubs, verdict)
+        assert verdict == ['short' if s > 1 - stubs else 'off' if s < stubs - 1 else '' for s in share], (stubs, verdict, share)
+    # Two lines, and guides: nothing to measure, and with guides no key.
+    assert oc.ends_short(lock[:2]) == [0., 0.] and made("Two", [lock[0], lock[7]], .8, walls="OPEN", spacing=.003)[0]["ends_short"] == []
+    # Curves to Hair Shapes counts them in its report when Leave Out Stubs is on.
+    curves = flow.curve_object(lock, "Short ends")
+    bpy.ops.object.select_all(action='DESELECT')
+    root, project = shapes._current()
+    curves.select_set(True)
+    root.select_set(True)
+    bpy.context.view_layer.objects.active = root
+    before = set(project.items)
+    assert bpy.ops.hairmesh.curves_to_shapes(walls='CLOSED', join=0., stubs=.4, root_end='HIGHER') == {'FINISHED'}
+    project = shapes._current()[1]
+    assert sum(1 for i, it in project.items.items() if i not in before and it.type == 'curve') == 9
+    bpy.data.objects.remove(curves)
+
+
 def hooked(x, back=.03, apart=.006, count=1):
     """a line that hangs 10 cm from (x, 0, 0.2), rounds a turn `apart` wide and comes `back` up behind itself"""
     r = apart / 2
@@ -782,6 +870,7 @@ if __name__ == "__main__":
     test_sheets_in_one_group()
     test_stub_ends()
     test_turned_back()
+    test_ends_short()
     test_late_starts()
     test_placed_roots()
     print("Flow checks passed")
