@@ -391,10 +391,10 @@ def reveal_why(P):
         return 'Nothing of the Hair Shapes is hidden'
     meshes = [it for it in held if it.type == 'mesh']
     if meshes and len(meshes) == len(held):
-        return 'What Live / Baked hides stays with its buttons: Baked shows the meshes (D > Conversion)'
+        return 'What Live / Baked hides stays with its buttons: Baked shows the meshes (D > Build Meshes)'
     if not meshes:
-        return 'What Live / Baked hides stays with its buttons: Live shows the walls and curves (D > Conversion)'
-    return 'What Live / Baked hides stays with its buttons (D > Conversion)'
+        return 'What Live / Baked hides stays with its buttons: Live shows the walls and curves (D > Build Meshes)'
+    return 'What Live / Baked hides stays with its buttons (D > Build Meshes)'
 
 
 def _unselected(P, keep):
@@ -1231,7 +1231,7 @@ class HAIRMESH_PT_outliner_dock(bpy.types.Panel):
     bl_region_type = 'UI'
     bl_category = 'Hair Shapes'
     bl_label = 'Outliner'
-    bl_order = 0
+    bl_order = 1                                                    # (after Project, 1.2.131)
 
     @classmethod
     def poll(cls, context):

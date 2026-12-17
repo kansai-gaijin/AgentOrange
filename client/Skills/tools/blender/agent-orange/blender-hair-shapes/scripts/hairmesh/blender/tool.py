@@ -278,7 +278,7 @@ class HAIRMESH_WT_tool(bpy.types.WorkSpaceTool):
             if P is not None and project_ops.head_off(context, root, P):   # (the head on screen and the project's parted: Head's tooltip says why)
                 layout.label(text=project_ops.HEAD_APART_TEXT, icon='ERROR')
             if P is None:
-                layout.operator('hairmesh.convert', text='Convert', icon='PLAY')
+                layout.operator('hairmesh.convert', text='Build Meshes', icon='PLAY')
                 return
             # 3.7: Convert, and Confirm / Cancel while a preview is pending, Live / Baked once there are meshes (part 1 of
             # the lot ux7: dimmed when they would do nothing; the tooltip says why)
@@ -452,7 +452,7 @@ MENU_OP = ('op', 'wm.call_panel', 'Hair Shapes Menu', LOGO, dict(POPUP_PROPS))  
 MODIFIERS_OP = ('op', 'hairmesh.open_modifiers', 'Modifiers', 'MODIFIER', {})   # the pop-up on its Modifiers tab (key 6, the Q pie)
 WALLS_MENU = ('menu', 'HAIRMESH_MT_walls', 'Walls / Lock', 'MOD_LATTICE')
 GROUP_MENU = ('menu', 'HAIRMESH_MT_group', 'Group', 'OUTLINER_COLLECTION')   # the group ACTIONS (the list of groups is the outliner's)
-CONV_MENU = ('menu', 'HAIRMESH_MT_conversion', 'Conversion', 'MOD_REMESH')
+CONV_MENU = ('menu', 'HAIRMESH_MT_conversion', 'Build Meshes', 'MOD_REMESH')
 MOVE_MENU = ('menu', 'HAIRMESH_MT_move_to_group', 'Move to Group', 'OUTLINER_COLLECTION')
 
 # key -> (idname, long text, short text, icon, properties)
@@ -473,10 +473,10 @@ ACT = {
     'detach': ('hairmesh.detach_group', 'Detach from Neighboring Groups', 'Detach', 'UNLINKED', {}),
     'recalc_locks': ('hairmesh.recalc_glued_locks', 'Recalculate Glued Locks', 'Recalculate Glued Locks', 'FILE_REFRESH', {}),
     'set_head': ('hairmesh.set_head', 'Set Head', 'Set Head', 'MESH_MONKEY', {}),
-    'convert': ('hairmesh.convert', 'Convert', 'Convert', 'PLAY', {}),
+    'convert': ('hairmesh.convert', 'Build Meshes', 'Build Meshes', 'PLAY', {}),
     # 3.7: the original's Confirm / Cancel (10038) and ours, the Live / Baked view
-    'confirm': ('hairmesh.confirm_conversion', 'Confirm Conversion', 'Confirm', 'CHECKMARK', {}),
-    'cancel_conv': ('hairmesh.cancel_conversion', 'Cancel Conversion', 'Cancel', 'CANCEL', {}),
+    'confirm': ('hairmesh.confirm_conversion', 'Confirm Meshes', 'Confirm', 'CHECKMARK', {}),
+    'cancel_conv': ('hairmesh.cancel_conversion', 'Cancel Meshes', 'Cancel', 'CANCEL', {}),
     'view_live': ('hairmesh.conversion_view', 'Live View', 'Live', 'MOD_LATTICE', {'mode': 'LIVE'}),
     'view_baked': ('hairmesh.conversion_view', 'Baked View', 'Baked', 'MESH_DATA', {'mode': 'BAKED'}),
     'save': ('hairmesh.save_project', 'Save .hairmesh', 'Save', 'FILE_TICK', {}),   # 1c of the manual test of the lot ux5: back into the file it came from
@@ -541,7 +541,7 @@ def long_name(item):
 # the tabs of the HairMesh Menu (U5; the Box Helper of BoxCutter keeps the active one in its preferences too)
 TABS = (('SELECTION', 'Selection', 'The properties and actions of the selected anchors, curve, wall or group', 'HM:selection', 0),
         ('MODIFIERS', 'Modifiers', 'The modifiers: Profile, Extra and Topology, with their brushes', 'MODIFIER', 4),   # (a tab, not a sub-tool: the owner's decision; the number is new, the others stay)
-        ('CONVERSION', 'Conversion', 'The groups ticked for conversion, the loop step, the sliders, Convert', 'MOD_REMESH', 1),
+        ('CONVERSION', 'Build Meshes', 'The groups ticked for conversion, the loop step, the sliders, Build Meshes', 'MOD_REMESH', 1),
         ('OPTIONS', 'Viewport', 'What the viewport shows and how it reacts: the live preview, Drag on Head, the X-Ray, the guides', 'VIEW3D', 3),
         ('PROJECT', 'Project', 'The project of the scene: head, save / save as, import, new, migrate hair', 'FILE', 2))   # Project last (1a of the manual test of the lot ux5; the numbers kept: the saved menu_tab stays valid)
 TAB_SPLIT = TAB_UNITS / POPUP_UNITS_X                               # the icon column (the Box Helper: 0.09 of 20 units)
@@ -1422,7 +1422,7 @@ def group_rows(context, P, room=ROOM):
                 tick_rows = [[with_why(buttons(context, ('op', 'hairmesh.tick_group', 'Converted with a Group Above', 'CHECKBOX_HLT', {'group': g.id, 'toggle': True}, {'active': False})), more)]]
         else:
             makes = state != 'ticked' or g.id in {x.id for x, _n, _k in (ops_groups.plan_of(P) or [])}
-            tick_rows = [[buttons(context, ('prop', 'group_ticked', 'Convert This Group' + (' (No Mesh)' if not makes else ' (Own Mesh)' if state == 'ticked' and via is not None else '')))]]   # (a checkbox: rule 7 of lot 1.2b)
+            tick_rows = [[buttons(context, ('prop', 'group_ticked', 'Build This Group' + (' (No Mesh)' if not makes else ' (Own Mesh)' if state == 'ticked' and via is not None else '')))]]   # (a checkbox: rule 7 of lot 1.2b)
         # U4 (15/10/2026): the group's step edits the group alone; Match gives it (and the groups inside) the project
         # loop step, which the button says (part 2 of the lot ux7: the row "Project loop step" joined the button)
         match = dim_op(act('match', text=f'Match Project: {ops_groups.step_text(ps)}'), E.matchActs(P, g))   # (dimmed: already the project's)
@@ -1470,7 +1470,7 @@ def conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state):
     inside = any(G.isDescendant(P, s.id, g.id) for s in P.surfaces())
     if not lock_ok:
         if not own and inside:
-            out.append(f'No walls of its own: its sub-groups use their own settings. To change them all, tick {g.name} in the Conversion tab.')
+            out.append(f'No walls of its own: its sub-groups use their own settings. To change them all, tick {g.name} in the Build Meshes tab.')
         elif not own:
             out.append('No walls yet: these values apply to the walls made here.')
         else:
@@ -1480,7 +1480,7 @@ def conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state):
         mwhy = None                                                 # (Merge: said by the first sentence; Container below, it has its own reasons)
     elif mwhy is not None:
         if mwhy[0] == 'off':
-            out.append(f'{"Merge and Container act" if not cont_ok else "Merge acts"} on Convert: tick {g.name} (Conversion tab).')
+            out.append(f'{"Merge and Container act" if not cont_ok else "Merge acts"} on Build Meshes: tick {g.name} (Build Meshes tab).')
             cont_ok = True                                          # (said)
         elif mwhy[0] == 'one':
             out.append('Merge: one lock here, nothing to merge.')
@@ -1491,13 +1491,13 @@ def conversion_why(P, g, lock_ok, step_ok, mwhy, cont_ok, state):
         if not G.subGroups(P, g)[1:]:
             out.append('Container: no sub-groups.')
         elif m is None:
-            out.append(f'Container acts on Convert: tick {g.name}.')
+            out.append(f'Container acts on Build Meshes: tick {g.name}.')
         else:
             out.append('Container: its sub-groups are ticked on their own.' if state == 'ticked' else f'Container: no sub-group with walls goes into the mesh of {m.name}.')
     return ' '.join(out)
 
 
-SYM_LIVE = 'The mirrored half shows live while editing and goes into the mesh on Convert; Apply Symmetry makes it editable curves now'
+SYM_LIVE = 'The mirrored half shows live while editing and goes into the mesh on Build Meshes; Apply Symmetry makes it editable curves now'
 SYM_AXIS_OFF = 'Symmetry is off: switch it on above to mirror this group across the axis'
 
 
@@ -1507,10 +1507,10 @@ def sym_live_text(g, why):
     if why is None:
         return SYM_LIVE
     if why[0] == 'mesh':
-        on_convert = (f'On Convert, {g.name} goes into the mesh of {why[1].name}, which is mirrored by the Symmetry of '
+        on_convert = (f'On Build Meshes, {g.name} goes into the mesh of {why[1].name}, which is mirrored by the Symmetry of '
                       f'{why[1].name} (with it off, of the nearest group above it with Symmetry on): switch it there for the mesh')
     else:
-        on_convert = f'On Convert, the meshes inside follow {why[1].name}, whose own Symmetry is on'
+        on_convert = f'On Build Meshes, the meshes inside follow {why[1].name}, whose own Symmetry is on'
     return f'The mirrored half shows live while editing. {on_convert}. Apply Symmetry makes it editable curves now'
 # 3b of the lot ux8: in a ticked group with no walls the Loop Step stays live — setConv (13186) makes it the project loop
 # step S.step too, which the welded-trunk backfill between locks reads (backfillTrunk with CP = S, 2726) and the groups
@@ -1708,7 +1708,7 @@ def tree_list_rows(context, P, room=ROOM):
 
 
 class HAIRMESH_UL_conversion(bpy.types.UIList):
-    """The Conversion tab's groups: a list, so the wheel scrolls it in the pop-up (hm.rows has one row per group; the
+    """The Build Meshes tab's groups: a list, so the wheel scrolls it in the pop-up (hm.rows has one row per group; the
     tree's order, depth and open / closed groups come from conversion_tree)"""
     bl_idname = 'HAIRMESH_UL_conversion'
 
@@ -1780,13 +1780,13 @@ def meshes_text(P, room=ROOM):
     collect on ids, nothing built), named after their groups — as many names as two lines hold"""
     plan = ops_groups.plan_of(P)
     if plan is None:
-        return 'Convert makes: unknown (an item of the project is missing).'
+        return 'Build Meshes makes: unknown (an item of the project is missing).'
     if not plan:
         ticked = set(P.settings.convChecked)
-        return ('Convert makes no mesh: nothing ticked.' if not any(g.id in ticked for g in G.groupsOf(P)) else
+        return ('Build Meshes makes no mesh: nothing ticked.' if not any(g.id in ticked for g in G.groupsOf(P)) else
                 'Convert makes no mesh: the ticked groups have no walls.')
     names = [g.name for g, _n, _k in plan]
-    return capped(f'Convert makes {len(names)} mesh{"" if len(names) == 1 else "es"}: ', names, room)
+    return capped(f'Build Meshes makes {len(names)} mesh{"" if len(names) == 1 else "es"}: ', names, room)
 
 
 def sliders_text(P, t, room=ROOM):
@@ -1841,7 +1841,7 @@ def merge_dist_why(P):
     if t:
         ids = {g.id for g in t}
         if not E.convReaders(P, ids)[0]:
-            return 'The ticked groups have no walls yet: Convert reads the merge distance of the walls made in them.'
+            return 'The ticked groups have no walls yet: Build Meshes reads the merge distance of the walls made in them.'
         if not E.mergeReaders(P, ids):
             return 'No piece of these meshes has two locks that take it from the ticked groups: there is nothing to merge.'
     elif defaults_text(P)[1]:
@@ -1849,7 +1849,7 @@ def merge_dist_why(P):
             return 'No lock yet: locks made outside any group will use the project defaults.'
         return 'No lock reads the project defaults: every lock is in a group with its own values (tick the groups to edit them).'
     if not G.convValue(P, 'mergeTrunks'):
-        return 'Convert reads the merge distance only with Merge Shared Trunks on.'
+        return 'Build Meshes reads the merge distance only with Merge Shared Trunks on.'
     return None
 
 
@@ -1867,7 +1867,7 @@ def conversion_below(context, P, room=ROOM):
     idle = False
     plan = ops_groups.plan_of(P)
     m = len(plan) if plan else 0
-    said = ['Convert makes no mesh' if not m else f'Convert makes {m} mesh{"" if m == 1 else "es"}',
+    said = ['Build Meshes makes no mesh' if not m else f'Build Meshes makes {m} mesh{"" if m == 1 else "es"}',
             f'Sliders edit {len(t)} group{"" if len(t) == 1 else "s"}' if t else 'Sliders edit the project defaults']
     tip = [meshes_text(P, 1e6)] if G.groupsOf(P) else []            # (the names in the tooltip of the line's "i")
     if t:
@@ -1936,7 +1936,7 @@ def conversion_state(context, P):
     old = meshes.out_of_date(root, P) if root is not None else []
     n = len(ms)
     if old:
-        return f'{len(old)} of {n} converted meshes changed since (edits): Convert again rebuilds only those.'
+        return f'{len(old)} of {n} converted meshes changed since (edits): Build Meshes again rebuilds only those.'
     view = CONV.viewOf(P)
     return f'{n} converted mesh{"" if n == 1 else "es"}' + (' shown (Baked).' if view == 'baked' else ' hidden (Live).' if view == 'live' else ', some shown.')
 
@@ -3131,7 +3131,7 @@ class HAIRMESH_MT_subtools(bpy.types.Menu):
 
 
 class HAIRMESH_MT_menu(bpy.types.Menu):
-    """Show the Hair Shapes actions: the sub-tools, Convert, Confirm, Cancel, Live and Baked, Visibility, the Hair Shapes Menu and the Hair Shapes Outliner"""
+    """Show the Hair Shapes actions: the sub-tools, Build Meshes, Confirm, Cancel, Live and Baked, Visibility, the Hair Shapes Menu and the Hair Shapes Outliner"""
     bl_idname = 'HAIRMESH_MT_menu'
     bl_label = 'Hair Shapes Menu'
 
@@ -3181,10 +3181,10 @@ class HAIRMESH_MT_group(bpy.types.Menu):
 
 
 class HAIRMESH_MT_conversion(bpy.types.Menu):
-    """Show the Conversion tab: the groups ticked for conversion, the sliders that edit them (or the project
+    """Show the Build Meshes tab: the groups ticked for conversion, the sliders that edit them (or the project
     defaults), the loop step from the active object's height, Convert"""
     bl_idname = 'HAIRMESH_MT_conversion'
-    bl_label = 'Hair Shapes Conversion'
+    bl_label = 'Build Hair Shapes Meshes'
 
     @classmethod
     def poll(cls, context):

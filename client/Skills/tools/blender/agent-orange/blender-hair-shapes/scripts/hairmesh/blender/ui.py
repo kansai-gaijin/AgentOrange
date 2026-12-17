@@ -31,7 +31,7 @@ class HAIRMESH_PT_selection(bpy.types.Panel):
     bl_region_type = 'UI'
     bl_category = 'Hair Shapes'
     bl_label = 'Selection'
-    bl_order = 1
+    bl_order = 2
 
     @classmethod
     def poll(cls, context):
@@ -179,12 +179,12 @@ class HAIRMESH_PT_group(bpy.types.Panel):
 
 
 class HAIRMESH_PT_conversion(bpy.types.Panel):
-    """The Conversion tab: the ticked groups, the sliders over them, the loop step, Convert."""
+    """The Build Meshes tab: the ticked groups, the sliders over them, the loop step, Convert."""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = 'Hair Shapes'
-    bl_label = 'Conversion'
-    bl_order = 2
+    bl_label = 'Build Meshes'
+    bl_order = 3
     bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
@@ -207,7 +207,7 @@ class HAIRMESH_PT_project(bpy.types.Panel):
     bl_region_type = 'UI'
     bl_category = 'Hair Shapes'
     bl_label = 'Project'
-    bl_order = 4                                                    # after Options (1a of the manual test of the lot ux5)
+    bl_order = 0                                                    # first (Hair from Shapes 1.2.131: the project and its head come before the work on them; after Options from the lot ux5)
 
     def draw_header(self, context):
         self.layout.label(text='', **icons.icon_kw(tool.LOGO))     # the hair-in-a-ring logo
@@ -253,7 +253,7 @@ class HAIRMESH_PT_options(bpy.types.Panel):
     bl_region_type = 'UI'
     bl_category = 'Hair Shapes'
     bl_label = 'Viewport'
-    bl_order = 3
+    bl_order = 4
 
     @classmethod
     def poll(cls, context):

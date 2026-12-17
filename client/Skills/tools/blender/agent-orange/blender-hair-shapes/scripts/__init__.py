@@ -1,6 +1,8 @@
 """Hair from Shapes (GPL-3.0-or-later), as a Blender add-on: the same library agents call (hair_shapes.py), as buttons in
-the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
+the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand. Its panels follow the work:
 
+  Project    the Hair Shapes project (+ makes one) and its Head: the Project dropdown and the Hair Shapes tab's
+             project are one, braids, buns and cards go in its collection
   Reference Views  pictures of the style from cameras round the head (front, 45, left, back), on those cameras
              over the view, lined up with the head: draw against them, check from the same spots
   Hair cap   the scalp the hair roots on, never rendered: + (Make Hair Cap) finds a hairline from the ears;
@@ -11,7 +13,7 @@ the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand.
   Braids     a three-strand braid along a drawn curve, or a braided bun where the 3D cursor is, each a section
              with live strands
   Shapes     tubes on or off, stack the sections (the collection's children, the first nearest the scalp)
-  Convert    the active section collection to live hair, with its settings in the redo panel;
+  Convert    a lock section picked from its menu to live hair, with its settings in the redo panel;
              Cards to Hair: imported hair cards, a section and hair each (a re-import keeps the hair)
   Bake       guides (comb them, the children stay live), strands (everything real), unbake
   Use        follow the head (cut-scenes in Blender), export a groom (.abc) for a game engine
@@ -1614,6 +1616,7 @@ class HS_PT_material(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
+    bl_order = 4
 
     def draw(self, context):
         lay = self.layout
@@ -1770,6 +1773,7 @@ class HS_PT_settings(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
+    bl_order = 3
 
     @classmethod
     def poll(cls, context):
@@ -1801,11 +1805,14 @@ class HS_PT_settings(bpy.types.Panel):
             seen.add(base)
 
 
-class HS_PT_panel(bpy.types.Panel):
-    bl_label = "Hair from Shapes"
+class HS_PT_project(bpy.types.Panel):
+    """First in the Hair tab (1.2.131): the project and its head, which the reference views and every section need,
+    the hair cap, the material new hair gets and the viewport share."""
+    bl_label = "Project"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
+    bl_order = 0
 
     def draw(self, context):
         sc, lay = context.scene, self.layout
@@ -1822,6 +1829,19 @@ class HS_PT_panel(bpy.types.Panel):
         row.operator("hair_shapes.fit_cap", text="", icon="MOD_SHRINKWRAP")
         col.prop(sc, "hs_material", text="Material")
         col.prop(sc, "hs_viewport", text="Viewport", slider=True)
+
+
+class HS_PT_panel(bpy.types.Panel):
+    """After the project and the reference views, the work in its order: draw (Hair Shapes, braids), the shapes
+    (stack, tubes), hair from them, bake, use."""
+    bl_label = "Sections and Hair"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Hair"
+    bl_order = 2
+
+    def draw(self, context):
+        sc, lay = context.scene, self.layout
         box = lay.box()
         box.label(text="Hair Shapes (draw locks on the head)")
         if _tools_on:
@@ -1829,7 +1849,7 @@ class HS_PT_panel(bpy.types.Panel):
             box.prop(sc.hairmesh, "draw_reference")
             box.operator("hair_shapes.fit_reference", icon="SNAP_FACE")
             box.operator_menu_enum("hair_shapes.shape_strands", "group", text="Strands from Hair Shapes")
-            box.label(text="Curves root to tip, walls between them, Convert (D), then Strands", icon="INFO")
+            box.label(text="Curves root to tip, walls between them, Build Meshes (D), then Strands", icon="INFO")
         else:
             box.label(text="Off: the separate HairMesh add-on is enabled", icon="ERROR")
         box = lay.box()
@@ -1870,7 +1890,7 @@ class HS_PT_panel(bpy.types.Panel):
 CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
            HS_OT_bun, HS_OT_braid,
-           HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_panel,
+           HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project, HS_PT_panel,
            HS_PT_settings, HS_PT_material)
 
 
@@ -1891,7 +1911,7 @@ def register():
     bpy.types.Scene.hs_viewport = FloatProperty(name="Viewport", default=0.1, min=0.0, max=1.0, update=_viewport_share,
                                                 description="Share of the hair shown in the viewport (renders get all). "
                                                             "A full head at 1 can crash Material Preview")
-    ref_views.register()  # first: its panel tops the Hair tab (the pictures come before the drawing)
+    ref_views.register()  # its panel comes second in the Hair tab (bl_order): after the project and its head
     for c in CLASSES:
         bpy.utils.register_class(c)
     bpy.types.Material.hs_hair = PointerProperty(type=HS_HairMaterial)

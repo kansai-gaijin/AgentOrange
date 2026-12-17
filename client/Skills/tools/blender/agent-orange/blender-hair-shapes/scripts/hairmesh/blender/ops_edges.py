@@ -32,14 +32,14 @@ KEYS = ((('Release',), 'Deselect the Edges in the Box'), (('Esc',), 'Cancel'))
 CLICK_PX = 4                                                        # a Ctrl + drag this short is a Ctrl + click (6044)
 PICK_PX = 8                                                         # near the outline (3660)
 NO_EDGES = 'No edges selected: click an edge of a converted mesh (Edges tool)'
-NO_MESH = 'No converted mesh yet: convert the hair (D > Conversion), then pick its edges here.'
+NO_MESH = 'No converted mesh yet: convert the hair (D > Build Meshes), then pick its edges here.'
 HELP = '\n'.join(('Click: pick an edge of a converted mesh. Shift + click adds.',
                   'Double click: the edge loop, up to a fork.',
                   'Ctrl + click: take an edge off (double click: the loop). Ctrl + drag: take off a box.',
                   'Ctrl + Shift + click: the shortest path from the last edge.',
                   'Shift + RMB: Path → Curve, Deselect.',
                   'Esc: deselect, then back to Select.'))
-HIDDEN = 'The converted meshes are hidden: show them (Baked in D > Conversion) to pick their edges.'
+HIDDEN = 'The converted meshes are hidden: show them (Baked in D > Build Meshes) to pick their edges.'
 
 memo = None                                                         # S.edgeClick (ClickMemo): the last click, never in the undo
 hover = None                                                        # the edge under the cursor: (mesh id, its token, edge), or None

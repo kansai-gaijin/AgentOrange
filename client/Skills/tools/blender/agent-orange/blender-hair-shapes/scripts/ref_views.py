@@ -192,6 +192,7 @@ class HS_PT_references(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
+    bl_order = 1  # after the Project panel, whose Head the pictures need (Hair from Shapes 1.2.131)
 
     def draw(self, context):
         sc, lay = context.scene, self.layout

@@ -38,7 +38,7 @@ def nothing_to_convert(P):
     """why Convert would make no mesh, in the original's words (startConversion 14243: "Tick the groups to convert";
     10023: "The ticked groups contain no walls" — walls, in the port), else None"""
     if not [g for g in P.settings.convChecked if g in P.items]:
-        return 'Tick the groups to convert (the Conversion tab)'
+        return 'Tick the groups to convert (the Build Meshes tab)'
     if not CV.conversionPlan(P):
         return 'The ticked groups contain no walls'
     return None
@@ -78,13 +78,13 @@ def _why_tooltip(context, fn, doc):
 def _done_report(n, seconds, stats):
     reused = stats.get('reused', 0)
     how = f' ({stats.get("built", n)} built, {reused} unchanged)' if reused else ''
-    return f'Hair Shapes: {n} mesh{"" if n == 1 else "es"} converted in {seconds:.1f} s{how}. Orange = preview: Confirm or Cancel (D > Conversion)'
+    return f'Hair Shapes: {n} mesh{"" if n == 1 else "es"} converted in {seconds:.1f} s{how}. Orange = preview: Confirm or Cancel (D > Build Meshes)'
 
 
 class HAIRMESH_OT_convert(bpy.types.Operator):
-    """Convert the ticked groups into quad meshes: a preview (orange) to Confirm or Cancel. The walls and curves converted are hidden; Live / Baked switches the view"""
+    """Build quad meshes from the ticked groups: a preview (orange) to Confirm or Cancel. The walls and curves converted are hidden; Live / Baked switches the view"""
     bl_idname = 'hairmesh.convert'
-    bl_label = 'Convert Hair Shapes Groups'
+    bl_label = 'Build Hair Shapes Meshes'
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -225,13 +225,13 @@ class HAIRMESH_OT_convert(bpy.types.Operator):
 
 
 def _no_pending(P):
-    return None if P is None or P.conv else 'No conversion is pending: Convert first (D > Conversion)'
+    return None if P is None or P.conv else 'No conversion is pending: Build Meshes first (D > Build Meshes)'
 
 
 class HAIRMESH_OT_confirm_conversion(bpy.types.Operator):
     """Keep the converted meshes: the preview becomes the hair mesh; a mesh of these groups from an earlier conversion is refilled in place (its object keeps its name, modifiers, materials and collection)"""
     bl_idname = 'hairmesh.confirm_conversion'
-    bl_label = 'Confirm Hair Shapes Conversion'
+    bl_label = 'Confirm Hair Shapes Meshes'
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -259,7 +259,7 @@ class HAIRMESH_OT_confirm_conversion(bpy.types.Operator):
 class HAIRMESH_OT_cancel_conversion(bpy.types.Operator):
     """Drop the converted preview: its meshes are deleted and the walls and curves come back"""
     bl_idname = 'hairmesh.cancel_conversion'
-    bl_label = 'Cancel Hair Shapes Conversion'
+    bl_label = 'Cancel Hair Shapes Meshes'
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -293,7 +293,7 @@ def view_why(P, mode):
         return NO_PROJECT
     v = CONV.viewOf(P)
     if v is None:
-        return 'No converted meshes yet: Convert first (D > Conversion)'
+        return 'No converted meshes yet: Build Meshes first (D > Build Meshes)'
     if v == mode.lower():
         return ('Already Live: the walls and curves are shown, the meshes hidden' if mode == 'LIVE'
                 else 'Already Baked: the meshes are shown, their walls and curves hidden')

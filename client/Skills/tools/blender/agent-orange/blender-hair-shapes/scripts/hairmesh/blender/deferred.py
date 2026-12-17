@@ -252,7 +252,7 @@ def _restore(context, op=None):
 class HAIRMESH_OT_commit_setting(bpy.types.Operator):
     """Rebuild the preview and keep the new setting (one undo step) when the slider is let go"""
     bl_idname = 'hairmesh.commit_setting'
-    bl_label = 'Hair Shapes Conversion Setting'                        # the undo step's name (Edit > Undo History)
+    bl_label = 'Hair Shapes Build Meshes Setting'                        # the undo step's name (Edit > Undo History)
     bl_options = {'UNDO', 'INTERNAL'}
 
     @classmethod

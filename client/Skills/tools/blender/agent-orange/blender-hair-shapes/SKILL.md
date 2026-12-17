@@ -1752,8 +1752,9 @@ only adds the root of each converted lock and the strands.
   then the Hair Shapes tool (Shift+Alt+H): **2** draws a curve (click along the head root first, Enter), **F** makes
   walls between the selected curves (Alt+F closes them into a volume lock). In the Select sub-tool (1),
   Alt+A then A twice selects every curve in the order drawn, the order F needs. The new walls stay
-  selected: Width Segments and Bulge (D, Selection) set them all at once. **D** > Conversion >
-  Convert, Confirm. Then **Strands from Hair Shapes**: one live hair object per group. Pick **All groups**
+  selected: Width Segments and Bulge (D, Selection) set them all at once. **D** > Build Meshes >
+  **Build Meshes**, Confirm (called Conversion > Convert before 1.2.131; the operator is still
+  `hairmesh.convert`). Then **Strands from Hair Shapes** (Hair tab, Sections and Hair panel): one live hair object per group. Pick **All groups**
   (the groups without strands get them) or one group (its strands are made again with the settings, so
   a fringe and a hanging lock each get their own). Its settings (the Adjust Last Operation panel)
   include Clump size, Clumping, Clump shape and Tip spread, Frizz, Noise and Add strays; without them
@@ -2068,6 +2069,11 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   Hair Shapes Outliner lists only its own groups, its collection tree (`sync_collections`) leaves a braid's
   collection and objects where they are, and after a save and reload the braid is still under the project
   and its hair still grows. The panels were not tried by hand in a window.
+- **Panel order (1.2.131):** the Hair tab runs Project (Project, Head, Hair cap, Material, Viewport),
+  Reference Views, Sections and Hair (Hair Shapes, Braids, Shapes, Convert, Bake, Use), then Hair
+  Settings and Hair Material for the selected hair. The Hair Shapes tab runs Project, Outliner,
+  Selection, Build Meshes (was Conversion), Viewport, Shortcuts. Only labels and order changed: every
+  operator id is the same.
 - Turn off **Attach Head to Project** in New Project, or use `S.project(head, name, attach_head=False)`,
   to read a head without changing its tags or parent. Keep the project root and the head together
   yourself when moving or appending such a project.

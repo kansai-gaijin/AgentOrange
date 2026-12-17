@@ -163,7 +163,7 @@ class HairMeshTubeProps(PropertyGroup):
     tube_collapse: BoolProperty(name='Collapse the Tip', description='The end of the lock narrows to one point (on by default)', get=_get('collapse', False, bool), set=_set('collapse', bool))   # (!!it.p.collapse, 7184)
     tube_tip_len: FloatProperty(name='Tip Length', description='Share of the length over which the tip narrows', min=0.02, max=0.8, step=1,
                                 get=_get('tipLen', 0.25, float), set=_set('tipLen', f32))
-    tube_step: FloatProperty(name='Loop Step', description="This modifier's own loop step: the loops of its lock after Convert, and of its preview now. 0: its group's step (the lock gets it on Convert)",
+    tube_step: FloatProperty(name='Loop Step', description="This modifier's own loop step: the loops of its lock after Build Meshes, and of its preview now. 0: its group's step (the lock gets it on Build Meshes)",
                              min=0.0, soft_max=10000.0, precision=2, get=_get('step', 0.0, float), set=lambda self, v: _set_step(v))
 
 
@@ -509,8 +509,8 @@ def tube_rows(context, P, t, room):
         rows.append(block(f'tube_part_{k}', name, 'DOT', inner, k == 0))
     own = t.p.get('step')
     inh = TB.tubeStep(P, TB_inherit(t)) if not own else None
-    why = (f"Its own: only this modifier's lock (a group of its own on Convert). 0 inherits {_inherit_from(P, t)}." if own
-           else f'Inherits {_inherit_from(P, t)}: {inh:.4g}. The preview shows the loops Convert will make.')
+    why = (f"Its own: only this modifier's lock (a group of its own on Build Meshes). 0 inherits {_inherit_from(P, t)}." if own
+           else f'Inherits {_inherit_from(P, t)}: {inh:.4g}. The preview shows the loops Build Meshes will make.')
     rows += [[GAP], [field('Loop Step', ('prop', measure(P, 'tube_step'), ''), (1.0, [why_item(why)]))],   # (lot 4.7b item 4, ours: the loops it will have; the preview shows them)
              [('prop', 'tube_collapse', 'Collapse the Tip')]]
     if t.p.get('collapse'):

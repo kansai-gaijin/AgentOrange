@@ -527,7 +527,7 @@ def _tick_tip(context, gid):
                      'its own walls a piece of their own (it is a Container: they and each of its sub-groups come apart)')
         else:
             where = f'merged with the piece of {unit.name} (a Container above keeps its sub-groups apart)'
-        return (f'Included through {via.name}, which is ticked: the Conversion sliders edit it and Convert puts it in the mesh of {via.name}, {where}. '
+        return (f'Included through {via.name}, which is ticked: the Build Meshes sliders edit it and Build Meshes puts it in the mesh of {via.name}, {where}. '
                 f'It cannot be left out while {via.name} is ticked. Click to tick it on its own too: it is then converted as a mesh of its own, not merged with {via.name}')
     if state != 'ticked':
         return None
@@ -535,7 +535,7 @@ def _tick_tip(context, gid):
         return (f'{g.name} is ticked but makes no mesh: every wall inside it is in a sub-group ticked on its own (each its own mesh), '
                 'or it has none' + (f'. It stays included through {via.name} for the sliders' if via is not None else ''))
     own = (f'Ticked on its own inside {via.name} (also ticked): converted as a mesh of its own, apart from {via.name} (not merged with it). '
-           f'Untick: back into the mesh of {via.name} (it stays included)') if via is not None else f'Ticked: Convert makes the mesh "{g.name} mesh". Untick: not converted'
+           f'Untick: back into the mesh of {via.name} (it stays included)') if via is not None else f'Ticked: Build Meshes makes the mesh "{g.name} mesh". Untick: not converted'
     pieces, carried = CV.meshPieces(P, g)
     if not carried:
         return own
@@ -547,7 +547,7 @@ def _tick_tip(context, gid):
 
 
 class HAIRMESH_OT_tick_group(bpy.types.Operator):
-    """Tick / untick this group for conversion (the Conversion sliders edit the ticked groups; Convert makes their meshes)"""
+    """Tick / untick this group for conversion (the Build Meshes sliders edit the ticked groups; Build Meshes makes their meshes)"""
     bl_idname = 'hairmesh.tick_group'
     bl_label = 'Tick Hair Shapes Group for Conversion'
     bl_options = {'REGISTER', 'UNDO'}
@@ -570,7 +570,7 @@ class HAIRMESH_OT_tick_group(bpy.types.Operator):
                     return f'{g.name} is already the only group ticked'
             except Exception:                                       # (a tooltip must never raise)
                 pass
-            return 'Tick this group alone: the others are unticked (the Conversion sliders then edit this group)'
+            return 'Tick this group alone: the others are unticked (the Build Meshes sliders then edit this group)'
         try:
             return _tick_tip(context, properties.group) or cls.__doc__
         except Exception:                                           # (a tooltip must never raise: an unreadable project text)

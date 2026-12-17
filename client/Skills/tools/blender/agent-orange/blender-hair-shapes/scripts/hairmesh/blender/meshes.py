@@ -511,7 +511,7 @@ def banner(P):
         return None
     if P.conv:
         n = len(P.conv['entries'])
-        return (f'CONVERSION PREVIEW · {n} mesh{"" if n == 1 else "es"} (orange) · Confirm or Cancel: D > Conversion', 'preview')
+        return (f'CONVERSION PREVIEW · {n} mesh{"" if n == 1 else "es"} (orange) · Confirm or Cancel: D > Build Meshes', 'preview')
     ms = CONV.meshes(P)
     if not ms:
         return None
@@ -519,7 +519,7 @@ def banner(P):
     n = len(ms)
     what = f'{n} converted mesh{"" if n == 1 else "es"}'
     if view == 'baked':
-        return (f'BAKED · {what} shown, walls and curves hidden · Live: D > Conversion', 'baked')
+        return (f'BAKED · {what} shown, walls and curves hidden · Live: D > Build Meshes', 'baked')
     if view == 'live':
-        return (f'LIVE · {what} hidden · Baked: D > Conversion', 'live')
-    return (f'{what}, some shown · Live / Baked: D > Conversion', 'live')
+        return (f'LIVE · {what} hidden · Baked: D > Build Meshes', 'live')
+    return (f'{what}, some shown · Live / Baked: D > Build Meshes', 'live')

@@ -252,7 +252,7 @@ CONV_DESC = {'step': 'Distance between neighboring loops along the lock (0: the 
              'tipMode': 'Point: all columns meet in one vertex. Gradual: one column is removed per loop towards the tip (one triangle per loop)',
              'relax': 'Evens out the loop spacing along every curve (guide and shared loops stay in place)',
              'mergeTrunks': 'Where locks run along welded curves (a common trunk), weld their coincident vertices and remove the double walls: facing walls both go, same-facing walls keep one',
-             'mergeDist': 'Set how far apart vertices of locks welded along a trunk may lie to be welded into one. Auto: a quarter of the loop step (0 or the button beside). Lock tips are never welded. Convert reads it with Merge Shared Trunks on',
+             'mergeDist': 'Set how far apart vertices of locks welded along a trunk may lie to be welded into one. Auto: a quarter of the loop step (0 or the button beside). Lock tips are never welded. Build Meshes reads it with Merge Shared Trunks on',
              # (1.0.3: the checkbox #detailProxy, hair-modeler.clean.html:574 there)
              'proxy': 'Place the loops of a lock with detail on it (a dent, a groove, curves forking inside it: X / Y) as on the simple tube around the detail, and carry them over to the detailed curves: straight rings instead of chevrons. Loops get up to 15% denser there. Places where locks part (welded trunks, forks) are not touched; a simple tube is built as before'}
 
@@ -729,9 +729,9 @@ class HairMeshSceneProps(PropertyGroup):
     group_guides: EnumProperty(name='Curves & Anchors', description='Auto: curves and anchors are shown only while working with something inside this group', items=GUIDE_MODE_ITEMS, get=_group_enum('guides')[0], set=_group_enum('guides')[1])
     group_container: BoolProperty(name='Container', description='Sub-groups inside are converted each on its own (never merged with each other)', get=_group_flag('container')[0], set=_group_flag('container')[1])
     group_loose: BoolProperty(name='Free Curves Visible', description='Curves joined to no wall and no modifier stay shown while the group is not worked on (Auto mode)', get=_group_flag('loose')[0], set=_group_flag('loose')[1])
-    group_sym_on: BoolProperty(name='Symmetry', description='Mirror everything inside this group: the mirrored half shows live and goes into the mesh on Convert (a group converted inside one above it is mirrored by the Symmetry of that group there)', get=_group_flag('sym_on')[0], set=_group_flag('sym_on')[1])
+    group_sym_on: BoolProperty(name='Symmetry', description='Mirror everything inside this group: the mirrored half shows live and goes into the mesh on Build Meshes (a group converted inside one above it is mirrored by the Symmetry of that group there)', get=_group_flag('sym_on')[0], set=_group_flag('sym_on')[1])
     group_sym_axis: EnumProperty(name='Axis', description='The mirror axis (the plane goes through the head center)', items=SYM_AXIS_ITEMS, get=_group_enum('sym_axis')[0], set=_group_enum('sym_axis')[1])
-    group_ticked: BoolProperty(name='Convert This Group', description='Ticked for conversion: the Conversion sliders edit it and Convert makes its mesh', get=_group_flag('ticked')[0], set=_group_flag('ticked')[1])
+    group_ticked: BoolProperty(name='Build This Group', description='Ticked for conversion: the Build Meshes sliders edit it and Build Meshes makes its mesh', get=_group_flag('ticked')[0], set=_group_flag('ticked')[1])
     # the project's view settings kept in the file (settings.xray, 11318): the curves and anchors drawn through the head
     settings_xray: FloatProperty(name='X-Ray', description='How much the curves and anchors show through the head and the walls (0: hidden behind them)', min=0.0, max=1.0, subtype='FACTOR', get=_get_xray, set=_set_xray)
     settings_show_anchors: BoolProperty(name='Anchors', description='Show every anchor; hidden, the selected ones too, and none can be clicked', get=_view_flag('showAnchors')[0], set=_view_flag('showAnchors')[1])

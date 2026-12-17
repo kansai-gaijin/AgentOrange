@@ -9,7 +9,9 @@ where the Hair Shapes tools must leave them alone: their outliner, their collect
 save and reload. The hair of every section still grows after the reload.
 
 A drawn section (a Hair Shapes group) is the project's: Delete Section takes it out of the project, so it does not
-come back after a reload; Stack, Tubes and Hide leave it as it is; Convert Section refuses it."""
+come back after a reload; Stack, Tubes and Hide leave it as it is; Convert Section refuses it.
+
+The panels go in the order of the work, and Hair Shapes' Convert reads Build Meshes (1.2.131), its id unchanged."""
 import importlib
 import math
 import os
@@ -276,7 +278,29 @@ def test_no_project():
     assert addon._project_label(bpy.context) == f"{hs.SHAPES} (lock sections)"
 
 
+def test_panels():
+    """the sidebar's panels in their order (bl_order), and the new words on the same operators"""
+    def order(tab):
+        found = [c for c in bpy.types.Panel.__subclasses__() if getattr(c, "bl_category", "") == tab
+                 and c.bl_region_type == "UI" and not getattr(c, "bl_parent_id", "") and c.__name__ != "HAIRMESH_PT_hidden"
+                 and getattr(bpy.types, c.__name__, None) is c]
+        return [c.bl_label for c in sorted(found, key=lambda c: getattr(c, "bl_order", 0))]
+    assert order("Hair") == ["Project", "Reference Views", "Sections and Hair", "Hair Settings", "Hair Material"], \
+        order("Hair")
+    assert order("Hair Shapes") == ["Project", "Outliner", "Selection", "Build Meshes", "Viewport", "Shortcuts"], \
+        order("Hair Shapes")
+    assert bpy.types.HAIRMESH_OT_convert.bl_idname == "hairmesh.convert"
+    assert bpy.types.HAIRMESH_OT_convert.bl_label == "Build Hair Shapes Meshes"
+    tool = importlib.import_module(_pkg.__name__ + ".blender.tool")
+    assert tool.ACT["convert"][:3] == ("hairmesh.convert", "Build Meshes", "Build Meshes"), tool.ACT["convert"]
+    for op in ("hair_shapes.convert", "hair_shapes.shape_strands", "hair_shapes.stack", "hair_shapes.delete_section",
+               "hairmesh.convert", "hairmesh.confirm_conversion", "hairmesh.new_project", "hairmesh.set_head"):
+        mod, name = op.split(".")
+        assert hasattr(getattr(bpy.ops, mod), name), op
+
+
 def main():
+    test_panels()
     test_no_project()
     _gid, braid_objects = build()
     path = os.path.join(tempfile.mkdtemp(), "project.blend")
