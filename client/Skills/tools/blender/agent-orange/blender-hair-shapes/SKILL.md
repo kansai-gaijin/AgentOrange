@@ -484,6 +484,36 @@ ornaments):
       the tie. One that rounds a blunt tip and comes back up the other side is cut at the tip.
       `S.tie_lines(lines, tie)` does both for your own lines. `S.through_tie(lines, tie, cap)` adds
       the roots.
+    - **A short piece on a flick** (1.2.115). A line's root is its end nearer the tie. Where a lock
+      flicks back towards the tie, a short piece traced along the flick has its tip nearer the tie
+      than its other end. Rooted from its tip it runs from the tie straight to the lock's tip and
+      back up the flick. Grown, that shows as loose strings beside the tail.
+      - Now the lines beside a piece tell which way it runs. A line that begins by the tie (its
+        near end under half as far from the tie as its far end) is sure of its way. Every other
+        line runs the way the nearest settled lines alongside it run. Where none lies alongside,
+        the line whose ends differ most in distance from the tie goes by that distance and tells
+        the rest.
+      - `info["tie_turned"]` says how many lines begin at their further end for this.
+      - `info["tie_unsure"]` says how many lines had both ends about as far from the tie (they
+        differ by less than a quarter of the way between them) and no line of a clear direction
+        alongside. Those go by the distance, as before 1.2.115, the same way as each other where
+        they lie together. That is a guess. When it is not 0, call `flow_group` again with the
+        faces of the lock those pieces lie on as well, so its long lines are in the same call.
+      - `S.tie_lines(lines, tie, report)` with a dict fills `report["turned"]` and
+        `report["unsure"]` with indices into the lines it returns. Give it all the lines of the
+        tail in one call. A few lines at a time have nothing beside them to tell.
+      - Not named: a piece alone in its call whose tip is clearly nearer the tie than its
+        beginning (by more than that quarter). It goes by the distance, tip first. Nothing in
+        one line tells that, so trace no piece of a flick alone.
+      - Curves to Hair Shapes > Hangs From Tie does the same and names the unsure curves' count
+        in its report.
+      - Checked on the traced lines of one hair15 pigtail lock, in background, with a sphere
+        standing in for the head. Of its 15 lines one is a 6.6 cm piece along the flick, its
+        ends 29.7 and 29.9 cm from the tie, the tip the nearer. Before, it began at the tip.
+        Now it ends there, on the same point as the long lines. Leave Out Stubs at 0.8 kept all
+        15 lines before and after. Two more such pieces traced alone: `tie_unsure` 2, and they
+        lie as before. Traced with the 15: all three turned, ending within 3 mm of the tip, all
+        17 kept. Not run: the real head, the scene, growing the hair.
     - `stubs=.8` leaves out lines that don't end where the lines beside them end, as Leave Out
       Stubs does. A closed plume traced with its stubs, and with a line that went round its tip
       left whole, grew flat fins beside the tip. `info["stubs"]` says how many lines went,
@@ -719,10 +749,18 @@ ornaments):
       2.1 cm, as far as the lock itself reaches. (In 1.2.103, which judged the traces alone,
       those were `stubs=.4` and `stubs=.8`.) Converting does not mend a short curve. Leave it out.
     - Several locks from one tie (spikes fanned over a pigtail): trace the cluster once with
-      `S.flow_lines` over every face past the tie, then group the lines by where their tips meet.
-      Give each face to the lock of its nearest line and call `flow_group` once per lock. Lines
-      that end on the region's edge, not at a tip, belong to the tail below. On a sculpt this split
-      a plume into its four locks with no lasso.
+      `S.flow_lines` over every face past the tie. Turn the lines root first with one
+      `S.tie_lines(lines, tie, report)` over all of them, then group them by where their tips
+      (their last points) meet. Give each face to the lock of its nearest line and call
+      `flow_group` once per lock. Lines that end on the region's edge, not at a tip, belong to the
+      tail below. On a sculpt this split a plume into its four locks with no lasso.
+      - Turn all the lines in one call, before grouping (1.2.115). The tip of a short piece on a
+        flick is told by the long lines beside it. Before 1.2.115 such pieces came out tip first,
+        their last points lay at the other end of the flick, and they fell into a lock of their
+        own: on hair15 two pieces of 6.7 and 6.8 cm made a lock of two.
+      - A line that `report["unsure"]` still names has no tip to group by. Put it in the lock of
+        the line nearest it. A lock made only of such lines is not a lock: give its faces to the
+        lock beside it.
     - Comb the scalp sections to end inside the opening, a few millimetres before the tie's plane.
       The hair that hangs from it starts under them, so nothing shows of its way up from the scalp.
     - From the opening each line leaves along the hole, then turns for where its lock starts. Since

@@ -880,13 +880,94 @@ def tie_frame(tie, surface):
     return c, a, r, foot
 
 
-def tie_lines(lines, tie):
+TIE_LEVEL = 0.25                                                    # ends whose distances from the tie differ by less than this share of the way between them are level
+TIE_ALONG = 0.5                                                     # a line runs along another when its ends lie further apart along that one than this share of the way between them
+
+
+def _tie_ways(lines, c):
+    """which of `lines` run tip-first, and which only by a guess (1.2.115): two lists of indices. The lines hang
+    from a tie at `c` and come with their end nearer the tie first, as tie_lines() turns them.
+    The nearer end is a line's root while hair runs away from the tie. Where a lock flicks or curls back towards
+    the tie its tip is the nearer end, and a short piece traced along the flick alone comes out tip-first: rooted
+    through the tie, it runs from the opening straight to the lock's tip and back up the flick.
+    So only a line that begins by the tie is sure of its way: its near end nearer the tie than TIE_PASS of its far
+    end. Every other line asks the lines that are settled and lie alongside it: both its ends nearer such a line
+    than they are to each other, and further apart along that line than TIE_ALONG of the way between them (a line
+    that lies across another is told nothing by it). Of those the nearest speak, the ones no further off than twice
+    the nearest, each with one vote: the line runs the way most of them do. A line they turn or confirm is settled
+    and speaks in the next round.
+    Where nobody speaks, the line left whose ends differ most in distance from the tie, as a share of the way
+    between them, goes by that distance, and the rest ask again. So the clearer line tells the less clear, and
+    pieces that lie along each other come out running the same way. A line whose ends are level (they differ by
+    less than TIE_LEVEL of the way between them) and that goes by its distance all the same is a guess, and so is
+    a line that only guesses spoke to. Lines that are sure are never asked."""
+    n = len(lines)
+    P = [np.array([tuple(p) for p in l], float).reshape(-1, 3) for l in lines]
+    P = [p if len(p) > 1 else p.repeat(2, 0) for p in P]
+    ends = np.stack([np.stack((p[0], p[-1])) for p in P])
+    d = np.linalg.norm(ends - np.array(tuple(c), float), axis=2)
+    settled = d[:, 0] < TIE_PASS * d[:, 1]
+    ask = np.flatnonzero(~settled)
+    if not len(ask):
+        return [], []
+    chord = np.linalg.norm(ends[ask, 1] - ends[ask, 0], axis=1)
+    clear = np.abs(d[ask, 1] - d[ask, 0]) / np.maximum(chord, 1e-12)
+    pts = ends[ask].reshape(-1, 3)
+    rows = np.arange(len(pts))
+    run, off = np.zeros((len(ask), n)), np.full((len(ask), n), np.inf)
+    for j, p in enumerate(P):                                       # where each asking line's two ends lie along line j
+        a, s = p[:-1], np.diff(p, axis=0)
+        ss = (s * s).sum(1)
+        seg = np.sqrt(ss)
+        at = np.concatenate(([0.0], np.cumsum(seg)[:-1]))
+        t = np.clip(((pts[:, None] - a[None]) * s[None]).sum(2) / np.maximum(ss, 1e-18), 0.0, 1.0)
+        gap = np.linalg.norm(a[None] + t[..., None] * s[None] - pts[:, None], axis=2)
+        k = gap.argmin(1)
+        along = (at[k] + t[rows, k] * seg[k]).reshape(-1, 2)
+        run[:, j] = along[:, 1] - along[:, 0]
+        off[:, j] = gap[rows, k].reshape(-1, 2).max(1)
+    speaks = (off <= chord[:, None]) & (np.abs(run) >= TIE_ALONG * chord[:, None]) & (np.abs(run) > DUP)
+    speaks[np.arange(len(ask)), ask] = False
+    says = np.sign(run)
+    flip, guess, left = np.ones(n), np.zeros(n, bool), np.ones(len(ask), bool)
+
+    def votes(who):
+        """for each asking line, the votes of the lines `who`: over 0 it runs their way, under 0 against them"""
+        m = speaks & who[None, :]
+        nearest = np.where(m, off, np.inf).min(1)
+        m &= off <= 2 * nearest[:, None] + DUP
+        return (says * flip[None, :] * m).sum(1)
+
+    while left.any():
+        firm = votes(settled & ~guess)
+        vote = np.where(firm != 0, firm, votes(settled & guess))
+        told = left & (vote != 0)
+        if told.any():
+            flip[ask[told & (vote < 0)]] = -1.0
+            guess[ask[told & (firm == 0)]] = True
+        else:                                                       # nobody speaks: the clearest line left goes by its distance
+            i = int(np.where(left, clear, -1.0).argmax())
+            told = np.zeros(len(ask), bool)
+            told[i] = True
+            guess[ask[i]] = clear[i] < TIE_LEVEL
+        settled[ask[told]] = True
+        left &= ~told
+    return [int(i) for i in np.flatnonzero(flip < 0)], [int(i) for i in np.flatnonzero(guess)]
+
+
+def tie_lines(lines, tie, report=None):
     """lines of hair that hangs from a tie (a ponytail, a pigtail, the plume above one), each with its end at the tie
     first. A trace over a whole plume can run up one lock, past the tie and on down the next: a line that comes
     nearer the tie between its ends than TIE_PASS of either end's distance is cut there into two locks. And a trace
     can round a lock's blunt tip and come back up its other side: a line whose two ends both lie nearer the tie than
     TIE_PASS of its farthest point is cut at that point into two lines to the tip (left whole it is a curve from the
-    root to the root, and the walls to its neighbours fold into a fin)."""
+    root to the root, and the walls to its neighbours fold into a fin).
+    A line's end at the tie is its nearer end, unless the lines beside it say otherwise (1.2.115, _tie_ways()): a
+    piece along a flick that turns back towards the tie has its tip nearer, and is turned to end where the lines
+    that run past it end. `report`, a dict, gets 'turned': the lines (indices into the result) that begin at their
+    further end for that reason, and 'unsure': the lines whose ends are about as far from the tie as each other
+    and that no line with a clear direction lies alongside. Those go by the distance as before, the same way as
+    each other where they lie together; which end is the root is then a guess."""
     c = reference_matrix(tie).translation
     out = []
     for l in lines:
@@ -900,6 +981,11 @@ def tie_lines(lines, tie):
             out += [l[:far + 1], l[:far - 1:-1]]
         else:
             out.append(l if d[0] <= d[-1] else l[::-1])
+    turned, unsure = _tie_ways(out, c)
+    for i in turned:
+        out[i] = out[i][::-1]
+    if report is not None:
+        report.update(turned=turned, unsure=unsure)
     return out
 
 
@@ -2152,6 +2238,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             self.report({'WARNING'}, 'Root End Tips At needs a mesh in Tips At')
             return {'CANCELLED'}
         made, nwalls, short, stubs, astray, late, merged, spread, turned = [], 0, 0, 0, 0, 0, 0, 0, 0
+        unsure = 0
         for ob in sorted(obs, key=lambda o: o.name):
             lines = []
             for sp in ob.data.splines:
@@ -2165,7 +2252,9 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             if self.join > 0:
                 lines = join_pieces(lines, self.join)
             if tie is not None:                                     # before the stubs: a cut can leave one
-                lines = tie_lines(lines, tie)
+                ways = {}
+                lines = tie_lines(lines, tie, ways)
+                unsure += len(ways['unsure'])
             if fit is not None:                                     # after the joins: a fit can bring apart ends together
                 lines = [fit(l) for l in lines]
             if tie is None:                                         # (tie_lines set each curve's root at the tie)
@@ -2244,6 +2333,9 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             msg += f' ({late} left out that begin{"s" if late == 1 else ""} in the air part-way down the lock)'
         if turned:
             msg += f' ({turned} cut where {"it turns" if turned == 1 else "they turn"} back along the lock)'
+        if unsure:
+            msg += (f' ({unsure} with both ends about as far from the tie and no line beside '
+                    f'{"it" if unsure == 1 else "them"} to tell the root end: check {"it" if unsure == 1 else "them"})')
         if merged:
             msg += f' ({merged} merged into a neighbour at a shared root)'
         if spread:

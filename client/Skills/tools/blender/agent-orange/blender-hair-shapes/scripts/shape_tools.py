@@ -422,14 +422,22 @@ def spread_placed(lines, gap, cap=None, closed=False):
     return get("blender.ops_curves").spread_placed([[Vector(p) for p in l] for l in lines], gap, _under(cap), closed)
 
 
-def tie_lines(lines, tie):
+def tie_lines(lines, tie, report=None):
     """Hair that hangs from a tie (a ponytail, a pigtail, the plume above one): each line with its end at the tie
     first. `tie` is the elastic's object. A trace over a whole plume can run up one lock, past the tie and on down
     the next: a line that comes much nearer the tie between its ends than at either is cut there into two. One that
     rounds a lock's tip and comes back up its other side is cut at the tip. Returns the lines, possibly more than
-    came in."""
+    came in.
+    A line's end at the tie is its nearer end, unless the lines beside it say otherwise (1.2.115): a short piece
+    along a flick that turns back towards the tie has its tip nearer the tie than its other end, and is turned to
+    end where the lines that run past it end (the lines that begin by the tie tell the rest, the clearer line the
+    less clear: ops_curves._tie_ways). So give all the lines of the tail at once, not a few at a time. Pass a dict
+    as `report` to learn which: report["turned"] lists the lines (indices into the result) that begin at their
+    further end for that reason, report["unsure"] those whose ends are about as far from the tie as each other
+    with no line of a clear direction alongside. Those go by the distance, the same way as each other where they
+    lie together, and which end is the root is a guess: trace them together with the lines of their lock."""
     _pkg, get = _mods()
-    return get("blender.ops_curves").tie_lines(lines, tie)
+    return get("blender.ops_curves").tie_lines(lines, tie, report)
 
 
 def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005):
@@ -489,7 +497,12 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     independently of the tracing step. tie=<the elastic's object> is for hair that hangs from a tie (a ponytail, a
     pigtail, a plume): every line's root is its end at the tie (tie_lines()), then a root on cap= (or the head) under
     the tie and a point inside its opening go ahead of it (through_tie()). Pieces shorter than min_length that a cut
-    at the tie leaves are dropped. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs; 0 off) leaves out lines
+    at the tie leaves are dropped. A line whose ends are about as far from the tie as each other (a piece along a
+    flick) is turned to run the way the lines beside it run (1.2.115, tie_lines()): the report's tie_turned says
+    how many lines begin at their further end for that, and tie_unsure how many had no line of a clear direction
+    alongside and went by the distance, a guess. Rooted from its tip such a piece runs from the tie straight to
+    the lock's tip and back up the flick. Where tie_unsure is not 0, give this call the faces of the lock those
+    pieces lie on as well. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs; 0 off) leaves out lines
     that don't end where the lines beside them end: on a closed lock the walls from such a line to its neighbours
     stretch into a fin, and the strands on them run across the lock (why, with figures: ops_curves.leave_out_stubs).
     A line is judged by where it ends, not by how long it is (1.2.109; ops_curves.judge_ends). It goes as a stub
@@ -583,10 +596,15 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         lines = [l for l in (oc.dedupe(l) for l in lines) if len(l) >= 2]
         if tie is not None:
             least = kw.get("min_length", 0.01)
-            lines = [l for l in oc.tie_lines(lines, tie)
-                     if len(l) >= 2 and sum((q - p).length for p, q in zip(l, l[1:])) >= least]
-            if not lines:
+            ways = {}
+            lines = oc.tie_lines(lines, tie, ways)
+            keep = [i for i, l in enumerate(lines)
+                    if len(l) >= 2 and sum((q - p).length for p, q in zip(l, l[1:])) >= least]
+            if not keep:
                 raise ValueError(f"No flow line reaches min_length from {tie.name}")
+            lines = [lines[i] for i in keep]
+            info["tie_turned"] = len(set(ways["turned"]) & set(keep))
+            info["tie_unsure"] = len(set(ways["unsure"]) & set(keep))
         else:
             lines = oc.roots_first(lines, head, root_end, tips_at)
         if stubs > 0 and len(lines) > 2:

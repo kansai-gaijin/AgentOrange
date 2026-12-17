@@ -521,6 +521,100 @@ def test_stubs_from_tie(head, tie):
     assert len(made) == 11 and max(tips) < end + .055
 
 
+def flick(count=8, radius=.012, bend=.04, turn=170):
+    """lines round a lock that hangs straight down beside the tie to 28 cm below it and then flicks: it turns
+    through `turn` degrees in the YZ plane, round and back up towards the tie. The lines, root first, in order
+    round the lock, and at(angle, off): the point of the flick that far round it, `off` from the lock's middle.
+    The flick is furthest from the tie about 98 degrees round, so a piece along it past there has its tip nearer
+    the tie than its beginning"""
+    top = TIE_CENTRE + Vector((.04, 0., -.03))
+
+    def at(angle, off=(0., 0., 0.)):
+        a = math.radians(angle)
+        return top + Vector(off) + Vector((0., bend * (1 - math.cos(a)), -.25 - bend * math.sin(a)))
+
+    lines = []
+    for i in range(count):
+        a = math.tau * i / count
+        off = Vector((math.cos(a), math.sin(a), 0.)) * radius
+        lines.append([top + off - Vector((0., 0., .01 * k)) for k in range(25)]
+                     + [at(t, off) for t in range(0, turn + 1, 10)])
+    return lines, at
+
+
+def test_flick(head, tie):
+    """A piece along a flick, its two ends about as far from the tie, runs the way the lines beside it run."""
+    lock, at = flick()
+    far = lambda p: (p - TIE_CENTRE).length
+    # Two pieces along the flick, from 75 to 130 degrees round it. By the distance both would begin at their tips:
+    # 2.5 mm nearer the tie than their beginnings, on 37 mm between the ends.
+    piece = [at(t, (.004, 0., 0.)) for t in range(75, 131, 5)]
+    other = [at(t, (-.004, .003, 0.)) for t in range(75, 131, 5)]
+    for p in (piece, other):
+        assert 0 < far(p[0]) - far(p[-1]) < .25 * (p[-1] - p[0]).length
+    # However each line was traced, the lock's lines begin by the tie and the pieces end where those lines run to.
+    for turned in ((), (8,), (9,), (8, 9), (1, 3, 5, 8)):
+        report = {}
+        given = [l[::-1] if i in turned else l for i, l in enumerate(lock + [piece, other])]
+        assert shapes.tie_lines(given, tie, report) == lock + [piece, other], turned
+        assert report == {"turned": [8, 9], "unsure": []}, (turned, report)
+    # Lines that begin low on the lock and reach its end go by the distance, as before, with or without the lines
+    # from the tie. Alone with a piece they tell it too: the clearer line tells the less clear.
+    low = [l[22:] for l in lock[:3]]
+    assert all(far(l[0]) > .5 * far(l[-1]) for l in low)
+    report = {}
+    assert shapes.tie_lines(lock[3:] + [l[::-1] for l in low], tie, report) == lock[3:] + low
+    assert report == {"turned": [], "unsure": []}
+    assert shapes.tie_lines([l[::-1] for l in low] + [piece[::-1]], tie, report) == low + [piece]
+    assert report == {"turned": [3], "unsure": []}
+    # The pieces with no other line: nothing tells which end is the root. They go by the distance, as before
+    # 1.2.115, the same way as each other however they were traced, and the report names them.
+    for a in (piece, piece[::-1]):
+        for b in (other, other[::-1]):
+            got = shapes.tie_lines([a, b], tie, report)
+            assert got == [piece[::-1], other[::-1]] and report == {"turned": [], "unsure": [0, 1]}
+    assert shapes.tie_lines([piece], tie, report) == [piece[::-1]] and report == {"turned": [], "unsure": [0]}
+    # A piece further round the flick has its tip clearly nearer the tie (14 mm on 34 mm): alone it goes by the
+    # distance and is not named, and beside the lock it is turned like the others.
+    steep = [at(t, (.004, 0., 0.)) for t in range(100, 151, 5)]
+    assert far(steep[0]) - far(steep[-1]) > .25 * (steep[-1] - steep[0]).length
+    assert shapes.tie_lines([steep], tie, report) == [steep[::-1]] and report == {"turned": [], "unsure": []}
+    assert shapes.tie_lines(lock + [steep], tie, report)[8] == steep and report == {"turned": [8], "unsure": []}
+    # A line across the lock is told nothing by the lines it crosses.
+    across = [at(98, (x, 0., 0.)) for x in (-.02, -.01, 0., .01, .02)]
+    shapes.tie_lines(lock + [across], tie, report)
+    assert report == {"turned": [], "unsure": [8]}
+    # Without a report nothing else changes, and lines that begin by the tie are returned as they were.
+    assert shapes.tie_lines(lock, tie) == lock
+    # flow_group reports both. The tracer follows straight strips only, so here the lock hangs straight down beside
+    # the tie from 1 cm above its height, and the piece runs beside it from 3.5 cm above to 2.5 cm below: its lower
+    # end is the nearer one, by 5 mm on 6 cm, and the lock runs down past it.
+    coords = shapes._mods()[1]('blender.coords')
+    opts = dict(walls="CLOSED", segs=2, tie=tie, hair_only=False, texture=False, spacing=.007, min_length=.03)
+
+    def traced(name, lines):
+        ref = strips(name, lines)
+        info = shapes.flow_group(ref, name, **opts)
+        project = shapes._current()[1]
+        made = [[Vector(coords.to_blender(a.pos)) for a in project.items[c].anchors] for c in info["curves"]]
+        shapes.delete(info["group"])
+        bpy.data.objects.remove(ref)
+        return info, made
+
+    beside = hanging([.26] * 8 + [.06], below=[-.01] * 8 + [-.035])
+    assert far(beside[8][-1]) < far(beside[8][0]) and all(far(l[0]) < .5 * far(l[-1]) for l in beside[:8])
+    info, made = traced("Beside", beside)
+    assert info["lines"] == 9 and len(made) == 9 and info["tie_turned"] == 1 and info["tie_unsure"] == 0, info
+    ends = sorted(l[-1].z - TIE_CENTRE.z for l in made)
+    assert ends[7] < -.24 and abs(ends[8] + .025) < .004, ends       # the piece ends at its lower end, as the lock does
+    assert all(on_head(head, l[0]) for l in made)
+    info, made = traced("Alone", hanging([.06, .06], below=[-.035, -.035]))
+    assert len(made) == 2 and info["tie_turned"] == 0 and info["tie_unsure"] == 2, info
+    # A lock with no such piece reports none.
+    info, made = traced("Plain", hanging([.2] * 8))
+    assert info["tie_turned"] == 0 and info["tie_unsure"] == 0
+
+
 if __name__ == "__main__":
     head_object, tie_object = scene()
     test_frame(head_object, tie_object)
@@ -535,4 +629,5 @@ if __name__ == "__main__":
     test_operator(head_object, tie_object)
     test_stubs()
     test_stubs_from_tie(head_object, tie_object)
+    test_flick(head_object, tie_object)
     print("Tie checks passed")
