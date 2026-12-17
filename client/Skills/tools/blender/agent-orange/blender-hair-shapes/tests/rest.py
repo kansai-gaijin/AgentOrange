@@ -9,6 +9,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import shape_tools as shapes
 
 HEAD_CENTRE = Vector((0., 0., 1.5))
@@ -190,8 +191,9 @@ def keep_out_moves(body, edges, line):
 
 
 def test_cut(oc):
-    """A bust cut off under the shoulders: hair that turns in under the shell stays out of Keep Out Of Head's reach,
-    and an unwelded seam is no opening."""
+    """A bust cut off under the shoulders: hair that gets in under the shell round the cut went through no skin and
+    is left (1.2.127), hair that goes in through the skin is laid out of it and not into the hollow, and an
+    unwelded seam is no opening."""
     body = bust("Cut", cut=True)
     bm = bmesh.new()
     bm.from_mesh(body.data)
@@ -202,15 +204,25 @@ def test_cut(oc):
     old = down(.215, bottom=1.31)
     old += [old[-1] + Vector((-.01, 0., 0.)) * k for k in range(1, 10)]
     old += [old[-1] + Vector((0., 0., .01)) * k for k in range(1, 9)]
+    hollow = lambda p: p.z > CUT + .001 and sum(((p - SHOULDERS)[k] / RADII[k]) ** 2 for k in range(3)) < 1.
     assert any(behind_skin(body, edges, p) for p in old)            # as drawn its end lies just under the skin
+    assert any(hollow(p) for p in old)                              # in the hollow of the bust
     assert not any(keep_out_moves(body, edges, old))                # (it got there past the cut: the modifier leaves it, from group version 5)
     assert any(keep_out_moves(body, edges, down(.12)))              # (hair that goes in through the shoulder's skin it moves)
+    # It went through no skin: from 1.2.127 Rest On Body leaves it where it is, as the modifier, report() and Check
+    # Through Head do. (Up to 1.2.126 its end was taken out of the hollow and off the skin: the plug in the opening
+    # counted as skin. Hair under a cut is for a body under it: test_proxy.)
     new = oc.rest_on([old], body, CLEAR, 0.)[0]
-    assert not any(behind_skin(body, edges, p) for p in new)
-    hollow = lambda p: p.z > CUT + .001 and sum(((p - SHOULDERS)[k] / RADII[k]) ** 2 for k in range(3)) < 1.
-    assert any(hollow(p) for p in old) and not any(hollow(p) for p in new)   # nor into the hollow of the bust
-    assert len(new) == len(old) and abs(length(new) / length(old) - 1.) < .02
-    assert all((a - b).length < 1e-9 for a, b in zip(new[:30], old[:30]))   # past the shoulder it hangs as drawn
+    assert len(new) == len(old) and max((a - b).length for a, b in zip(new, old)) < 1e-9
+    # Hair that goes in through the shoulder's skin and on down past the cut is laid out of the shoulder, and the plug
+    # in the opening still keeps it out of the hollow: it hangs on down beside the bust, as long as it was.
+    for x in (.15, .17, .185):
+        line = down(x)
+        assert any(hollow(p) for p in line) and min(gap(body, p) for p in line if p.z > CUT) < -.01
+        new = oc.rest_on([line], body, CLEAR, 0.)[0]
+        assert not any(hollow(p) for p in new) and not any(behind_skin(body, edges, p) for p in new)
+        assert min(gap(body, p) for p in new if p.z > CUT) > .9 * CLEAR - 2e-4
+        assert len(new) == len(line) and abs(length(new) / length(line) - 1.) < .01 and new[-1].x > RADII.x - .01
     # The same shoulders with a seam where the line lands: laid as on the whole ones.
     whole, seamed = bust("Whole"), bust("Seamed", seam=True)
     assert len(seamed.data.vertices) > len(whole.data.vertices)
@@ -655,6 +667,87 @@ def test_proxy(oc, whole):
     assert pts and not any(inside(p) for p in pts)
 
 
+def test_open_edge():
+    """Rest On Body on a mesh with an open edge (1.2.127): it asks whether hair is in the body by the rule of Check
+    Through Head and report(), the hair got under the skin through the skin, or is under it from its root on. Hair
+    that hangs past the edge and behind the faces there is not moved, and no wall is lifted for it. On
+    tests/inside.py's bell (a wall that flares out at 45 degrees to an open edge), with the locks of
+    tests/through.py's test_open_edge()."""
+    from inside import SIDE, bell, hanging, lock_lines, measured, wall
+    from through import bell_lock
+    body = bell("Bell")
+
+    def found(name, on=body):
+        got = shapes.through_head([name], head=on)[name]
+        return got["through"] + got["rest"]
+
+    def lines(ids):
+        return [anchors(cid) for cid in ids]
+
+    def rest(name, on=body):
+        info = shapes.rest([name], body=on)
+        return {k: v for k, v in info.items() if k != "changed"}
+
+    nothing = dict(moved=0, added=0, cut=0, walls_mended=0, walls_left=0, walls_lift=0., walls_root=0, walls_over=[])
+    for up in (0., .003, .008):
+        # A lock whose middle wall passes behind the faces at the edge, 15 mm, its nearest point of the mesh on the
+        # edge, 3 or 8 mm in from it (up to 1.2.125 its two curves were lifted 12 to 13 mm for that wall at 3 and 8).
+        mid = hanging(up)
+        name = f"Bell beside {up}"
+        ids = bell_lock(name, lock_lines(mid))
+        before = lines(ids)
+        info = rest(name)
+        assert {k: info[k] for k in nothing} == nothing and info["curves"] == 3 and info["walls"] == 3, (up, info)
+        assert lines(ids) == before
+        # A curve along that middle line: its end lies 15 mm behind the faces, got there past the edge. Up to
+        # 1.2.126 the plug of _body() in the opening counted as skin, and it was pushed out from under the edge.
+        under = shapes.group(f"Bell under {up}")
+        cid = shapes.curve(under, mid)
+        before = anchors(cid)
+        assert measured(body, before[-1])[0] < -.014 and not found(f"Bell under {up}")
+        assert rest(f"Bell under {up}")["moved"] == 0 and anchors(cid) == before
+    # The same lock moved in through the wall above the edge, 1 cm up and 1 cm in: its middle wall is under the skin.
+    # Its two curves are lifted together and the wall comes out, as before.
+    mid = hanging(.008)
+    ids = bell_lock("Bell in", [[p - SIDE * .01 + Vector((0., 0., .01)) for p in line] for line in lock_lines(mid)])
+    assert len(found("Bell in")) == 1
+    info = rest("Bell in")
+    assert info["moved"] == 2 and info["walls_mended"] == 1 and info["walls_left"] == 0, info
+    assert .015 < info["walls_lift"] < .0175 and not found("Bell in"), info
+    # A curve whose end curls 5 mm into the wall above the edge, through its skin: pushed out, as before.
+    dip = [wall(.04, .03) + Vector((0., 0., .01 * (6 - k))) for k in range(6)]
+    dip += [wall(.04, .03).lerp(wall(.04, -.005), k / 6) for k in range(1, 7)]
+    gid = shapes.group("Bell dip")
+    cid = shapes.curve(gid, dip)
+    assert [s["curve"] for s in found("Bell dip")] == [cid]
+    assert rest("Bell dip")["moved"] == 1 and not found("Bell dip")
+    assert min(measured(body, p)[0] for p in anchors(cid)) > .9 * CLEAR - 2e-4
+    # A curve in through the wall above the edge and on down past the cut: it has not come out (Check Through Head
+    # lists it from where it goes in to under the cut). Rest On Body takes it out of the skin, and it hangs on below.
+    down = [wall(.06, .031) + Vector((0., 0., .01 * (5 - k))) for k in range(5)]
+    down += [wall(.06, .031).lerp(wall(.06, -.019), k / 10) for k in range(1, 11)]
+    down += [down[-1] - Vector((0., 0., .005 * k)) for k in range(1, 30)]
+    gid = shapes.group("Bell down")
+    cid = shapes.curve(gid, down)
+    assert len(found("Bell down")) == 1
+    assert rest("Bell down")["moved"] == 1 and not found("Bell down")
+    new = anchors(cid)
+    assert len(new) == len(down) and abs(length(new) / length(down) - 1.) < .01
+    # The order for a cut bust: on its stand-in first, then on the bust. The stand-in (the bell continued down to
+    # the floor) has the lock's middle wall in it: that rest brings it out. The rest on the bell then moves nothing,
+    # and the stand-in stays clear.
+    proxy = shapes.collision_proxy(body)
+    bpy.context.view_layer.update()
+    ids = bell_lock("Bell two", lock_lines(mid))
+    assert len(found("Bell two", proxy)) == 1 and not found("Bell two")
+    info = rest("Bell two", proxy)
+    assert info["walls_mended"] == 1 and info["walls_left"] == 0 and not found("Bell two", proxy), info
+    before = lines(ids)
+    info = rest("Bell two")
+    assert {k: info[k] for k in nothing} == nothing, info
+    assert lines(ids) == before and not found("Bell two", proxy) and not found("Bell two")
+
+
 def turn(old, new):
     """the most any step of `new` has turned from the same step of `old`, degrees"""
     return max(math.degrees((b - a).angle(d - c)) for (a, b), (c, d) in zip(zip(old, old[1:]), zip(new, new[1:])))
@@ -782,4 +875,5 @@ if __name__ == "__main__":
     test_proxy(curves, whole_bust)
     test_push(curves, whole_bust)
     test_gap(curves)
+    test_open_edge()
     print("Rest checks passed")

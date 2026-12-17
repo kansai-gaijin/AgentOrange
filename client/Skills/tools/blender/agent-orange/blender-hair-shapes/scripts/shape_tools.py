@@ -755,7 +755,12 @@ def rest(groups, body=None, *, clearance=0.005, stack=0.6, step=0.01, push=0.04)
     shoulder in ONE call. Curves that are only pushed don't depend on each other.
     body: a mesh with the shoulders; default the project's head (or the one in Hair from Shapes' Head field). A
     cut bust has no body under its open edge, and hair past a shoulder's end can turn in under it: pass
-    body=collision_proxy(), the bust continued to the floor. From where a curve first meets the body it gets an
+    body=collision_proxy(), the bust continued to the floor. Hair is in the body only where it got there
+    through the skin, or is under it from its root on, as through_head() and report() judge it (1.2.127): on a
+    body with an open edge, hair that only hangs past the edge, behind the faces there, is not moved, and no wall
+    is lifted for it. Hair that goes in through the skin and runs on down past a cut has not come out: it is
+    taken out of the skin it went in through. Rest on the proxy first and then on the bust, then check against
+    both (through_head(groups, head=proxy), through_head(groups)). From where a curve first meets the body it gets an
     anchor every `step` (0: none added), so a curve drawn with few anchors can follow the skin. A span of any
     length gets three anchors when the curve dips into the body within it (1.2.118): the sampled curve runs into
     the body there, nearer the skin or deeper under it than both of the span's anchors by more than a quarter of

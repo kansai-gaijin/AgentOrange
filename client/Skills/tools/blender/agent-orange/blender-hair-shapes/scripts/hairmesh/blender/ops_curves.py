@@ -1738,7 +1738,14 @@ def _body(head):
     behind the skin, REST_REACH deep, straight in where that leads out of the opening and along the opening where
     it would lead into the hollow; the wall's far edge is closed to its middle. Hair that hangs past the end of a
     shoulder goes on down beside the bust, and what turns in under it stays out of the hollow and of that
-    modifier's reach. Vertices that coincide count as one, so an unwelded seam is no opening."""
+    modifier's reach. Vertices that coincide count as one, so an unwelded seam is no opening.
+    The plug is no skin (1.2.127). at.came_in(points) tells, for each point of a line from its root, whether the
+    line got there through the mesh's own faces or is under them from its root on (pick.came_in(), the rule of
+    Check Through Head and report()). A point its line did not reach so is asked of the mesh's own faces, with no
+    plug (at(x, True), enters(a, d, True); _at(), _enters()): behind them it got round an open edge and stands
+    clear. So the plug keeps out of the hollow only hair that went in through the skin. Up to 1.2.126 a line that
+    passed a bust's cut and turned in under it met the plug and was laid back out, and hair that hung under the
+    cut near the plug was moved off it."""
     from mathutils.bvhtree import BVHTree
     try:
         ev = head.evaluated_get(bpy.context.evaluated_depsgraph_get())
@@ -1818,20 +1825,25 @@ def _body(head):
         area = np.linalg.norm(np.cross(verts[plug[:, 1]] - verts[plug[:, 0]], verts[plug[:, 2]] - verts[plug[:, 0]]), axis=1)
         faces = np.concatenate((tris, plug[area > 1e-12]))          # (a wall of no width has no side to be on)
     tree = BVHTree.FromPolygons(verts.tolist(), faces.tolist(), all_triangles=True)
+    from .pick import came_in, rim_test
+    rim = rim_test(tris, co)                                        # (its own open edges, not the plug's)
+    skin = tree if rim is None else BVHTree.FromPolygons(co.tolist(), tris.tolist(), all_triangles=True)
 
-    def at(x):
-        c, n, _i, far = tree.find_nearest(x)
+    def at(x, own=False):
+        t = skin if own else tree
+        c, n, _i, far = t.find_nearest(x)
         if c is None:
             return None
         h = (x - c).dot(n)
         if h < 0.0:                                                 # (at an edge one face can't say which side x is on:
-            for c2, n2, _i2, _far2 in tree.find_nearest_range(x, far + 1e-6):                # behind them all, or not behind)
+            for c2, n2, _i2, _far2 in t.find_nearest_range(x, far + 1e-6):                   # behind them all, or not behind)
                 h2 = (x - c2).dot(n2)
                 if h2 > h:
                     h, c, n = h2, c2, n2
         return h, far, c, n
 
-    def enters(a, d):
+    def enters(a, d, own=False):
+        t = skin if own else tree
         size = d.length
         if size < 1e-12:
             return None
@@ -1839,14 +1851,52 @@ def _body(head):
         for _ in range(4):                                          # (out through a fold first: look on)
             if done >= size:
                 break
-            c, n, _i, far = tree.ray_cast(a + way * done, way, size - done)
+            c, n, _i, far = t.ray_cast(a + way * done, way, size - done)
             if c is None:
                 break
             if n.dot(way) < 0:
                 return c, n
             done += far + 1e-6
         return None
+
+    def line_in(points):
+        """at each of the world `points` of a line from its root: did the line get there through the skin, or is it
+        under the skin from its root on (pick.came_in(), the rule of Check Through Head and hair_shapes.report(),
+        on the mesh's own faces: the plug is no skin)? Always, on a mesh with no open edge"""
+        if rim is None or not points:
+            return [True] * len(points)
+        near = [skin.find_nearest(p) for p in points]
+        if any(c is None for c, _n, _i, _far in near):
+            return [True] * len(points)
+        return came_in(skin, points, near, THROUGH_ON, THROUGH_OVER, lambda c: rim(c, THROUGH_RIM))[0]
+    at.came_in = line_in
     return at, enters
+
+
+def _free(at, line):
+    """the numbers of the points of root-first world `line` that the line did not reach through the skin, and is
+    not under it from its root on (_body()'s line test, pick.came_in(), 1.2.127). None of them on a body with no
+    open edge"""
+    test = getattr(at, 'came_in', None)
+    if test is None:
+        return frozenset()
+    return frozenset(i for i, got in enumerate(test(line)) if not got)
+
+
+def _at(at, x, free):
+    """_body()'s at(x) for a point of a line, as Rest On Body takes it. For a point its line did not reach through
+    the skin (`free`, _free()) the body is its own faces, with no plug in its openings: what lies behind them
+    there got round an open edge and stands clear, neither under the skin nor touching it (1.2.127)"""
+    if not free:
+        return at(x)
+    s = at(x, True)
+    return (math.inf, math.inf, s[2], s[3]) if s is not None and s[0] < 0.0 else s
+
+
+def _enters(enters, a, d, free):
+    """_body()'s enters(a, d) for the step to a point of a line: for a point its line did not reach through the
+    skin (`free`), through the body's own faces only, not through the plug in an opening"""
+    return enters(a, d, True) if free else enters(a, d)
 
 
 def _under(s):
@@ -1861,17 +1911,19 @@ def _off(s, x):
     return s[3] if _under(s) or s[1] < 1e-9 else (x - s[2]) / s[1]
 
 
-def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH):
+def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH, free=frozenset()):
     """root-first line l with what dips into the body pushed out of it and its shape kept, as long as it was; None
     when it hangs clear, or when no push of it holds (it meets the skin end-on, or all of it would have to go
     further than `push`). Hair deeper in the body than `push` reaches comes back pushed as far as that goes. What
-    still touches the body afterwards is for rest_on() to lay. `body`: _body()'s answer."""
+    still touches the body afterwards is for rest_on() to lay. `body`: _body()'s answer; `free`: the numbers of
+    the points of l that got behind the skin round an open edge (_free()): they stand clear, and are not pushed
+    for that."""
     at, enters = body
     touch = REST_TOUCH * clearance
     under, off = _under, _off
     count, first = len(l), None
     for i in range(1, count):                                   # (its root and its way along the head stay: lay())
-        s = at(l[i])
+        s = _at(at, l[i], i in free)
         if s is None:
             return None
         if not (under(s) or s[1] < touch) or under(s) and s[0] < -clearance:
@@ -1896,7 +1948,7 @@ def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH):
     def bad(s):
         return behind(s) or s[1] < touch
 
-    def need(x, way, came=0.0):
+    def need(x, way, came=0.0, free=False):
         """how far along `way` from x the skin is cleared, 0.0 where x stands clear; None: further than `push`, or
         that way is no way out. `came`: how far that way x has been pushed already. A push takes hair out of the
         skin it is in, or off the skin it touches, and never on into skin (1.2.101): hair that passed behind an
@@ -1905,11 +1957,11 @@ def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH):
         if it has come out of the skin it was in (hair out of a shoulder, beside the neck: lay() takes it off the
         neck); a point that was only touching has gained nothing (the gap is too narrow to stand clear in) and
         stays where it was drawn. And the straight way there, from where the point was before this way moved it,
-        goes in through no skin."""
+        goes in through no skin. `free`: x is a point the line did not reach through the skin (_at())."""
         t, was_in = 0.0, False
         for _ in range(REST_SETTLE):
             y = x + way * t
-            s = at(y)
+            s = _at(at, y, free)
             if behind(s):
                 was_in = True
                 t += s[1] + out                                 # (the skin is no nearer than that, whichever way)
@@ -1926,7 +1978,7 @@ def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH):
                 return None
         else:
             return None
-        return t if t == 0.0 or enters(x - way * came, way * (came + t)) is None else None
+        return t if t == 0.0 or _enters(enters, x - way * came, way * (came + t), free) is None else None
 
     p = list(l)
     ways, runs, fars, dead = [], [], [], []                     # each way hair is pushed, the line's run across it,
@@ -1938,7 +1990,7 @@ def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH):
             g = of[i]
             if g is not None and dead[g]:
                 continue
-            s = at(p[i])
+            s = _at(at, p[i], i in free)
             if not bad(s):
                 continue
             t = None
@@ -1947,17 +1999,17 @@ def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH):
                 for k in (i - 1, i + 1):                        # line that brushes a neck and then meets a shoulder)
                     g = of[k] if first <= k < count else None
                     if g is not None and not dead[g]:
-                        t = need(p[i], ways[g], fars[g][i])
+                        t = need(p[i], ways[g], fars[g][i], i in free)
                         if t is not None and t <= near:
                             break
                     g = t = None
                 if g is None:
-                    hit = enters(p[i - 1], p[i] - p[i - 1])
+                    hit = _enters(enters, p[i - 1], p[i] - p[i - 1], i in free)
                     if hit is not None:
                         w = hit[1]                              # else out of the skin where the line goes in through it,
                     elif not behind(s):
                         w = off(s, p[i])                        # or off it where it only touches
-                    elif i == first or not behind(at(p[i - 1])):
+                    elif i == first or not behind(_at(at, p[i - 1], i - 1 in free)):
                         w = s[3]                                # (it slipped in under an edge)
                     else:
                         w = None                                # reached through the body: hair is not pushed through
@@ -1973,7 +2025,7 @@ def _pushed(l, body, clearance=REST_CLEAR, push=REST_PUSH):
                         continue
                 of[i] = g
             if t is None:
-                t = need(p[i], ways[g], fars[g][i])
+                t = need(p[i], ways[g], fars[g][i], i in free)
             if t is None or (p[i] - l[i]).dot(ways[g]) + t > push:      # (deeper: it moves with the hair round
                 continue                                        # it, and is laid from there)
             if held[i] > 0.0 and (p[i] - l[i]).dot(ways[g]) < REST_GAIN * fars[g][i]:
@@ -2055,9 +2107,14 @@ def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK, push=REST_PUSH)
     the top of that copy held hair in the air beside the body (1.2.100).
     A root on the scalp, and hair that lies on the head from there, stays as it is: a line is followed from where
     it first stands `clearance` clear of the skin, or first dives deeper than that under it. The opening of a cut
-    bust counts as plugged (_body()), which keeps hair out of its hollow; for hair past the end of a shoulder to
-    hang on down beside a body, rest it on a collision proxy (collision_proxy()). A line that gets nowhere for
-    REST_STUCK steps (the crease where shoulder meets neck) ends there."""
+    bust counts as plugged (_body()) for hair that went in through the skin: it is kept out of the hollow. Hair is
+    in the body only where it got there through the skin, or is under it from its root on, as Check Through Head
+    and report() judge it (1.2.127, _free()): on a mesh with an open edge, hair that only hangs past the edge,
+    behind the faces there, is neither pushed nor laid, and a laid line comes to rest beside it as in the open.
+    Hair that went in through the skin and runs on down past a cut has not come out, and is pushed or laid out of
+    the skin it went in through. For hair past the end of a shoulder to hang on down beside a body, rest it on a
+    collision proxy (collision_proxy()). A line that gets nowhere for REST_STUCK steps (the crease where shoulder
+    meets neck) ends there."""
     at, enters = head if isinstance(head, tuple) else _body(head)   # (a body read already: _body()'s answer)
     down = Vector((0.0, 0.0, -1.0))
     touch = REST_TOUCH * clearance
@@ -2068,31 +2125,33 @@ def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK, push=REST_PUSH)
 
     lines = [[Vector(p) for p in l] for l in lines]
     if push > 0.0:
-        lines = [_pushed(l, (at, enters), clearance, push) or l for l in lines]
+        lines = [_pushed(l, (at, enters), clearance, push, _free(at, l)) or l for l in lines]
+    frees = [_free(at, l) for l in lines]
     lean = sum((level(l[-1] - l[(3 * (len(l) - 1)) // 4]) for l in lines), Vector())    # the way the lock's ends lean
 
-    def lay(l, raised=None, since=0):
+    def lay(l, free, raised=None, since=0):
         """line l laid on the body, from point `since` on as if the body stood `raised` higher (the hair it lies
         on): its points, and where it first landed on the skin (the point before, the way it went on from there,
         the way it came, that point's number), or None. Hair that only brushes past the side of a head or a neck
-        has not landed."""
+        has not landed. `free`: the numbers of its points that the line did not reach through the skin (_free()):
+        for them the body is its own faces, and what lies behind those there stands clear (_at())."""
         up = [None]                                                 # the first point laid on the raised body
 
         def skin(x, i):
-            s = at(x)
+            s = at(x) if i not in free else _at(at, x, True)
             if up[0] is None or i < up[0]:
                 return s
-            r = at(x - raised)                                      # the body and the hair on it: under either is
+            r = at(x - raised) if i not in free else _at(at, x - raised, True)                      # the body and the hair on it: under either is
             if r is None:                                           # under, else the nearer one (under a chin the
                 return s                                            # raised body alone would leave the real one bare)
             r = r[0], r[1], r[2] + raised, r[3]
             return r if s is None or under(r) or not under(s) and r[1] <= s[1] else s
 
         def into(a, d, i):
-            hit = enters(a, d)
+            hit = enters(a, d) if i not in free else enters(a, d, True)
             if up[0] is None or i < up[0]:
                 return hit
-            r = enters(a - raised, d)
+            r = _enters(enters, a - raised, d, i in free)
             if r is None:
                 return hit
             r = r[0] + raised, r[1]
@@ -2207,7 +2266,7 @@ def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK, push=REST_PUSH)
                            else path[k + 1])
         return new, met
 
-    laid = [lay(l) for l in lines]
+    laid = [lay(l, free) for l, free in zip(lines, frees)]
     met = [(j, m) for j, (_new, m) in enumerate(laid) if m is not None]
     fall = sum((m[2] for _j, m in met), Vector())
     if stack > 0.0 and len(met) > 1 and fall.length > 0.5 * len(met) and fall.normalized().dot(down) > REST_PILE:
@@ -2250,25 +2309,28 @@ def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK, push=REST_PUSH)
                 while i > 1 and back > 0.0:
                     i -= 1
                     back -= (l[i] - l[i - 1]).length
-                laid[j] = lay(l, fall * -float(rise[t]), i - 1)
+                laid[j] = lay(l, frees[j], fall * -float(rise[t]), i - 1)
     return [new for new, _met in laid]
 
 
 def _meets(points, body, clearance, every=False):
     """the number of the first of world `points` (a curve from its root, finely) at which the curve runs into the
     body, as rest_on() takes it: past its root and the hair that lies on the head from there. None: it hangs clear.
-    every: the numbers of all the points at which it does, a list"""
+    every: the numbers of all the points at which it does, a list. A point behind the skin that the curve got to
+    round an open edge does not (_free())"""
     at, enters = body
+    free = _free(at, points)
     clear, touch, found = False, REST_TOUCH * clearance, []
     for k in range(1, len(points)):
-        s = at(points[k])
+        s = at(points[k]) if k not in free else _at(at, points[k], True)
         low = s is not None and _under(s)
         touches = low or s is not None and s[1] < touch
         if not clear:
             if touches and not (low and s[0] < -clearance):
                 continue
             clear = True
-        if touches or enters(points[k - 1], points[k] - points[k - 1]) is not None:
+        if touches or (enters(points[k - 1], points[k] - points[k - 1]) if k not in free
+                       else enters(points[k - 1], points[k] - points[k - 1], True)) is not None:
             if not every:
                 return k
             found.append(k)
@@ -2294,6 +2356,9 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
     A curve that gets nowhere on the skin loses the anchors past where it stopped. Distances in world units.
     Then the walls between the curves taken are brought out of the body (1.2.117, _walls_out()): two curves that
     each stand clear can have the wall between them run through it.
+    On a body with an open edge, hair is in it only where it got there through the skin, or is under it from its
+    root on (1.2.127, the rule of Check Through Head and report()): hair that only hangs past the edge is not
+    moved, and no wall is lifted for it.
     Returns a report: curves (taken), moved (changed), added (anchors), cut (curves that lost their end), and for
     the walls between two curves taken: walls (looked at), walls_mended (brought out of the body), walls_left
     (still under the skin past the root) with walls_deepest (how deep), walls_lift (how far the furthest anchor
@@ -2443,7 +2508,11 @@ def _walls_out(root, P, cs, body, shape, clearance, reach, info, shifted=()):
     Adds to the report `info`: walls (between two curves taken), walls_mended (out of the body now), walls_left
     (still under the skin past the root) with walls_deepest (how deep, world units), walls_lift (how far the
     furthest anchor was moved for a wall), walls_root (those that go in on their way up from the root) and
-    walls_over (the ids of the curves brought over a thin part)."""
+    walls_over (the ids of the curves brought over a thin part).
+    On a body with an open edge the walls are found by Check Through Head's rule (1.2.126), and a lift or a move
+    over is sound by the same rule (1.2.127, _free(), _at(), _enters()): a point of a curve that got behind the
+    faces round an open edge stands clear, before and after; only skin the curve reached through the skin, or is
+    under from its root on, refuses a move."""
     from . import pick
     mine = {c.id for c in cs}
     if not any(sf.a in mine and sf.b in mine for sf in P.surfaces()):
@@ -2501,19 +2570,19 @@ def _walls_out(root, P, cs, body, shape, clearance, reach, info, shifted=()):
                     step = old[i] + vec[i] - old[i - 1] - vec[i - 1]
                     new.append(new[-1] + step * ((old[i] - old[i - 1]).length / step.length) if step.length > 1e-12
                                else Vector(new[-1]))
-                bad = []
+                bad, was_free, now_free = [], _free(at, old), _free(at, new)
                 for i in range(first, len(old)):
-                    s0, s1 = at(old[i]), at(new[i])
+                    s0, s1 = _at(at, old[i], i in was_free), _at(at, new[i], i in now_free)
                     if s1 is not None and (_under(s1) or s1[1] < touch and (s0 is None or s1[1] < s0[1] - 1e-6)) \
-                            or enters(new[i - 1], new[i] - new[i - 1]) is not None \
-                            and enters(old[i - 1], old[i] - old[i - 1]) is None:
+                            or _enters(enters, new[i - 1], new[i] - new[i - 1], i in now_free) is not None \
+                            and _enters(enters, old[i - 1], old[i] - old[i - 1], i in was_free) is None:
                         bad.append(i)
                 if not bad:
                     sound = True
                     break
                 more = False
                 for i in bad:
-                    s1 = at(new[i])
+                    s1 = _at(at, new[i], i in now_free)
                     if s1 is not None and not _under(s1) and s1[1] < touch:     # it has come to touch skin (the thin
                         cross.append((along[i], new[i] + _off(s1, new[i]) * (out - s1[1]) - old[i]))   # part's edge,
                         more = True                                 # at an end of the stretch): off that too
@@ -2590,10 +2659,11 @@ def _walls_out(root, P, cs, body, shape, clearance, reach, info, shifted=()):
                     step = old[i] + vec[i] - old[i - 1] - vec[i - 1]
                     new.append(new[-1] + step * ((old[i] - old[i - 1]).length / step.length) if step.length > 1e-12
                                else Vector(new[-1]))
+                was_free, now_free = _free(at, old), _free(at, new)
                 for i in range(first, len(old)):
-                    s0, s1 = at(old[i]), at(new[i])
+                    s0, s1 = _at(at, old[i], i in was_free), _at(at, new[i], i in now_free)
                     if s1 is not None and (_under(s1) or s1[1] < touch and (s0 is None or s1[1] < s0[1] - 1e-6)) \
-                            or enters(old[i], new[i] - old[i]) is not None:
+                            or _enters(enters, old[i], new[i] - old[i], i in now_free) is not None:
                         blocked = {by[i]} if by[i] is not None else {wall for wall, _rows, _lift in asks}
                         break
                 if blocked:

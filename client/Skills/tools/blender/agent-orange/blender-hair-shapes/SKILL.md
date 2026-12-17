@@ -1204,7 +1204,9 @@ ornaments):
         then on the head. Every curve measured was clear, 4.6 mm or more off the skin, and
         `S.through_head` listed 11 stretches of wall in 6 locks under the head and 13 in 7 locks
         under the proxy, 2 to 31 mm long, up to 11.6 mm deep. All in the list `rest`, and resting
-        again moved nothing.
+        again moved nothing. Some of those under the head may have hung under the bust's cut and
+        not been in it: from 1.2.126 such a wall is not listed (section 7). They were not looked
+        at again.
       - `S.rest` now judges every wall between two curves it took, after the curves, as
         `S.through_head(head=body)` does. Where a wall hangs and then runs under the skin, its two
         curves are lifted off the skin together, the way the skin faces at the wall's deepest
@@ -1219,6 +1221,11 @@ ornaments):
         `walls_root` (walls that go into the body on their way up from the root: not moved, that is
         for `S.place_sheet`). `walls_left == 0 and walls_root == 0`: no wall between these curves
         runs through that body. The report of `S.rest(body=proxy)` speaks of the proxy only.
+      - **On a body with an open edge a wall is judged as Check Through Head judges it** (from
+        1.2.126 for the walls it finds, from 1.2.127 for whether a lift is sound). A wall that
+        hangs under a bust's cut, behind the faces there, is not in the body: it is not lifted.
+        Up to 1.2.125 it was, and the lift could put the hair into the proxy. See "A cut bust
+        needs a body under it" below.
       - **A wall that is left stays left.** A wall is left when `push` is not enough, or when
         lifting it would take one of its curves into skin, or nearer skin than a curve may lie,
         and neither curve can be brought over to the other's side either (1.2.121, the next
@@ -1377,6 +1384,57 @@ ornaments):
       shoulders, and hair that hangs past the end of one turns in under it, where the upper arm and
       the chest would be. On hair15 (a bust 28 cm across) the tips of 2 of a pigtail's 18 locks did,
       and `report()` counted 775 of their strands as inside the head, up to 51 mm deep.
+      - **The order: rest on the proxy first, then on the bust.** Then check against both:
+        `S.through_head(groups, head=proxy)` and `S.through_head(groups)`. Rest again on a body
+        that still lists something, and check both again.
+      - **Rest On Body on the bust leaves hair under the cut alone** (1.2.127). Hair is in the
+        body only where it got there through the skin, or is under it from its root on: the rule
+        of Check Through Head and `report()` (sections 2 and 7). Hair that only hangs past the
+        cut, behind the faces there, is not pushed or laid, and no wall is lifted for it. The
+        body under the cut is the proxy's to give.
+        - Up to 1.2.126 each point was judged by itself, and the bust's openings were plugged 3 cm
+          deep for every line. A line past a shoulder's end that turned in under the cut met the
+          plug and was taken out of the hollow. A wall that hung under the cut was lifted.
+        - Now the plug holds only hair that went in through the skin. A line that goes in through
+          the shoulder's skin and runs on down past the cut has not come out. It is pushed or laid
+          out of the shoulder it went in through, not into the hollow.
+        - Still mended as before: a curve through a shoulder's skin, a lock end that dips into it,
+          and a wall that crosses skin between two clear curves. A root under the skin still counts
+          as in, as before.
+        - A body with no open edge is judged as before.
+        - **A changed test verdict.** In `tests/rest.py` a line runs past the shoulder's end, in
+          under the cut and up into the hollow. 1.2.126 took it out of the hollow. 1.2.127 leaves
+          it as drawn: it went in through no skin. Rest it on a proxy, which has no hollow.
+        - Observed on one hair15 pigtail lock: a closed lock of 14 curves beside a shoulder, its
+          last centimetres below the cut. It was rebuilt in background Blender from saved
+          anchors, with the head and a hand-made proxy rebuilt from saved meshes.
+          - It was rested on the proxy and then on the head. On the head, 1.2.125 lifted two
+            curves for a wall that hung under the cut (moved 2, `walls_lift` 23.7 mm). The proxy
+            then listed one curve and two walls, the deepest 6.0 mm. A second rest on the proxy
+            cleared them. 1.2.127 moves nothing on the head, and the proxy stays clear.
+          - The lock as made, rested on the proxy: the same report as 1.2.125 (moved 14) and the
+            same anchors.
+          - The lock as made, rested on the head alone: 1.2.125 moved 14 curves, with 3 walls
+            left. 1.2.127 moves none: nothing of it went in through the head's skin. It ends in
+            the proxy, which is the reason to rest on the proxy first.
+        - Tested on made-up meshes (`tests/rest.py`, the bell of `tests/inside.py`, which flares
+          out to an open edge):
+          - A closed lock hangs beside the bell and ends below the edge, with the wall between two
+            curves 15 mm behind the faces at the edge, 0, 3 and 8 mm in from it. Nothing is moved
+            and no wall is lifted. 1.2.125 lifted two curves for that wall, up to 12.9 mm.
+          - The same lock moved in through the wall above the edge: 2 curves moved, 1 wall
+            mended, and then clear.
+          - A lock end that dips 5 mm into the wall above the edge is taken out and stands clear.
+          - A curve in through the wall and on down past the edge is laid out of it, as long as
+            it was.
+          - The bell with `S.collision_proxy()` under it: rested on the proxy and then on the
+            bell, the lock clears both, and the second rest changes nothing.
+        - Cost, 98 curves in 7 closed locks: on a closed ball of 8,192 faces, 8.7 to 8.9 s where
+          1.2.125 took 8.3 to 8.6 s, with the same result to the anchor. The same number of
+          nearest-face queries were made. On hair15's head (23,860 triangles, open) 5.2 to 5.8 s
+          where 1.2.125 took 14 to 19 s: it moved 0 to 20 curves where 1.2.125 moved 74 to 98.
+        - Not run: the scene itself, the other pigtail locks, any hair grown or rendered from
+          these results. A proxy with real arms or a chest was not tried.
       - That count was of 1.2.95. From 1.2.122 `report()` does not count hair that turned in
         under the cut as inside the head: it went through no skin (section 2). `inside` 0 does
         not show that this hair is fine. Look at it from below.
@@ -1415,8 +1473,11 @@ ornaments):
       lies 5 mm off the proxy, so keep it within a millimetre or two of the skin.
     - Weld before decimating by hand. hair15's head has 254 doubled vertices along its seams, and a
       proxy decimated without welding opened into 10 cracks along them. Rest On Body counts vertices
-      that coincide as one and plugs every opening 3 cm deep behind the skin, so hair rested on that
-      proxy as well; the tool's own proxy has one open edge, the ring on the floor.
+      that coincide as one. Up to 1.2.126 it plugged every opening 3 cm deep behind the skin, so hair
+      rested on that cracked proxy as well. From 1.2.127 a crack is an open edge like a cut: hair
+      that gets behind the faces through it went in through no skin, and is left there. The checks
+      and `report()` judge it the same way. This was not tried on a cracked proxy. The tool's own
+      proxy has one open edge, the ring on the floor.
     - `body=` takes any mesh. When the hair will sit on a full body, rest it on that body.
     - A curve drawn with few anchors gets one every centimetre from where it first meets the body
       (`step=`, Anchor Step; 0 adds none), so it can follow the skin between them. A span the
@@ -2293,6 +2354,10 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
     shoulder. No Root Rise mends that: use Rest On Body, on the body the stretch is under
     (`S.rest(groups, body=proxy)` for what `S.through_head(head=proxy)` lists). Since 1.2.117 it
     takes the curves out and then the walls between them.
+    - On a cut bust, rest on the proxy first and then on the head, then check against both. Rest
+      again on a body that still lists something. Up to 1.2.126, a rest on the head could lift a
+      wall that hung under the cut and put the hair into the proxy (section 3, "A cut bust needs a
+      body under it").
     - A wall that is still in `rest` after Rest On Body has run on that body is one its report
       counted in `walls_left`. Running it again does not mend that wall. Its two curves lie
       either side of something thin (an ear) and neither could be brought over to the other's
@@ -2349,7 +2414,8 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
         took 3.4 to 3.8 s. 1.2.125 listed 297 stretches there and 1.2.126 lists 110.
       - Rays are cast only for a line with a point deeper than `deep` behind its nearest face,
         and only on a mesh that has an open edge.
-    - Rest On Body does not judge by this rule in 1.2.126.
+    - Rest On Body judges by this rule from 1.2.127: see "A cut bust needs a body under it" in
+      section 3.
   - `head=` checks against another mesh, such as a collision proxy. The default is the project's
     head. The menu entry checks the selected curves and groups, or every curve when nothing is
     selected, and selects the curves it finds.
