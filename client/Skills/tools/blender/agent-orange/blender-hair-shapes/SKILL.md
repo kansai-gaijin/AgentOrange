@@ -1905,7 +1905,7 @@ only adds the root of each converted lock and the strands.
     first on the forehead (the root should be at the hairline above). Drag a root anchor off the head,
     then move it with G and with the gizmo's arrows (it should stay on the head). Start a stroke on a
     lit anchor, with and without Ctrl (it should weld, then not).
-- **Off the head a curve no longer depends on the view** (1.2.133): Anchors, Lock and Freehand.
+- **Off the head a curve no longer depends on the view** (1.2.134): Anchors, Lock and Freehand.
   - The rule: a point off the head lies as far from the head's upright middle line as the point before
     it, so the hair hangs straight down round the head (on the upright cylinder about that line through
     the point before, closed by a dome above it). Where the cursor passes outside that, the point is the
@@ -2103,7 +2103,7 @@ only adds the root of each converted lock and the strands.
   - Hold **Ctrl** while drawing side by side: otherwise a stroke's ends weld into the curves they touch.
   - Hold **Alt** from where a lock leaves the head (a side lock at the cheekbone): the rest of the
     stroke hangs in the air, on the plane facing the view through the last point on the head (without
-    Alt, since 1.2.133, it hangs straight down round the head, the same from every view), at the
+    Alt, since 1.2.134, it hangs straight down round the head, the same from every view), at the
     stroke's Distance from Head. Without Alt the stroke lands on whatever the cursor passes over (the
     jaw, the neck, a shoulder). Press it before the cursor leaves the cheek: one more sample without it
     lands on the head behind the lock, becomes that last point, and the whole hanging part goes on a

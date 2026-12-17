@@ -9,7 +9,7 @@ front, from 45 degrees and from the side.
 off the head lands on the head's point nearest to the cursor's ray, a stroke drawn from its tip in the air onto the head
 is turned round, and a root moved later goes back on the head.
 
-1.2.133: off the head a point hangs from the one before it round the head's middle (rooted.hangPoint), the same from
+1.2.134: off the head a point hangs from the one before it round the head's middle (rooted.hangPoint), the same from
 every view: the same lock drawn from the three views, before and after (test_views prints the table)."""
 import json
 import math
@@ -355,7 +355,7 @@ def line_px(a, b, step):
 
 
 def test_views(m):
-    """1.2.133: the same lock drawn from the front, from 45 degrees and from the side, as a Freehand stroke (Project On
+    """1.2.134: the same lock drawn from the front, from 45 degrees and from the side, as a Freehand stroke (Project On
     Head, Distance 0, every sample kept) and as Anchors clicks (three on the head, one where it leaves it, then every
     3 cm): how far apart the curves of the three views
     are, before (the plane facing the view, rules None) and after (rooted.hangPoint). Printed; the lock that hangs

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riel
-"""Where a drawn curve stands and where it hangs (ours, Hair from Shapes 1.2.132 and 1.2.133; the original has nothing of
+"""Where a drawn curve stands and where it hangs (ours, Hair from Shapes 1.2.132 and 1.2.134; the original has nothing of
 it). Pure Python, no bpy: the viewport gives the surface as functions of a ray and of a point (Ground).
 
 Every curve the Draw sub-tool makes has its root on the head. The original put a first click off the head on the plane
@@ -10,7 +10,7 @@ the cursor: rootAt). With a hair cap (the scalp) the roots go on the cap: a root
 the neck) or past it goes to the cap's point nearest to where it was aimed, its edge. A root moved later (the drag, G, the
 gizmo's move) slides over that surface (keepRoots), at the height over it it had, no more than a drawn root's.
 
-Off the head (1.2.133) the original put a point on the plane facing the camera through the curve's last anchor, so the
+Off the head (1.2.134) the original put a point on the plane facing the camera through the curve's last anchor, so the
 same stroke drawn from the front and from the side made two curves. Now a point off the head lies as far from the head's
 upright middle line as the point before it: the hair hangs straight down round the head, on the upright cylinder about
 that line through the point before it, and above that point on the dome that closes the cylinder (hangPoint). Where the
@@ -107,7 +107,7 @@ def rootAt(ground, ray):
 
 
 def hangPoint(ray, base, centre):
-    """where a point off the head goes (1.2.133): on the surface `base` stands on, the points as far from the upright
+    """where a point off the head goes (1.2.134): on the surface `base` stands on, the points as far from the upright
     line through `centre` (the head's middle; y is up) as `base` — the cylinder below base's height, the half sphere
     about the line's point at that height above it. The first such point along the ray; for a ray that passes outside,
     its point nearest to the line below base's height (nearest to its top where the ray runs along it). None for a ray

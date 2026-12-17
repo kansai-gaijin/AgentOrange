@@ -241,7 +241,7 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
     kept in stroke.gaps (None in the air).
     `rules` (ours, Hair from Shapes 1.2.132, rooted.Rules): with a ground, a stroke's first point in the air stands on it,
     where a root aimed there would (rooted.rootAt: a mark for now, settle makes it the root), and the points in the air
-    after it go on from it, not from the pivot. And (1.2.133) a point in the air (not with Alt, `hang`, which keeps the
+    after it go on from it, not from the pivot. And (1.2.134) a point in the air (not with Alt, `hang`, which keeps the
     plane facing the view) hangs from the point before it round the head's middle (rooted.hangPoint): from the last hit
     as the lift will lift it, or from the last point in the air, the same from every view."""
     h = strokeHit(stroke, ray, cam_dir, hits, jump, hang)

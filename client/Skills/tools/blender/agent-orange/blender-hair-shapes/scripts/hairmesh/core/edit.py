@@ -357,7 +357,7 @@ def placePoint(P, ray, cam_dir, pivot, drawing=None, head_visible=True, rules=No
     along the face normal. Off it (or without a head): the plane facing the camera through the last anchor of the
     curve being drawn, or through the pivot.
     `rules` (ours, Hair from Shapes 1.2.132: rooted.Rules): the first point of a curve, its root, stands on the ground
-    (the head, or the scalp) wherever the cursor is, lifted as on the head (rooted.rootAt); and (1.2.133) a point off the
+    (the head, or the scalp) wherever the cursor is, lifted as on the head (rooted.rootAt); and (1.2.134) a point off the
     head after it hangs from the last anchor round the head's middle, the same from every view (rooted.hangPoint), not on
     the plane facing the camera; None: the original's"""
     c = drawing.curve if drawing is not None else None
