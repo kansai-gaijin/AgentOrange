@@ -980,10 +980,11 @@ ornaments):
         `walls_root` (walls that go into the body on their way up from the root: not moved, that is
         for `S.place_sheet`). `walls_left == 0 and walls_root == 0`: no wall between these curves
         runs through that body. The report of `S.rest(body=proxy)` speaks of the proxy only.
-      - **A wall that is left stays left.** A wall is left when lifting it would take one of its
-        curves into skin, or nearer skin than a curve may lie, or when `push` is not enough.
-        Running `S.rest` again does not mend it. Its two curves have to be changed: which change is
-        best was not tested here.
+      - **A wall that is left stays left.** A wall is left when `push` is not enough, or when
+        lifting it would take one of its curves into skin, or nearer skin than a curve may lie,
+        and neither curve can be brought over to the other's side either (1.2.121, the next
+        note; before 1.2.121 every wall of the second kind was left). Running `S.rest` again
+        does not mend it. Its two curves have to be changed by hand: the next note says how.
       - Why the curves of one lock lie apart, found on two of hair15's locks:
         - In a 51-curve lock, one curve ended 9 cm from the tips of both its neighbours as
           `flow_group` made it. The rest moved every curve by less than 1 cm, so they were as far
@@ -998,7 +999,7 @@ ornaments):
         - In the 51-curve lock, one more wall ran 1.7 mm deep through something thin at the side
           of the head, at the height of the ear. The skin nearest its two curves faces opposite
           ways, and each curve is 5 mm off it. Lifting that wall out would take one of the curves
-          to 3.9 mm from the skin, so it is left.
+          to 3.9 mm from the skin, so 1.2.117 to 1.2.120 leave it. 1.2.121 mends it: next note.
       - Tested on those two locks and a third, exported with the head and the proxy and rested
         in a new project in background Blender (proxy, then head), 1.2.116 against 1.2.117:
         - The 8-curve lock: 1 stretch (17.7 mm long, 11.6 mm deep) under each body before, none
@@ -1020,9 +1021,77 @@ ornaments):
         either side of its ridge, had the wall between them 5 mm under the ridge. It came out
         with the curves lifted less than 12 mm; with `push=0.002` it was left and reported. Two
         curves either side of a plate that stands 12 mm off the head (an ear) were not moved,
-        and the wall was reported as left.
+        and the wall was reported as left. (That verdict changed in 1.2.121: the curve behind
+        the plate is brought over. With `push=0.01` nothing moves and the wall is left, as
+        before.)
       - Not run in the scene. The other 24 pigtail locks of hair15 were not run, and no hair was
         grown or rendered from these results.
+    - **A wall across something thin: one curve is brought over to the other's side** (1.2.121).
+      A lock that hangs past an ear can have some curves in the groove behind the ear's flap and
+      their neighbours outside it. Every curve stands clear, and the one wall that joins a curve
+      behind the flap to a curve outside it crosses the flap. No lift off the skin mends that: it
+      takes the curve in the groove into the flap. Grown, the strands in that wall are set back
+      onto the ear by Keep Out Of Head: a dark speck on the ear. The same holds for a collar or
+      a strap of a body mesh.
+      - `S.rest` now mends it. For a wall that no lift brings out it looks, row by row of the
+        wall, where the straight line between the two curves goes through skin. There the
+        curve's point is set 1.15 x `clearance` (5.75 mm) off the skin that line goes in through
+        on the other curve's side: the nearest place from which the other curve is seen. The
+        hair above and below along the curve moves along, less by 0.3 of how far it runs from
+        there, and the curve stays as long as it was.
+      - The move is made only when it is sound: no moved anchor in skin or nearer skin than
+        0.9 x `clearance` (unless it was that near before and comes no nearer), no step of the
+        curve in through skin, no anchor further than `push` in all, and the curve not torn
+        from its root (a stretch nearer the root than the move divided by 0.3 is not brought
+        over). An anchor that ends up touching the thin part's edge at an end of the stretch is
+        set off that too. So the stretch behind the thin part comes over whole, or the curve
+        stays.
+      - Of the wall's two curves the one that can be brought over is, and of two that can, the
+        one with less far to go. A curve brought over stays over. The wall on its other side
+        then crosses the thin part, and its next curve follows in the next round (up to 8 more
+        rounds), until the lock passes the thin part on one side.
+      - The report's `walls_over` lists the ids of the curves brought over, `walls_lift` how far
+        the furthest anchor went (up to `push`, 4 cm), and those walls count in `walls_mended`.
+        A move of centimetres changes the lock's outline at that height: look at it from the
+        front. With a `push` smaller than the move the wall is left and reported, as before.
+      - A lock with no such wall comes out exactly as on 1.2.120: nothing is brought over
+        unless a wall was found under the skin and its lift was refused.
+      - Test (`tests/rest.py`): a plate 4 mm thick standing 16 mm off the head, and a ring of
+        five curves round its edge, two behind the plate, one outside, two beyond the edge.
+        One wall ran through the plate. The curve 6 mm behind the plate was brought over,
+        17.8 mm, and passes the plate 5 mm outside it; the other four stayed to the micrometre;
+        nothing left through the plate; a second call moved nothing. Three curves all behind the
+        plate were not touched.
+      - Checked on the 51-curve hair15 lock above, exported with the head and the proxy, in
+        background Blender (proxy, then head). 1.2.120: `walls_left` 1 after both calls, 1.7 mm
+        deep, and again after a third and fourth call. 1.2.121, call on the proxy: `walls_over`
+        5 curves, `walls_mended` 8, `walls_left` 0, `walls_lift` 19.7 mm. Call on the head:
+        `walls_left` 0, lifts up to 4.2 mm. `S.through_head` then lists nothing against the head
+        or the proxy, and a third and fourth call move nothing. The five curves went 18.0 to
+        19.9 mm outwards from where 1.2.120 left them, one neighbour 1.6 mm, the others 0. They
+        stand 4.5 to 5.5 mm off the head's skin, their sharpest turn at an anchor is 41 to 53
+        degrees (41 to 47 before), and no curve changed length by more than 0.2 %. By hand the
+        same lock was cured in the scene by moving the curves in the groove 20 to 24 mm
+        sideways out of it and resting again, and pictures showed the speck gone; that was done
+        once, on this lock.
+      - The 8-curve and the 15-curve lock of the note above come out the same as on 1.2.120, to
+        the micrometre.
+      - It costs time when it acts: the call on the proxy took 20 s where 1.2.120 took 6.5 (each
+        curve brought over is another round over the lock's rows). The other calls took as long
+        as before.
+      - Not run: the scene, the other pigtail locks, growing the hair, any picture of the result
+        of 1.2.121. A real collar or strap was not tried, only the plate of the test. The
+        landing can put the curve within a few millimetres of the neighbour it was brought to
+        (1.4 mm in the test with two curves straight across a plate): the wall between them is
+        then that narrow there.
+      - **If `walls_left` is still not 0 with the default `push`:** find the wall
+        (`S.through_head([lock], head=body)["rest"]`, entries with `"wall"` and `"between"`).
+        Of its two curves take the one that runs between two skins (behind the flap). Move its
+        anchors over the stretch where it does, sideways to about 6 mm outside the outermost
+        skin at their height, with the move blended in and out over about 3 cm of curve above
+        and below. Do the same for each further curve of the lock that runs behind the flap.
+        Then `S.rest([lock], body=head)` again and read `walls_left`. This is the hand cure
+        that was done once on hair15.
     - **Rest On Body and an ear: it clears a dip under the skin, when the clearance is smaller
       than the dip is deep** (1.2.118; the note of 1.2.114 said it does not clear an ear). It
       leaves a root, and hair that lies on the head from its root, where it is. A curve is
@@ -1976,8 +2045,9 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
     takes the curves out and then the walls between them.
     - A wall that is still in `rest` after Rest On Body has run on that body is one its report
       counted in `walls_left`. Running it again does not mend that wall. Its two curves lie
-      either side of something thin (an ear), or further apart than `push` can make up for:
-      change the curves. See "The walls between rested curves" in section 3.
+      either side of something thin (an ear) and neither could be brought over to the other's
+      side (1.2.121 brings one over where that is sound), or they lie further apart than `push`
+      can make up for: change the curves. See "A wall across something thin" in section 3.
   - What doesn't count: the first 2 mm of a line (`root=`), where the root lies at the cap; and
     a stretch that is nowhere more than 0.3 mm under the skin (`deep=`), which is hair lying on
     the skin. `deep=0` lists every stretch under the skin.

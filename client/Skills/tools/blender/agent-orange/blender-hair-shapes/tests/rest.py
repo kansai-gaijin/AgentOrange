@@ -322,7 +322,8 @@ def anchors(cid):
 
 def test_walls(body):
     """The wall between two curves that each stand clear of the body (1.2.117): brought out of it by lifting its
-    two curves, no further than `push`, and left and reported where a lift would take a curve into skin."""
+    two curves, no further than `push`; where a lift would take a curve into skin, one curve is brought over to
+    the other's side (1.2.121), and the wall is left and reported where `push` is not enough for that."""
     def lock(name, lines):
         with shapes.batch():
             gid = shapes.group(name)
@@ -374,17 +375,33 @@ def test_walls(body):
     assert info["moved"] == 0 and info["walls"] == 1 and info["walls_mended"] == info["walls_left"] == 0, info
     assert all((a - b).length < 1e-6 for cid, line in zip(ids, near) for a, b in zip(anchors(cid), line))
     # Two curves either side of an ear (a plate 12 mm off the head): the wall runs through the plate, and lifting
-    # it out would take the curve behind the plate into it. Nothing moves, and the report says the wall is left.
+    # it out would take the curve behind the plate into it. With a push too short to bring a curve round the
+    # plate nothing moves, and the report says the wall is left (with any push, before 1.2.121).
     ear = bust("Eared", flap=.012)
     plate = HEAD_RADIUS + .012
     sides = [down(plate - .006, top=1.62, bottom=1.45), down(plate + FLAP + .007, top=1.62, bottom=1.45)]
     ids = lock("Ear", sides)
     hangs = through("Ear", ear)[1]
     assert len(hangs) == 1 and .001 < hangs[0]["deepest"] < .0022, hangs
-    info = shapes.rest(["Ear"], body=ear)
+    info = shapes.rest(["Ear"], body=ear, push=.01)
     assert info["moved"] == 0 and info["walls_left"] == 1 and info["walls_mended"] == 0 and info["walls_lift"] == 0., info
-    assert abs(info["walls_deepest"] - hangs[0]["deepest"]) < 1e-6
+    assert info["walls_over"] == [] and abs(info["walls_deepest"] - hangs[0]["deepest"]) < 1e-6
     assert all((a - b).length < 1e-6 for cid, line in zip(ids, sides) for a, b in zip(anchors(cid), line))
+    # With the default push the curve behind the plate is brought over to the side the other is on (1.2.121): it
+    # has 15.75 mm to go, the other would have 16.75. It passes the plate outside it, clear of the skin, as long
+    # as it was; the other curve stays, the wall is out, and a second call moves nothing.
+    info = shapes.rest(["Ear"], body=ear)
+    assert info["walls_over"] == [ids[0]] and info["moved"] == 1 and info["walls_mended"] == 1, info
+    assert info["walls_left"] == 0 and info["walls_deepest"] == 0. and .015 < info["walls_lift"] < .017, info
+    assert through("Ear", ear) == ([], [], [])
+    new = anchors(ids[0])
+    assert len(new) == len(sides[0]) and abs(length(new) / length(sides[0]) - 1.) < .01
+    assert (new[0] - sides[0][0]).length < 1e-6 and min(gap(ear, p) for p in new) > .9 * CLEAR - 1e-4
+    beside = [p for p in new if 1.46 < p.z < 1.54]
+    assert beside and all(p.x > plate + FLAP + .9 * CLEAR - 1e-4 for p in beside)
+    assert all((a - b).length < 1e-6 for a, b in zip(anchors(ids[1]), sides[1]))
+    again = shapes.rest(["Ear"], body=ear)
+    assert again["moved"] == 0 and again["walls_over"] == [] and again["walls_left"] == 0, again
     # A wall that goes into the plate on its way up from its root is Root Rise's: counted, not moved.
     short = [down(plate - .006, top=1.55, bottom=1.45), down(plate + FLAP + .007, top=1.55, bottom=1.45)]
     lock("Ear root", short)
@@ -404,6 +421,59 @@ def test_walls(body):
     select.store(bpy.context.scene.hairmesh, Selection([gid], []))
     assert bpy.ops.hairmesh.rest_on_body(body=body.name) == {'FINISHED'}
     assert through("Over 3", body) == ([], [], [])
+
+
+def test_thin():
+    """A lock that hangs past something thin with curves on both sides of it (1.2.121): the curve behind it is
+    brought over to the side its neighbour is on, and a lock that is all on one side is left exactly."""
+    ear = bust("Flap", flap=.016)                                   # a plate 4 mm thick, 16 mm off the head, 6 by 8 cm
+    back, front = HEAD_RADIUS + .016, HEAD_RADIUS + .016 + FLAP
+
+    def lock(name, spots, closed):
+        lines = [down(x, y, top=1.62, bottom=1.45) for x, y in spots]
+        with shapes.batch():
+            gid = shapes.group(name)
+            ids = [shapes.curve(gid, line) for line in lines]
+            shapes.walls(ids, closed=closed, segs=2, bulge=0.)
+        return ids, lines
+
+    def walls_through(name):
+        found = shapes.through_head([name], head=ear)[name]
+        return [s for s in found["through"] + found["rest"] if "wall" in s], \
+            [s for s in found["through"] + found["rest"] if "curve" in s]
+
+    # A ring of five curves round the plate's edge at y = 3 cm: two beyond the edge, two behind the plate (10 and
+    # 6 mm behind it) and one outside it, 7 mm off. All stand clear, and the one wall from behind the plate to
+    # outside it runs through the plate.
+    spots = [(.118, .040), (.100, .042), (.096, .028), (.100, .016), (.117, .0)]
+    ids, lines = lock("Past the flap", spots, True)
+    assert min(gap(ear, p) for line in lines for p in line) > CLEAR
+    walls, curves = walls_through("Past the flap")
+    assert not curves and len(walls) == 1 and set(walls[0]["between"]) == {ids[3], ids[4]}, walls
+    info = shapes.rest(["Past the flap"], body=ear)
+    assert info["walls_over"] == [ids[3]] and info["moved"] == 1 and info["walls"] == 5, info
+    assert info["walls_mended"] == 1 and info["walls_left"] == 0 and .016 < info["walls_lift"] < .02, info
+    assert walls_through("Past the flap") == ([], [])
+    for k, (cid, line) in enumerate(zip(ids, lines)):
+        new = anchors(cid)
+        if k != 3:                                                  # the curves that were not behind the wall stay
+            assert all((a - b).length < 1e-6 for a, b in zip(new, line))
+            continue
+        assert len(new) == len(line) and abs(length(new) / length(line) - 1.) < .01
+        assert (new[0] - line[0]).length < 1e-6                     # its root stays
+        assert min(gap(ear, p) for p in new) > .9 * CLEAR - 1e-4    # never in the skin, nor nearer it than hair may lie
+        beside = [p for p in new if 1.46 < p.z < 1.54]
+        assert beside and all(p.x > front + .9 * CLEAR - 1e-4 for p in beside)     # outside the plate all the way past it
+        assert max((a - b).length for a, b in zip(new, line)) < .02
+    again = shapes.rest(["Past the flap"], body=ear)
+    assert again["moved"] == 0 and again["walls_over"] == [] and again["walls_left"] == again["walls_mended"] == 0, again
+    # A lock that passes the plate all behind it has no such wall and comes out as it went in.
+    ids, lines = lock("Behind the flap", [(.096, .028), (.100, .016), (.098, .0)], False)
+    assert walls_through("Behind the flap") == ([], [])
+    info = shapes.rest(["Behind the flap"], body=ear)
+    assert info["moved"] == 0 and info["walls_over"] == [] and info["walls_left"] == info["walls_mended"] == 0, info
+    assert all((a - b).length < 1e-6 for cid, line in zip(ids, lines) for a, b in zip(anchors(cid), line))
+    bpy.data.objects.remove(ear)
 
 
 def test_dip(body):
@@ -665,6 +735,7 @@ if __name__ == "__main__":
     test_groups(whole_bust)
     test_operator(whole_bust)
     test_walls(whole_bust)
+    test_thin()
     test_dip(whole_bust)
     test_proxy(curves, whole_bust)
     test_push(curves, whole_bust)

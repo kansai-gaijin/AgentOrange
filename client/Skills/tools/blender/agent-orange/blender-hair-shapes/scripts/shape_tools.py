@@ -730,12 +730,20 @@ def rest(groups, body=None, *, clearance=0.005, stack=0.6, step=0.01, push=0.04)
     corner of the body, have it between them. Where such a wall hangs and then runs under the skin, as
     through_head(head=body) judges it, its two curves are lifted off the skin together, by how deep the wall is
     and a fifth of the clearance, the hair either side along them bending along and each curve as long as it was.
-    No anchor is lifted further than `push` for it. A wall stays as it is when a lift would take one of its curves
-    into skin or nearer it than it may lie (two curves either side of an ear), or when `push` is not enough.
+    No anchor is lifted further than `push` for it. Where a lift would take one of the wall's curves into skin or
+    nearer it than it may lie, the two curves lie either side of something thin (an ear's flap, a collar, a strap):
+    one of them is then brought over to the side the other is on (1.2.121, ops_curves._walls_out). Where the
+    straight line between the two goes through skin, the curve is set 1.15 x clearance off the skin on the other
+    curve's side, the hair above and below along it moving along, and it stays as long as it was. That is done
+    only when it is sound: no moved anchor in skin or nearer it than hair may lie, no step of the curve in through
+    skin, no anchor further than `push` in all. Of the two curves the one that can is brought, of two that can the
+    one with less far to go; the next wall then wants the next curve over, until the lock passes the thin part on
+    one side. A wall stays as it is when neither curve can be brought over, or when `push` is not enough.
     Returns a report: curves, moved, added (anchors), cut (curves the skin held, shortened), changed (ids), and
     for the walls between the curves taken: walls (looked at), walls_mended (brought out), walls_left (still under
     the skin) with walls_deepest (metres), walls_lift (how far the furthest anchor was moved for a wall, metres),
-    walls_root (walls that go into the body on their way up from the root: not moved, see place_sheet()).
+    walls_root (walls that go into the body on their way up from the root: not moved, see place_sheet()),
+    walls_over (the ids of the curves brought over a thin part).
     walls_left 0 and walls_root 0: no wall between these curves runs through `body`. A wall that is left stays
     left when rest() is run again."""
     if not clearance > 0. or not 0. <= stack <= 1. or step < 0. or push < 0.:
