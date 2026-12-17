@@ -283,6 +283,89 @@ def test_closed(matrix, hole=False):
         assert [(a - b).length > 1e-6 for a, b in zip(line, new)][1:] == [behind_skin(body, edges, p) for p in line][1:]
 
 
+# A bent, concave face of twelve sides, a comb of three teeth seen from above, its corners up to 7 mm off its plane:
+# Blender's triangles of it include one that faces against the face, as on a collision proxy decimated by hand
+# (1.2.133). The top of a prism that goes down to 3 cm under it.
+FOLD = [(.034, -.01, -.0006), (.034, .03, .0037), (.024, .03, -.0051), (.024, 0., .0065), (.022, 0., -.0047),
+        (.022, .03, -.0037), (.012, .03, -.0001), (.012, 0., .0045), (.01, 0., -.0017), (.01, .03, -.0066), (0., .03, .0063),
+        (0., -.01, .0072)]
+
+
+def folded(name, matrix, bottom=True):
+    """the prism with FOLD on top, in a collection of its own; bottom=False leaves it open at the bottom"""
+    n = len(FOLD)
+    verts = [Vector(v) for v in FOLD] + [Vector((x, y, -.03)) for x, y, _z in FOLD]
+    faces = [list(range(n))] + [[i, n + i, n + (i + 1) % n, (i + 1) % n] for i in range(n)]
+    if bottom:
+        faces.append(list(range(2 * n - 1, n - 1, -1)))
+    data = bpy.data.meshes.new(name)
+    data.from_pydata(verts, [], faces)
+    data.update()
+    ob = bpy.data.objects.new(name, data)
+    ob.matrix_world = matrix
+    own = bpy.data.collections.new(name)
+    bpy.context.scene.collection.children.link(own)
+    own.objects.link(ob)
+    bpy.context.view_layer.update()
+    data.calc_loop_triangles()
+    corner = [v.co for v in data.vertices]
+    assert data.polygons[0].normal.z > .9 and (not bottom or sum(corner[a].dot(corner[b].cross(corner[c]))   # (faces out)
+                                                                  for a, b, c in (t.vertices for t in data.loop_triangles)) > 0.)
+    return ob, bpy.context.view_layer.layer_collection.children[own.name]
+
+
+def parity(tree, p, way):
+    """how many faces of `tree` the ray from p along `way` goes through, odd or even (1: p is inside)"""
+    count, at = 0, Vector(p)
+    while True:
+        hit = tree.ray_cast(at, way)
+        if hit[0] is None:
+            return count % 2
+        count, at = count + 1, hit[0] + way * 1e-7
+
+
+def test_folded(avoid, matrix):
+    """report() against a closed and an open mesh with such a face, shown and hidden: a point in the air over the
+    triangle that faces against its face is outside, and a strand through that triangle is inside (1.2.133). Up to
+    1.2.132 report() read the triangle's normal of a mesh Blender had evaluated (BVHTree.FromObject): the point
+    read 1 mm under the skin, and on the open mesh the strand that goes in through the triangle read as going out."""
+    from mathutils.bvhtree import BVHTree
+    for bottom in (True, False):
+        body, layer = folded("Folded" if bottom else "Folded open", matrix, bottom)
+        me = body.data
+        me.calc_loop_triangles()
+        mw = body.matrix_world.copy()
+        face = (mw.inverted().transposed().to_3x3() @ me.polygons[0].normal).normalized()
+        against = [t for t in me.loop_triangles if t.polygon_index == 0 and t.normal.dot(me.polygons[0].normal) < -.5]
+        assert len(against) == 1, [t.normal.dot(me.polygons[0].normal) for t in me.loop_triangles]
+        over = mw @ against[0].center
+        world = [mw @ v.co for v in me.vertices]
+        tris = BVHTree.FromPolygons(world, [t.vertices[:] for t in me.loop_triangles], all_triangles=True)
+        if bottom:
+            for h in (MM, 2 * MM, 3 * MM, 5 * MM):                  # the fault: by the triangle it is under the skin
+                p = over + face * h
+                c, n, _i, _d = tris.find_nearest(p)
+                assert (p - c).dot(n) < -.5 * MM and not parity(tris, p, face) and not parity(tris, p, Vector((.3, .2, 1.)).normalized()), h
+        inner, entry = mw @ Vector((.005, .015, -.02)), mw @ Vector((.005, .015, .03))   # in the middle of a tooth
+        assert parity(tris, inner, face) == 1 and parity(tris, inner, Vector((.3, .2, 1.)).normalized()) == 1
+        assert tris.find_nearest(inner)[3] > .004
+        hovers = [over + face * .03, over + face * .01, over + face * MM, over + face * .01 + mw.to_3x3() @ Vector((.01, 0., 0.))]
+        through = [entry.lerp(inner, k / 4) for k in range(5)]                        # down through the face
+        for shown in (True, False):
+            layer.exclude = not shown
+            dg = bpy.context.evaluated_depsgraph_get()
+            assert hs._evaluated(body, dg) == shown
+            tree, _me, at = hs._mesh_tree(body, dg)
+            for h in (MM, 2 * MM, 3 * MM, 5 * MM):
+                x = at.inverted() @ (over + face * h)
+                c, n, _i, _d = tree.find_nearest(x)
+                assert (x - c).dot(n) > 0., (body.name, shown, h)
+            how = "shown" if shown else "hidden"
+            counted(body, f"{body.name} over, {how}", hovers, inside=False, avoid=avoid)
+            counted(body, f"{body.name} through, {how}", through, inside=True, avoid=avoid)
+        layer.exclude = False
+
+
 if __name__ == "__main__":
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete()
@@ -293,4 +376,6 @@ if __name__ == "__main__":
     test_knob()
     test_closed(turned)
     test_closed(turned, hole=True)
+    test_folded(far_off, Matrix.Identity(4))
+    test_folded(far_off, turned)
     print("Inside checks passed")

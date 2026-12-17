@@ -628,7 +628,7 @@ def on_surface(points, surface, lift=0.002):
     (and so its strands) sinks into the head. The root point is best kept 1-2 mm inside instead."""
     ob = bpy.data.objects[surface] if isinstance(surface, str) else surface
     dg = bpy.context.evaluated_depsgraph_get()
-    bvh = BVHTree.FromObject(ob, dg)
+    bvh = _face_tree(ob, dg)
     mw, mi = ob.matrix_world, ob.matrix_world.inverted()
     out = []
     for p in points:
@@ -640,7 +640,7 @@ def on_surface(points, surface, lift=0.002):
 
 def _surface(ob):
     ob = _ob(ob)
-    bvh = BVHTree.FromObject(ob, bpy.context.evaluated_depsgraph_get())
+    bvh = _face_tree(ob, bpy.context.evaluated_depsgraph_get())
     mw = ob.matrix_world
     return bvh, mw, mw.inverted(), mw.inverted().transposed().to_3x3()
 
@@ -2578,7 +2578,7 @@ def baby_hair(name, surface, hairline_points, band=0.008, length=0.012, density=
     rnd = random.Random(seed)
     down = Vector(flow).normalized()
     on_cap = _ob(cap) if cap is not None else None
-    bvh = BVHTree.FromObject(surf, bpy.context.evaluated_depsgraph_get())
+    bvh = _face_tree(surf, bpy.context.evaluated_depsgraph_get())
     mwi = mw.inverted()
     curves = []
     for tri in me.loop_triangles:
@@ -4284,14 +4284,25 @@ def _world(ob, dg):
     return ob.matrix_world if _evaluated(ob, dg) else _pick().reference_matrix(ob)
 
 
+def _face_tree(ob, dg):
+    """a BVH tree of mesh object ob as it is evaluated, in its own space, that answers with each face's own normal
+    (pick.face_tree(), 1.2.133). BVHTree.FromObject answers with the triangle's: on a bent face of many sides a
+    triangle can face against its face, and a point in the air over it reads as behind the skin."""
+    return _pick().mesh_tree(ob.evaluated_get(dg).data)
+
+
 def _mesh_tree(ob, dg):
     """(BVH tree, the mesh it was made of, world matrix) of mesh object ob as it is evaluated. For an object Blender
     has not evaluated even when enabled in viewports (in a collection excluded from the view layer): its own mesh,
-    without its modifiers, placed from its saved transforms, as Rest On Body reads such an object (pick.nearest_on)."""
+    without its modifiers, placed from its saved transforms, as Rest On Body reads such an object (pick.nearest_on).
+    Both trees answer with each face's own normal (pick.face_tree(), 1.2.133), and are made the same way, so a mesh
+    with no modifiers gives the same answers shown or hidden. Up to 1.2.132 the evaluated one was
+    BVHTree.FromObject's, which answers with the triangle's normal: on a stand-in made by hand a point in the air
+    beside the neck read as 62 mm under its skin."""
     pick = _pick()
     if _evaluated(ob, dg):
         evaluated = ob.evaluated_get(dg)
-        return BVHTree.FromObject(ob, dg), evaluated.data, evaluated.matrix_world.copy()
+        return pick.mesh_tree(evaluated.data), evaluated.data, evaluated.matrix_world.copy()
     ob.data.calc_loop_triangles()
     return pick._own_tree(ob), ob.data, pick.reference_matrix(ob)
 

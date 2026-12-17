@@ -19,7 +19,7 @@ from ..core import curves as CU, edit, groups as G, walls as W
 from ..core.selection import Selection
 from ..core.vec3 import V3
 from . import coords, select, session
-from .pick import nearest_on, ray_on, reference_matrix
+from .pick import mesh_faces, nearest_on, ray_on, reference_matrix
 
 NO_CURVES = 'Select one or more curve objects (Object > Convert > Curve turns mesh edges into one)'
 NO_PROJECT = ('No Hair Shapes project to add to: make one (New Project), or with several in the scene, '
@@ -1759,15 +1759,17 @@ def _body(head):
         me.vertices.foreach_get('co', co)
         tris = np.empty(len(me.loop_triangles) * 3, np.int32)
         me.loop_triangles.foreach_get('vertices', tris)
+        polys = mesh_faces(me)
     finally:
         if ev is not None:
             ev.to_mesh_clear()
     m = np.array(reference_matrix(head))                            # (a proxy is kept hidden: _surface())
     co = co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
     tris = tris.reshape(-1, 3).astype(np.int64)
-    if np.linalg.det(m[:3, :3]) < 0:                                # (a mirrored head: its faces still face outwards)
+    flip = np.linalg.det(m[:3, :3]) < 0
+    if flip:                                                        # (a mirrored head: its faces still face outwards)
         tris = tris[:, ::-1]
-    verts, faces = co, tris
+    verts = co
     one = np.unique(np.round(co / REST_WELD).astype(np.int64), axis=0, return_inverse=True)[1].reshape(-1)
     ends = np.stack((tris, np.roll(tris, -1, axis=1)), axis=-1).reshape(-1, 2)      # each triangle's edges, the way it runs
     a, b = one[ends[:, 0]], one[ends[:, 1]]
@@ -1823,11 +1825,17 @@ def _body(head):
         plug = np.concatenate([np.stack((ends[once, 1], ends[once, 0], a2), axis=1),               # (against the edge:
                                np.stack((ends[once, 1], a2, b2), axis=1)] + caps)                 # facing out)
         area = np.linalg.norm(np.cross(verts[plug[:, 1]] - verts[plug[:, 0]], verts[plug[:, 2]] - verts[plug[:, 0]]), axis=1)
-        faces = np.concatenate((tris, plug[area > 1e-12]))          # (a wall of no width has no side to be on)
-    tree = BVHTree.FromPolygons(verts.tolist(), faces.tolist(), all_triangles=True)
+        faces = plug[area > 1e-12]                                  # (a wall of no width has no side to be on)
+    else:
+        faces = np.empty((0, 3), np.int64)
+    # the skin answers with each face's own normal, not its triangles' (pick.face_tree(), 1.2.133)
+    if flip:
+        polys = polys[:, ::-1] if isinstance(polys, np.ndarray) else [f[::-1] for f in polys]
+    rows = polys.tolist() if isinstance(polys, np.ndarray) else [f.tolist() for f in polys]
+    tree = BVHTree.FromPolygons(verts.tolist(), rows + faces.tolist())
     from .pick import came_in, rim_test
     rim = rim_test(tris, co)                                        # (its own open edges, not the plug's)
-    skin = tree if rim is None else BVHTree.FromPolygons(co.tolist(), tris.tolist(), all_triangles=True)
+    skin = tree if rim is None else BVHTree.FromPolygons(co.tolist(), rows)
 
     def at(x, own=False):
         t = skin if own else tree

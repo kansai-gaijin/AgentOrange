@@ -1076,23 +1076,57 @@ def reference_matrix(ob):
     return reference_matrix(ob.parent) @ ob.matrix_parent_inverse @ ob.matrix_basis
 
 
+def mesh_faces(me):
+    """the faces of mesh `me`, each its vertex numbers in order, for face_tree(): an array of rows when they all have
+    the same number of sides, else a list of arrays"""
+    loops = np.empty(len(me.loops), np.int64)
+    me.loops.foreach_get('vertex_index', loops)
+    starts = np.empty(len(me.polygons), np.int64)
+    me.polygons.foreach_get('loop_start', starts)
+    if len(starts) and len(loops) % len(starts) == 0 and np.all(np.diff(starts) == len(loops) // len(starts)):
+        return loops.reshape(len(starts), -1)
+    return np.split(loops, starts[1:])
+
+
+def face_tree(points, faces, flip=False):
+    """a BVH tree of `faces` (mesh_faces()) on `points` that answers with each face's own normal (1.2.133). A tree of a
+    mesh's triangles answers with the triangle's: BVHTree.FromObject, Object.closest_point_on_mesh and ray_cast, and
+    FromPolygons of its loop triangles. Blender makes the triangles of a many-sided face on the face's plane, and where
+    a bent face seen square on to that plane crosses itself, some triangles face against the face (a hand-made
+    collision proxy: 21 of 8,391). A point whose nearest point of the mesh is on such a triangle reads as behind the
+    skin, out in the air; a line crossing it, as going the other way. FromPolygons of the faces, as here, and
+    FromBMesh answer with the face's normal. `flip`: the points were mirrored; each face is turned to face out still"""
+    from mathutils.bvhtree import BVHTree
+    points = points.tolist() if hasattr(points, 'tolist') else points
+    if isinstance(faces, np.ndarray):
+        rows = faces[:, ::-1] if flip else faces
+        return BVHTree.FromPolygons(points, rows.tolist(), all_triangles=rows.shape[1] == 3)
+    return BVHTree.FromPolygons(points, [(f[::-1] if flip else f).tolist() for f in faces])
+
+
+def mesh_tree(me):
+    """a BVH tree of mesh `me` in its own space that answers with each face's own normal, as face_tree() does: made
+    with BVHTree.FromBMesh, which is quicker on a big mesh (500,000 faces: 0.5 s, FromObject 0.3 s)"""
+    import bmesh
+    from mathutils.bvhtree import BVHTree
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(me)
+        return BVHTree.FromBMesh(bm)
+    finally:
+        bm.free()
+
+
 _own_trees = {}                                                     # object -> (its mesh's key, a BVHTree of it in its own space)
 
 
 def _own_tree(ob):
-    """a BVH tree of mesh object ob's own mesh (no modifiers), in its space: kept while the mesh keeps its name and
-    size"""
-    import bmesh
-    from mathutils.bvhtree import BVHTree
+    """a BVH tree of mesh object ob's own mesh (no modifiers), in its space, answering with each face's own normal
+    (mesh_tree()): kept while the mesh keeps its name and size"""
     key = _ref_key(ob)
     kept = _own_trees.get(ob.name_full)
     if kept is None or kept[0] != key:
-        bm = bmesh.new()
-        try:
-            bm.from_mesh(ob.data)
-            kept = key, BVHTree.FromBMesh(bm)
-        finally:
-            bm.free()
+        kept = key, mesh_tree(ob.data)
         if len(_own_trees) > 7:                                     # (a head, its cap, a body: a few at a time)
             _own_trees.clear()
         _own_trees[ob.name_full] = kept
@@ -1208,9 +1242,10 @@ def cap_tree(root, cap):
     if saved is None:
         mat = np.asarray(to_model)
         points = verts @ mat[:3, :3].T + mat[:3, 3]
-        if np.linalg.det(mat[:3, :3]) < 0:
+        flip = np.linalg.det(mat[:3, :3]) < 0
+        if flip:
             tris = tris[:, ::-1]
-        tree = BVHTree.FromPolygons(points.tolist(), tris.tolist(), all_triangles=True)
+        tree = face_tree(points, mesh_faces(me), flip)              # (each face's own normal: face_tree(), 1.2.133)
         _cap_bvh.clear()
         saved = _cap_bvh[key] = tree, rim_test(tris, points)
     return saved
@@ -1290,9 +1325,10 @@ def head_depth(P, root=None, head=None, rim=0.0):
         me.loop_triangles.foreach_get("vertices", tris.ravel())
         mat = np.asarray(to_model)
         points = verts @ mat[:3, :3].T + mat[:3, 3]
-        if np.linalg.det(mat[:3, :3]) < 0:
+        flip = np.linalg.det(mat[:3, :3]) < 0
+        if flip:
             tris = tris[:, ::-1]
-        tree = BVHTree.FromPolygons(points.tolist(), tris.tolist(), all_triangles=True)
+        tree = face_tree(points, mesh_faces(me), flip)              # (each face's own normal: face_tree(), 1.2.133)
         near = rim_test(tris, points)
         query = lambda p: Vector(to_blender(p))                     # noqa: E731
 

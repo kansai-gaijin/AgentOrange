@@ -207,7 +207,10 @@ Then the rules carry through every step:
       took 2.4 s. 5,000 strands of 30 points clear of the head: 0.76 s where it took 0.79 s.
       Only a strand with a point behind its nearest face gets rays, and of its steps only those
       with a face near enough to meet.
-    - Not run: the scene itself, the whole hairdo, a render.
+    - Run in the scene since, on 1.2.123 (reported from the scene, not run here). First
+      `hs.update_keep_out()` changed all 68 hair objects. Then `hs.report(all 68, head, cap=cap,
+      render_density=True)` read 350,647 strands in 155 s: `inside` 0, `off_cap` 0, `backwards` 0.
+      1.2.119 counted 1 inside, the strand above. Not run: a render.
   - **The same for Keep Out Of Head** (1.2.123, group version 5). Up to group version 4 the
     modifier set a point on the skin when it lay behind its nearest face, within Reach (30 mm)
     and not within 2 mm of an open edge. A strand end under a bust's cut whose nearest point of
@@ -242,7 +245,9 @@ Then the rules carry through every step:
       64,257 and none that 4 did not. It took 7.4 s where group 4 took 6.7 s, and with a mesh
       in Avoid 16.5 s where group 4 took 16.2 s. (Another Blender was running, and the same
       group's time changed by a second from run to run.)
-    - Not run: the scene itself, grown hair with its other modifiers, a render.
+    - Run in the scene since, on 1.2.123 (reported from the scene, not run here):
+      `hs.update_keep_out()` changed all 68 hair objects. `report` then counted 0 inside of
+      350,647 strands at render density (see the note above). Not run: a render.
   - **Check the first few points after the roots along a part** (1.2.104). An imported head
     can have separate rows of vertices at exactly the same positions along a seam. Older
     versions treated both rows as open edges. Strands could dip through the scalp there
@@ -1446,6 +1451,54 @@ ornaments):
         those 358 among them. Not run on a whole hairdo. The proxy's skin is not the head's
         (on hair15 within 0.8 mm of it at 5 degrees), and what the check counts against a
         proxy on the head itself was not looked at.
+      - **A count against a stand-in made with a version before 1.2.133 is not to be trusted.**
+        Up to 1.2.132, `report()` and `coverage()` asked a mesh Blender had evaluated through
+        `BVHTree.FromObject`. That answers with the normal of the triangle the nearest point lies
+        on, not the normal of the face. Blender cuts a face of many sides into triangles on the
+        face's plane. Where a bent face, seen square on to that plane, crosses itself, some of the
+        triangles face against the face. A point whose nearest point is on one of them reads as
+        behind the skin, however far out in the air it is.
+        - A stand-in decimated by hand has such faces. hair15's has 3,542 faces, 1,181 of them
+          with five or more sides (up to 26). 21 of its 8,391 triangles face against their face,
+          in 12 faces.
+        - Reported from the scene on 1.2.121, not run here: one-point counts against that
+          stand-in called 51,193 of the pigtails' 99,360 strands "in the body", up to 63 mm deep,
+          whole locks that hang 4 to 7 cm clear of the neck. With the faces' normals the same
+          count gave 7 strands, 1.6 mm at most.
+        - The answer also depended on whether Blender had evaluated the stand-in. A hidden one
+          (disabled in viewports, or in an excluded collection) was read from its own mesh, with
+          the faces' normals.
+        - From 1.2.122, on a stand-in with an open edge, `report()` asks for a face crossed. Hair
+          that hangs clear crosses none, so the fault showed less. But a crossing's front or back
+          was read off the triangle too.
+        - From 1.2.133 every tree the add-on makes of a mesh answers with the face's own normal,
+          whether the mesh is shown or hidden. That covers `report()` and `coverage()`, Check
+          Through Head with `head=`, Rest On Body's body, the hair cap's nearest point,
+          `on_surface()` and `baby_hair()`.
+        - Measured on that stand-in, rebuilt in background Blender from saved points. Of 20,000
+          random points round the head, 4,686 are inside by a count of rays. Judged by the nearest
+          face alone, 1.2.127 shown called 194 outside points inside and 7 inside points outside.
+          Hidden, it called 0 and 0. 1.2.133 calls 0 and 0, shown or hidden. Rest On Body's test
+          against the stand-in's own faces called 11 and 12 before, and 0 and 1 now. The 1 lies at
+          a bent face, where the count of rays itself depends on which triangles are taken.
+        - Cost: a tree of a 500,000-face mesh takes 0.47 s to make, where `FromObject` took 0.28 s.
+          A tree of hair15's head takes 0.01 s. `report()` of 20,000 strands against hair15's
+          head, with the stand-in in `avoid`, took 3.7 to 4.9 s on 1.2.127 and 3.7 to 4.3 s on
+          1.2.133, with the same answer. Against the 500,000-face mesh it took 23 to 31 s on
+          1.2.127 and 24 to 28 s on 1.2.133: the runs varied more than the versions did.
+          `coverage()` changes only where it makes a tree of a mesh among the hair (a strip).
+        - Still the triangle's normal: Blender's own `closest_point_on_mesh` and `ray_cast` on a
+          shown object, which the tie tools and the flow use for the nearest point. The project's
+          head, as the add-on keeps it, is in triangles; hair15's head is all triangles, so it does
+          not matter there.
+        - Tested on a made-up mesh (`tests/inside.py`). A prism has a bent comb of twelve sides
+          on top, its corners up to 7 mm off its plane, and one of its triangles faces against it.
+          The test asserts that it does. A strand that comes down to 1 mm over that triangle and
+          goes back up is not inside. That holds for the mesh as the head and as a mesh in
+          `avoid`, closed and open at the bottom, shown and hidden, moved and turned. 1.2.127
+          counted it 9.1 mm deep when shown. A strand down through the comb into the prism is
+          inside.
+        - Not run: the scene, the whole hairdo against the stand-in.
       `proxy = S.collision_proxy()` (Object > Hair Shapes > **Make Collision Proxy**) makes the
       stand-in, then `S.rest(groups, body=proxy)` (by hand: its name in the **Body** field). On
       hair15, with a proxy made by hand the same way: 44 of 161 curves moved, nothing above the jaw,
@@ -1459,6 +1512,12 @@ ornaments):
       the bottom edge, scale it flat in Z and move it to the floor. It is shown as wire and left out
       of renders. It is an ordinary mesh: widen it for the arms or give it a chest, and hair rests on
       what it is then. It can stay hidden or disabled in the viewport; Rest On Body still reads it.
+    - Make Collision Proxy's own result has no triangle that faces against its face. It was tried
+      on hair15's head, rebuilt from saved points in background Blender. The result has 6,596
+      faces, 1,586 of them with five or more sides (up to 31), cut into 14,951 triangles, and none
+      faces against its face. A stand-in decimated by hand can have such triangles (21 on
+      hair15's), and so can one edited by hand afterwards. Up to 1.2.132 a count against it was
+      wrong there: see "A count against a stand-in made with a version before 1.2.133" above.
     - Since 1.2.100 that also holds in a file opened with the proxy, the cap or a tie disabled in
       viewports, or in a collection that is excluded from the view layer. Blender 5.3.1 does not
       evaluate such an object until it is shown once: its `matrix_world` is identity and
