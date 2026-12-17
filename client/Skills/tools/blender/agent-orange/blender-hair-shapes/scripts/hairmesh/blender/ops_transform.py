@@ -201,6 +201,8 @@ class _Transform:
         self.surface_ok = hd is not None and hd.visible and head_visible(v.root) and not tg.meshes   # (lot 4.7b item 6: Alt follows the head — not with converted meshes, moved whole by the matrix)
         self.surface = None; self.surface_d0 = None                # (the head's BVH at the first Alt)
         self.on_head = bool(context.scene.hairmesh.drag_on_head and self.surface_ok)   # (Drag on Head: G as with Alt held, unless an axis or a typed value)
+        from .ops_draw import RootKeep
+        self.roots_keep = RootKeep(context, v.root, v.P, tg.anchors) if self.mode == 'translate' else None   # (1.2.132: a root moved slides over the head)
         from .ops_gizmo import frame
         self.gz_q = frame(v.P, tg, context.scene.hairmesh.gizmo_space)[1]   # (the gizmo's own axes, when it is on: not the constraint's)
         self.cons = None                                             # (axis, local, plane) or None
@@ -366,6 +368,8 @@ class _Transform:
             edit.followSurface(P, st.list, self.surface_d0, near)
         else:
             self.surface_d0 = None
+        if getattr(self, 'roots_keep', None) is not None:
+            self.roots_keep.apply(P)                                # (1.2.132: the roots back on the head)
         if self.mode == 'translate' and not alt:
             from .ops_gizmo import slide_held
             slide_held(self.view, P, st.list)                       # (an attached end slides along its curve, or comes off)

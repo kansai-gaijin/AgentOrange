@@ -1174,10 +1174,29 @@ _cap_bvh = {}
 def cap_nearest(root, cap):
     """The hair-bearing surface alone, for measuring the space under a reference beside an ear. A disabled
     cap can have no evaluated geometry. Build in project space so a non-uniform scale still measures true."""
-    import bpy
-    from mathutils.bvhtree import BVHTree
     from ..core.vec3 import V3
     from .coords import from_blender
+    tree, rim = cap_tree(root, cap)
+
+    def nearest(p):
+        query = Vector(to_blender(p))
+        co, n, _index, distance = tree.find_nearest(query)
+        if co is None:
+            return None
+        if rim and distance > UNDER_EPS and (co - query).dot(n) > 0.:
+            # A cap ends at the hairline. Beyond its rim the adjacent face's normal can
+            # classify a free tip as buried, clamping the whole end to one edge vertex.
+            if rim(co, UNDER_EPS):
+                n = (query - co).normalized()
+        return V3(*from_blender(*co)), V3(*from_blender(*n))
+    return nearest
+
+
+def cap_tree(root, cap):
+    """(the cap's BVHTree in the project's space with Blender's axes, its rim test), kept while the cap and its place
+    stay the same: cap_nearest's, and the Draw's scalp (draw_ground)"""
+    import bpy
+    from mathutils.bvhtree import BVHTree
     to_model = root.matrix_world.inverted() @ reference_matrix(cap)
     me = cap.evaluated_get(bpy.context.view_layer.depsgraph).data or cap.data
     verts = np.empty((len(me.vertices), 3), dtype=np.float32)
@@ -1194,20 +1213,46 @@ def cap_nearest(root, cap):
         tree = BVHTree.FromPolygons(points.tolist(), tris.tolist(), all_triangles=True)
         _cap_bvh.clear()
         saved = _cap_bvh[key] = tree, rim_test(tris, points)
-    tree, rim = saved
+    return saved
+
+
+def draw_ground(root, P, cap=None):
+    """what the Draw's roots stand on (ours, Hair from Shapes 1.2.132: core/rooted.Ground), in the model's space: the
+    head's front faces and closest point; with a hair cap `cap` (a mesh object, shown or hidden) the cap, and the head
+    under the cursor where a root is aimed. A cap's normal is turned to face out of the head as the head's closest face
+    does (a scalp made for another head may face in). None without a head"""
+    from ..core.rooted import Ground
+    from ..core.vec3 import V3
+    from .coords import from_blender
+    near = head_nearest(P)
+    if near is None:
+        return None
+    on_head = lambda ray: head_hit(P, ray)                          # noqa: E731
+    tree = None
+    if cap is not None and getattr(cap, 'type', None) == 'MESH':
+        try:
+            tree = cap_tree(root, cap)[0]
+        except (AttributeError, RuntimeError, ValueError):
+            errorlog.record('draw: the hair cap as the ground of the roots')
+            tree = None
+    if tree is None:
+        return Ground(hit=on_head, nearest=near, centre=P.S.center.clone(), reach=P.S.scale)
+
+    def outward(co, n):
+        q = V3(*from_blender(*co)); m = V3(*from_blender(*n)).normalize()
+        h = near(q)
+        if h is not None and m.dot(h[1]) < 0:
+            m.negate()
+        return q, m
+
+    def hit(ray):
+        co, n, _i, _t = tree.ray_cast(Vector(to_blender(ray.origin)), Vector(to_blender(ray.direction)).normalized())
+        return None if co is None else outward(co, n)
 
     def nearest(p):
-        query = Vector(to_blender(p))
-        co, n, _index, distance = tree.find_nearest(query)
-        if co is None:
-            return None
-        if rim and distance > UNDER_EPS and (co - query).dot(n) > 0.:
-            # A cap ends at the hairline. Beyond its rim the adjacent face's normal can
-            # classify a free tip as buried, clamping the whole end to one edge vertex.
-            if rim(co, UNDER_EPS):
-                n = (query - co).normalized()
-        return V3(*from_blender(*co)), V3(*from_blender(*n))
-    return nearest
+        co, n, _i, _d = tree.find_nearest(Vector(to_blender(p)))
+        return None if co is None else outward(co, n)
+    return Ground(hit=hit, nearest=nearest, aim=on_head, centre=P.S.center.clone(), reach=P.S.scale)
 
 
 def head_depth(P, root=None, head=None, rim=0.0):

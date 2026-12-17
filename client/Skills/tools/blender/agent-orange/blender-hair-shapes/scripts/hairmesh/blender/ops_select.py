@@ -206,6 +206,8 @@ class _AnchorDragMixin:
         self.on_head = bool(context.scene.hairmesh.drag_on_head and P.head is not None and P.head.visible and head_visible(v.root))
         self.nearest = None                                         # (lot 4.7b item 6: the head's BVH at the first Alt)
         self.head_ok = P.head is not None and P.head.visible and head_visible(v.root)
+        from .ops_draw import RootKeep
+        self.roots_keep = RootKeep(context, v.root, P, anchors)     # (1.2.132: a root moved slides over the head)
         # a drag whose locks are slow to rebuild (a big sheet: every curve joined by walls is one lock) holds the root:
         # the curves follow the cursor, the walls follow at the release — as the slide and the sliders do (4.2c)
         moved = set(anchors)
@@ -249,10 +251,18 @@ class _AnchorDragMixin:
         if follow:
             edit.dragAnchors(P, d, ray)
             edit.followSurface(P, d.list, d.follow, self.nearest)
+            self._keep_roots(P, d, ray)
             self._after_move(context)
             return
         edit.dragAnchors(P, d, ray)
+        self._keep_roots(P, d, ray)
         self._after_move(context)
+
+    def _keep_roots(self, P, d, ray):
+        """(1.2.132) the roots dragged back on the head: the one under the cursor where the cursor aims"""
+        keep = getattr(self, 'roots_keep', None)
+        if keep is not None and d.moved:
+            keep.apply(P, d.list[d.lead], ray)
 
     def _after_move(self, context, weld=True):
         from .ops_gizmo import attach_preview, slide_held

@@ -61,6 +61,12 @@ FILL_DEPTH = 6
 # Back drawn from the dome's top edge put a root 5 cm forward of the hair, over the head, and its wall tore. Such a stroke
 # now starts where it comes onto the surface (enterSurface): the screen step is halved toward the edge this many times
 EDGE_BISECT = 12
+# ours (Hair from Shapes 1.2.132): a stroke drawn the other way, from its tip in the air onto the head, was cut to the part
+# on the head by enterSurface. With a ground (rooted.Rules) only a stroke pressed this close to the surface (the path in
+# the air before it, in pixels at UI scale 1) starts where it meets it; a longer one keeps its part in the air, and its
+# root is the end on the head (settle)
+ENTER_PX = 4 * MIN_PX
+ON_GROUND = 1e-6                                                    # (model units) a root this near the ground is on it: settle leaves it
 
 
 @dataclass(eq=False)
@@ -82,6 +88,9 @@ class Stroke:
     length: float = 0.0
     gaps: list = field(default_factory=list)                        # (Project On Reference) how far the head lies under each point, None off it
     directions: list = field(default_factory=list)                  # each reference sample's own view ray, including fillIn
+    rays: list = field(default_factory=list)                        # (ours, 1.2.132) each point's ray, for settle
+    held: list = field(default_factory=list)                        # (ours, 1.2.132) each point: placed in the air with Alt held
+    drawn: float = 0.0                                              # (ours, 1.2.132) the screen path so far, in pixels
 
 
 def farEnough(stroke, x, y, min_px=MIN_PX):
@@ -89,6 +98,8 @@ def farEnough(stroke, x, y, min_px=MIN_PX):
     s = stroke.screen
     if s is not None and hypot(x - s[0], y - s[1]) < min_px:
         return False
+    if s is not None:
+        stroke.drawn += hypot(x - s[0], y - s[1])
     stroke.screen = (x, y)
     return True
 
@@ -162,13 +173,17 @@ def strokeHit(stroke, ray, cam_dir, hits, jump=0.0, hang=False):
     return h
 
 
-def enterSurface(stroke, a, b, ray_at, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None):
+def enterSurface(stroke, a, b, ray_at, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None, rules=None, edge_px=None):
     """a stroke that started off the surface and comes onto it with the sample at screen point `b` (the last one that
     counted was `a`) starts where it meets the surface (ours, Hair from Shapes 1.2.36: see EDGE_BISECT): while it has hit
     nothing, without `hang` (Alt: in the air on purpose), the step from `a` to `b` is halved toward the edge, the points
     in the air are dropped, and the first hit is the stroke's first point. Returns the edge's screen point (the stroke
-    goes on from there), or None when nothing changed. Before b's own sample (fillIn, strokePoint)"""
+    goes on from there), or None when nothing changed. Before b's own sample (fillIn, strokePoint).
+    `edge_px` (ours, 1.2.132, with a ground): only when the path in the air before this step is that short (pixels); a
+    longer one was drawn from its tip (ENTER_PX). `rules`: strokePoint's"""
     if hang or a is None or not stroke.pts or stroke.last is not None:
+        return None
+    if edge_px is not None and stroke.drawn - hypot(b[0] - a[0], b[1] - a[1]) > edge_px:
         return None
     if strokeHit(stroke, ray_at(*b), cam_dir, hits, jump) is None:
         return None
@@ -180,17 +195,19 @@ def enterSurface(stroke, a, b, ray_at, cam_dir, pivot, hits, jump=0.0, hang=Fals
         else:
             hi = m
     stroke.pts.clear(); stroke.normals.clear(); stroke.gaps.clear(); stroke.directions.clear()
+    stroke.rays.clear(); stroke.held.clear()
     stroke.length = 0.0; stroke.air = False
-    strokePoint(stroke, ray_at(*hi), cam_dir, pivot, hits, jump, False, gap_of)   # (hi always hits: it only moves to hits)
+    strokePoint(stroke, ray_at(*hi), cam_dir, pivot, hits, jump, False, gap_of, rules)   # (hi always hits: it only moves to hits)
     return hi
 
 
-def fillIn(stroke, a, b, ray_at, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None, depth=FILL_DEPTH, room=None):
+def fillIn(stroke, a, b, ray_at, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None, depth=FILL_DEPTH, room=None, rules=None):
     """samples between the last one that counted (screen point `a`) and the next one (`b`), appended in order by
     strokePoint, where the surface runs away from the view (FILL_RATIO): the hit under `b` lies farther from the stroke's
     last point than `room`, FILL_RATIO times the step from `a` to `b` seen face on (on the plane facing the view through
     the last point). The screen step is halved, `depth` times at most. Nothing in the air: the last point and the hit
-    under `b` are both on the surface. `ray_at(x, y)`: the ray through a screen point. Before b's own sample"""
+    under `b` are both on the surface. `ray_at(x, y)`: the ray through a screen point. Before b's own sample. `rules`:
+    strokePoint's"""
     if depth <= 0 or hang or stroke.air or stroke.last is None or not stroke.pts or a is None:
         return
     rb = ray_at(*b)
@@ -206,12 +223,12 @@ def fillIn(stroke, a, b, ray_at, cam_dir, pivot, hits, jump=0.0, hang=False, gap
     if h[0].distanceTo(last) <= room:
         return
     m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-    fillIn(stroke, a, m, ray_at, cam_dir, pivot, hits, jump, hang, gap_of, depth - 1, room)
-    strokePoint(stroke, ray_at(*m), cam_dir, pivot, hits, jump, hang, gap_of)
-    fillIn(stroke, m, b, ray_at, cam_dir, pivot, hits, jump, hang, gap_of, depth - 1, room)
+    fillIn(stroke, a, m, ray_at, cam_dir, pivot, hits, jump, hang, gap_of, depth - 1, room, rules)
+    strokePoint(stroke, ray_at(*m), cam_dir, pivot, hits, jump, hang, gap_of, rules)
+    fillIn(stroke, m, b, ray_at, cam_dir, pivot, hits, jump, hang, gap_of, depth - 1, room, rules)
 
 
-def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None):
+def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=None, rules=None):
     """where the ray lands: the nearest of `hits`, and that is the last hit, with its normal, or back along the ray where
     the surface gives none (the meshes); else in the air, with no normal: the plane facing the view through the last hit
     as the lift will lift it (Stroke), or through the pivot before any hit. Appended to the stroke and returned; None
@@ -221,13 +238,24 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
     `hang` (ours: Alt held while drawing): no hit at all, the point is in the air — a lock hanging past the jaw, which the
     surface behind it (the neck, a shoulder) would otherwise catch.
     `gap_of` (ours, Project On Reference): gap_of(point, normal) -> how far the head lies under a point that landed, or None;
-    kept in stroke.gaps (None in the air)."""
+    kept in stroke.gaps (None in the air).
+    `rules` (ours, Hair from Shapes 1.2.132, rooted.Rules): with a ground, a stroke's first point in the air stands on it,
+    where a root aimed there would (rooted.rootAt: a mark for now, settle makes it the root), and the points in the air
+    after it go on from it, not from the pivot."""
     h = strokeHit(stroke, ray, cam_dir, hits, jump, hang)
+    ground = rules.ground if rules is not None else None
     if h is not None:
         p = h[0].clone()
         n = h[1] if h[1] is not None else ray.direction.clone().multiplyScalar(-1)
+    elif ground is not None and not stroke.pts:
+        from .rooted import rootAt
+        got = rootAt(ground, ray)
+        p = got[0] if got is not None else edit.planeHit(ray, pivot, cam_dir)
+        n = None
     else:
-        if stroke.last is None:
+        if stroke.last is None and ground is not None:
+            base = stroke.pts[len(stroke.pts) - 1]
+        elif stroke.last is None:
             base = pivot
         elif stroke.lift != 0 and stroke.lastN is not None:
             base = lifted(stroke.last, stroke.lastN, stroke.lift * riseShare(stroke.lastS, stroke.rise))
@@ -241,11 +269,47 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
         if n is not None:
             stroke.last = p.clone(); stroke.lastN = n.clone(); stroke.lastS = stroke.length
         stroke.pts.append(p); stroke.normals.append(n)
+        stroke.rays.append(ray); stroke.held.append(n is None and bool(hang))
         if gap_of is not None:
             stroke.gaps.append(gap_of(p, n) if n is not None else None)
             stroke.directions.append(ray.direction.clone().normalize())
         stroke.air = n is None
     return p
+
+
+def settle(pts, normals, ground, place=None, rays=None, held=None, lift=0.0, rise=0.0):
+    """(points, normals, turned): a finished stroke with its root on the ground (ours, Hair from Shapes 1.2.132). A stroke
+    that starts in the air and ends on a surface was drawn from its tip: it is turned round, its root the end on the
+    surface. The root, its first point, goes on the ground (rooted.rootAt from its ray, or the ground's point nearest to
+    it), with the ground's normal. Where the root came from the air or the stroke was turned, each point in the air
+    (not one placed with Alt, `held`) is placed again from its ray (`rays`) by place(ray, base), base the point before it
+    as the lift will put it (strokePoint): in this order the part in the air hangs from the root's end. `rays` None (a
+    script's stroke): the points as given. The lists are new; `pts` and `normals` are not changed"""
+    from .rooted import onto, rootAt
+    pts, normals = list(pts), list(normals)
+    if ground is None or not pts:
+        return pts, normals, False
+    rays = list(rays) if rays is not None else [None] * len(pts)
+    held = list(held) if held is not None else [False] * len(pts)
+    turned = normals[0] is None and normals[len(normals) - 1] is not None
+    if turned:
+        pts.reverse(); normals.reverse(); rays.reverse(); held.reverse()
+    again = turned or normals[0] is None
+    got = rootAt(ground, rays[0]) if normals[0] is None and rays[0] is not None else onto(ground, pts[0])
+    if got is not None and (normals[0] is None or got[0].distanceTo(pts[0]) > ON_GROUND):
+        pts[0], normals[0] = got
+    if not again or place is None:
+        return pts, normals, turned
+    s = 0.0
+    for i in range(1, len(pts)):
+        if normals[i] is None and not held[i] and rays[i] is not None:
+            j = i - 1
+            base = pts[j] if normals[j] is None else lifted(pts[j], normals[j], lift * riseShare(s, rise))
+            q = place(rays[i], base)
+            if q is not None:
+                pts[i] = q
+        s += pts[i].distanceTo(pts[i - 1])
+    return pts, normals, turned
 
 
 def limitDepthSlope(pts, directions, gaps, slope):

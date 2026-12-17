@@ -1806,6 +1806,46 @@ only adds the root of each converted lock and the strands.
     A swept fringe drawn on the reference with Pointed Fringe at Volume 0 (before 1.2.34) looked right
     from the front, but from the side a dark hollow showed between it and the brow and its points hung
     as a separate curtain. Check a fringe from the side as well as from the front.
+- **A drawn curve's root is always on the head** (1.2.132), whatever the view: Anchors, Lock and
+  Freehand with Project On Surface or Head.
+  - A first click or a stroke's start off the head lands on the head's point nearest the cursor's ray:
+    the outline beside the cursor. It is lifted as a click on the head is (Anchors and Lock: 1.2 %;
+    Freehand: Distance from Head and Root Rise as before). Before, it went on the plane facing the view
+    through the orbit pivot. In the test a click 2 cm beside the head's outline put the root 20 mm off
+    the head with the pivot at the head's middle, and 215 mm with the pivot 30 cm in front of it.
+  - A Freehand stroke drawn from its tip, started in the air and ending on the head, is turned round:
+    its root is the end on the head. It counts as drawn from the tip when the cursor went more than
+    24 px (at UI scale 1) in the air before it reached the head. A stroke pressed closer to the outline
+    still starts where it meets the surface (1.2.36). A stroke that starts and ends in the air gets its
+    root on the outline nearest the press.
+  - With a **Hair cap** set (the scene's, shown or hidden) roots go on the cap. A root aimed at the
+    head outside it (the face, the neck) or past it goes to the cap's point nearest where it was aimed:
+    its edge. A cap made for another head (its `hs_cap_of` names another object) is not used.
+  - A root moved later slides over the head (or the cap) and stays on it: dragged in Select, moved
+    with G, or with the gizmo's move. It keeps the height it had over the surface, up to 1.2 % or the
+    Distance from Head if that is more. A dragged root goes where the cursor aims. A root is the first
+    anchor of an open hair curve that is attached to nothing and is in no other curve except as its
+    first anchor. R and S, Shift's slide along a curve, and the scripted (non-modal) G and gizmo move
+    it as before.
+  - Unchanged: an end that falls on a lit anchor welds into it, one on a curve's body attaches to it,
+    and Ctrl joins neither. Each decides from what is under the cursor, and a turned stroke's ends keep
+    what they were pressed and released on. A lock between selected anchors starts at their centre.
+    Project On Reference keeps its own way to the head (Root Rise from the head under the reference).
+  - With the head hidden (its eye off) roots land as before: on the meshes, or on the plane facing
+    the view through the pivot.
+  - Scripted: `draw_curve(points_json=...)` puts the first point on the head's closest point, at its
+    height over it up to 1.2 %. `stroke_json` does the same and turns a stroke whose first point has no
+    normal and whose last has one.
+  - Tested in background Blender on a made-up ball head with a cap (`tests/draw.py`): the core with
+    rays from cameras, a Freehand stroke's samples taken as the Draw takes them, the operator's scripted
+    forms, and the move of a root. **Not tried by hand in a window.** To check it by hand: with Anchors,
+    orbit so the pivot is far in front and click first in the air beside the head (the first anchor
+    should sit on the outline beside the cursor). With Freehand, drag from below the chin up onto the
+    cheek and release there (the curve's first anchor should be at the cheek). Press just above the top
+    outline from behind and drag down (it should start at the edge, as before). Set a Hair cap and click
+    first on the forehead (the root should be at the hairline above). Drag a root anchor off the head,
+    then move it with G and with the gizmo's arrows (it should stay on the head). Start a stroke on a
+    lit anchor, with and without Ctrl (it should weld, then not).
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Simplify > Keep All** (1.2.68) keeps every sampled point as an anchor, including the extra
     samples at steep edges. Use it for a precise trace. Even the lowest By Tolerance setting fits a

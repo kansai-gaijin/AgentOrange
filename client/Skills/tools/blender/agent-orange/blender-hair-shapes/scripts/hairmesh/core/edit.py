@@ -351,15 +351,22 @@ def pickHead(P, ray):
     return hits[0] if hits else None
 
 
-def placePoint(P, ray, cam_dir, pivot, drawing=None, head_visible=True):
+def placePoint(P, ray, cam_dir, pivot, drawing=None, head_visible=True, rules=None):
     """port of placePoint (4647). `ray` is the cursor's ray (rayAt, 5176) in the model's space, `cam_dir` the camera's
     forward direction (camDir, 4246), `pivot` the orbit pivot. On the head: the hit lifted 1.2 % of the model size
     along the face normal. Off it (or without a head): the plane facing the camera through the last anchor of the
-    curve being drawn, or through the pivot."""
+    curve being drawn, or through the pivot.
+    `rules` (ours, Hair from Shapes 1.2.132: rooted.Rules): the first point of a curve, its root, stands on the ground
+    (the head, or the scalp) wherever the cursor is, lifted as on the head (rooted.rootAt); None: the original's"""
+    c = drawing.curve if drawing is not None else None
+    if rules is not None and rules.ground is not None and (c is None or not c.anchors):
+        from .rooted import lifted, rootAt
+        got = rootAt(rules.ground, ray)
+        if got is not None:
+            return lifted(got, P.S.scale * 0.012)
     p = headPoint(P, ray) if P.head is not None and P.head.visible and head_visible else None
     if p is not None:
         return p
-    c = drawing.curve if drawing is not None else None
     ref = c.anchors[len(c.anchors) - 1].pos if c is not None and c.anchors else pivot
     return ray.intersectPlane(Plane().setFromNormalAndCoplanarPoint(cam_dir, ref), V3())
 
@@ -374,7 +381,7 @@ def headPoint(P, ray):
     return hit['point'].clone().addScaledVector(n, P.S.scale * 0.012)
 
 
-def addDrawPoint(P, drawing, ray, cam_dir, pivot, parent=None, head_visible=True, lock=None):
+def addDrawPoint(P, drawing, ray, cam_dir, pivot, parent=None, head_visible=True, lock=None, rules=None):
     """port of addDrawPoint (hair-modeler.clean.html:7182): a click of the Draw tool. The first click of a curve makes it
     (makeCurve into `parent`, the original's targetGroup(); the Blender side passes the active collection's group).
     `lock` (1.0.2, rib.LockDraw): on the first click the Lock mode (ribDrawOn()) — a flat lock, or started from 2 / 3+
@@ -382,8 +389,8 @@ def addDrawPoint(P, drawing, ray, cam_dir, pivot, parent=None, head_visible=True
     (whatever the mode, 6233) it brings S.ribR and worldPerPixelAt for the point's width: without them a free lock's
     point raises ValueError (never a width of 0). Returns the new anchor (the root, on a lock's first click
     from anchors), or None when the ray hits nothing (parallel to the fallback plane). The caller selects the curve
-    (S.sel = it, S.asel = []) and shows drawing.msg."""
-    p = placePoint(P, ray, cam_dir, pivot, drawing, head_visible)
+    (S.sel = it, S.asel = []) and shows drawing.msg. `rules`: placePoint's (ours, 1.2.132)."""
+    p = placePoint(P, ray, cam_dir, pivot, drawing, head_visible, rules)
     if p is None:
         return None
     return addDrawPointAt(P, drawing, p, parent, lock=lock, cam_dir=cam_dir)

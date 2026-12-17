@@ -12,7 +12,9 @@ come at the release, in the operator's own undo step, the way a drawing ends. Be
 navigation, Ctrl+Z and the pies are Blender's and the tool's.
 
 The geometry is the core's (edit.placePoint over the head kept in the project, with the three.js raycaster port),
-so a click here and the same ray in the original land on the same point. The viewport only supplies the ray."""
+so a click here and the same ray in the original land on the same point. The viewport only supplies the ray.
+Ours (Hair from Shapes 1.2.132, core/rooted.py): every curve drawn here has its root on the head (or on the scene's hair
+cap), wherever the first click or the stroke's start falls (draw_rules)."""
 import json
 import time
 from types import SimpleNamespace
@@ -21,7 +23,7 @@ import bpy
 from bpy.props import IntProperty, StringProperty
 from mathutils import Vector
 
-from ..core import edit, freehand, lockdraw as LD, rib as RB
+from ..core import edit, freehand, lockdraw as LD, rib as RB, rooted
 from ..core.vec3 import V3
 from . import draw as drawmod, errorlog, live, modal_keys, owner, pick, pointer, select, session, slow
 from .coords import f32, to_blender
@@ -161,6 +163,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         self.ends = {}                                              # anchor id -> what that click fell on (end_pick): the first and the last are joined on finish
         self.parent = target_group(context, self.P)
         edit.touchGroup(self.P, self.parent)                        # the target group gets its conv defaults, as its panel would in the app
+        self.rules = draw_rules(context, self.root, self.P)          # (1.2.132: the root on the head)
         context.window_manager.modal_handler_add(self)
         _running[0] = self
         pointer.claim('draw')                                       # (over the width session: the pointer is this modal's while it runs)
@@ -215,7 +218,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         c = self.state.curve
         lock = self._lock(context) if getattr(self, 'mode', None) == 'LOCK' or (c is not None and c.rib) else None
         more = {'lock': lock} if lock is not None else {}           # (a plain curve's click: the call of before)
-        a = born(context, edit.addDrawPoint(self.P, self.state, ray, cam, piv, parent=self.parent, head_visible=head_visible(self.root), **more))
+        a = born(context, edit.addDrawPoint(self.P, self.state, ray, cam, piv, parent=self.parent, head_visible=head_visible(self.root),
+                                            rules=getattr(self, 'rules', None), **more))
         if a is not None and lock is None and self.state.curve is not None:
             self.ends[a.id] = end_pick(context, self.P, a, self.state.curve.id, event.ctrl, at=on_ray(ray, a.pos))   # (what is under the cursor: the anchor itself is lifted off the surface)
         if self.state.msg:
@@ -233,7 +237,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         drawmod.drawing = c.id if c is not None else None          # S.drawing: its group's curves show while it is drawn (activeGroups, 11911)
         if c is not None and c.anchors:
             ray, cam, piv = self._ray(context, event)
-            p = edit.placePoint(self.P, ray, cam, piv, self.state, head_visible(self.root))
+            p = edit.placePoint(self.P, ray, cam, piv, self.state, head_visible(self.root), getattr(self, 'rules', None))
             if p is not None:
                 M = self.root.matrix_world
                 drawmod.ghost = (tuple(M @ Vector(to_blender(c.anchors[len(c.anchors) - 1].pos))), tuple(M @ Vector(to_blender(p))))
@@ -359,13 +363,14 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         self.min_px = freehand.MIN_PX * context.preferences.system.ui_scale
         self.hits = stroke_hits(hm, self.root, self.P)
         self.gap = stroke_gap(hm, self.root, self.P)                # (Project On Reference: how far the head lies under each point)
+        self.rules = draw_rules(context, self.root, self.P, freehand=True)   # (1.2.132: the root on the head)
         self._sample(context, event)
         self.first = None                                           # what the stroke's first point fell on (end_pick, with no curve yet: a probe there)
         self.first_ctrl = event.ctrl
         pts = self.stroke.pts if self.stroke is not None else []
         if pts:
             from ..core import model as M
-            self.first = end_pick(context, self.P, M.Anchor(id=-1, pos=pts[0].clone()), None, event.ctrl)
+            self.first = end_pick(context, self.P, M.Anchor(id=-1, pos=pts[0].clone()), None, event.ctrl, at=self._first_at())
         end_clear()
         context.window_manager.modal_handler_add(self)
         rise = f', Root Rise: {hm.draw_rise:.1f}%' if hm.draw_rise > 0 else ''
@@ -388,14 +393,18 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         n = len(self.stroke.pts)
         region, rv3d = context.region, context.region_data           # (samples in between where the surface runs away from the view: 1.2.32)
         ray_at = lambda u, v: model_ray(self.root, region, rv3d, (u, v))   # noqa: E731
-        edge = freehand.enterSurface(self.stroke, before, (x, y), ray_at, cam, piv, self.hits, self.jump, hang=event.alt, gap_of=gap)
+        rules = getattr(self, 'rules', None)
+        edge_px = freehand.ENTER_PX * self.min_px / freehand.MIN_PX if rules is not None and rules.ground is not None else None
+        edge = freehand.enterSurface(self.stroke, before, (x, y), ray_at, cam, piv, self.hits, self.jump, hang=event.alt, gap_of=gap,
+                                     rules=rules, edge_px=edge_px)
         if edge is not None:                                        # (pressed off the surface: it starts where it meets it, 1.2.36)
             before, n, self.world = edge, 0, []
             self._first_again(context)
-        freehand.fillIn(self.stroke, before, (x, y), ray_at, cam, piv, self.hits, self.jump, hang=event.alt, gap_of=gap)
+        freehand.fillIn(self.stroke, before, (x, y), ray_at, cam, piv, self.hits, self.jump, hang=event.alt, gap_of=gap, rules=rules)
         for q in self.stroke.pts[n:]:
             self.world.append(tuple(self.root.matrix_world @ Vector(to_blender(q))))
-        p = freehand.strokePoint(self.stroke, ray, cam, piv, self.hits, self.jump, hang=event.alt, gap_of=gap)
+        p = freehand.strokePoint(self.stroke, ray, cam, piv, self.hits, self.jump, hang=event.alt, gap_of=gap, rules=rules)
+        self.cam = cam
         if p is not None:
             self.world.append(tuple(self.root.matrix_world @ Vector(to_blender(p))))
             if len(self.world) > 1:
@@ -411,8 +420,16 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             return                                                  # (the press itself: _stroke_start looks after it)
         from ..core import model as M
         pts = self.stroke.pts
-        self.first = end_pick(context, self.P, M.Anchor(id=-1, pos=pts[0].clone()), None, self.first_ctrl) if pts else None
+        self.first = end_pick(context, self.P, M.Anchor(id=-1, pos=pts[0].clone()), None, self.first_ctrl, at=self._first_at()) if pts else None
         end_clear()
+
+    def _first_at(self):
+        """the stroke's first point as the cursor saw it (on its ray): a root put on the head's outline (1.2.132) lies
+        aside of the cursor, and what the press fell on is what lies under the cursor"""
+        st = self.stroke
+        if st is None or not st.pts or not st.rays:
+            return None
+        return on_ray(st.rays[0], st.pts[0])
 
     def _stroke_on(self, context):
         """the sub-tool, the mode's tool or the root gone (a script, another window): the stroke ends with them"""
@@ -458,6 +475,12 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
     def _stroke_finish(self, context):
         pts = self.stroke.pts; normals = self.stroke.normals
         gaps = self.stroke.gaps if getattr(self, 'gap', None) is not None else None
+        rules = getattr(self, 'rules', None)
+        if gaps is None and rules is not None and rules.ground is not None and pts:
+            # (1.2.132) the root on the head; a stroke drawn from its tip turned round
+            st = self.stroke
+            pts, normals, self.turned = freehand.settle(pts, normals, rules.ground, hang_place(rules, getattr(self, 'cam', None)),
+                                                        st.rays, st.held, self.lift, self.rise)
         hm = context.scene.hairmesh
         if gaps is not None and (hm.draw_depth_slope or hm.draw_smooth_depth or hm.draw_clearance):
             clearance = 0.0 if hm.draw_max_height > 0 else self.P.S.scale * hm.draw_clearance / 100
@@ -497,14 +520,17 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
                                      deeper=deeper, keep_all=hm.draw_simplify_mode == 'ALL',
                                      clear=clear if gaps is not None and rise > 0 and getattr(hm, 'draw_clear_head', True) else None)
             said = ()
+            turned = getattr(self, 'turned', False)                 # (1.2.132: drawn from its tip, the curve runs from the release to the press)
+            k0, k1 = (len(pts) - 1, 0) if turned else (0, len(pts) - 1)
             if c is not None and len(c.anchors) >= 2 and getattr(self, 'first', 0) != 0:   # (the modal stroke: its ends)
-                last = end_pick(context, self.P, c.anchors[len(c.anchors) - 1], c.id, getattr(self, 'last_ctrl', False), at=pts[len(pts) - 1])   # (the stroke's own last point: on the release's ray, as the highlight)
+                a0, a1 = (c.anchors[len(c.anchors) - 1], c.anchors[0]) if turned else (c.anchors[0], c.anchors[len(c.anchors) - 1])
+                last = end_pick(context, self.P, a1, c.id, getattr(self, 'last_ctrl', False), at=pts[k1])   # (the stroke's own last point: on the release's ray, as the highlight)
                 first = self.first if isinstance(self.first, tuple) else None
                 if (first is None or first[0] is None) and not getattr(self, 'first_ctrl', False):   # (the first point fell on nothing it may join: a curve under it that may not hold it says why, with the end itself)
-                    first = end_pick(context, self.P, c.anchors[0], c.id, False, choose=False, at=pts[0])
-                said = join_ends(self.P, c, first, last)
+                    first = end_pick(context, self.P, a0, c.id, False, choose=False, at=pts[k0])
+                said = join_ends(self.P, c, last, first) if turned else join_ends(self.P, c, first, last)
             elif c is not None and getattr(self, 'ends_json', ''):
-                said = self._given_ends(c)
+                said = self._given_ends(c, turned)
             if c is not None and rose:
                 share = 100 / self.P.S.scale
                 unit = self.root.matrix_world.to_scale().x
@@ -533,7 +559,11 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             self.lift = stroke_lift(context.scene.hairmesh, self.P, d.get('gaps') is not None)
             self.rise = self.P.S.scale * (f32(context.scene.hairmesh.draw_rise) / 100)
             self.deeper = stroke_deeper(context.scene.hairmesh, self.P, d.get('gaps') is not None)
-            return self._stroke_curve(context, [V3(*p) for p in d['pts']], [V3(*n) if n is not None else None for n in d['normals']], d.get('gaps'))
+            pts, normals = [V3(*p) for p in d['pts']], [V3(*n) if n is not None else None for n in d['normals']]
+            rules = draw_rules(context, self.root, self.P) if d.get('gaps') is None else None
+            if rules is not None and rules.ground is not None and pts:   # (1.2.132: the root on the head, a stroke from its tip turned round)
+                pts, normals, self.turned = freehand.settle(pts, normals, rules.ground)
+            return self._stroke_curve(context, pts, normals, d.get('gaps'))
         self.state = edit.DrawState()
         parent = self.group if self.group >= 0 else target_group(context, self.P)
         if parent is not None and parent not in self.P.items:
@@ -549,8 +579,12 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             px = float(d.get('pixel', 0.001)); cam = V3(*d.get('view', (0, 0, -1)))
             lock = RB.LockDraw([self.P.anchors[i] for i in d.get('anchors', ())], LD.half(float(d.get('width', LD.W_DEFAULT))), lambda _p: px)
         edit.touchGroup(self.P, parent)
-        for p in json.loads(self.points_json):
-            born(context, edit.addDrawPointAt(self.P, self.state, V3(p[0], p[1], p[2]), parent, lock=lock, cam_dir=cam))
+        rules = draw_rules(context, self.root, self.P)
+        for k, p in enumerate(json.loads(self.points_json)):
+            q = V3(p[0], p[1], p[2])
+            if k == 0 and rules.ground is not None and RB.lockPair(lock) is None:
+                q = given_root(self.P, rules.ground, q)              # (1.2.132: the root on the head, at its height over it up to a click's)
+            born(context, edit.addDrawPointAt(self.P, self.state, q, parent, lock=lock, cam_dir=cam))
             if self.state.msg:
                 self.report({'INFO'}, self.state.msg); self.state.msg = None
         c = edit.finishDrawing(self.P, self.state)
@@ -561,14 +595,15 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             return {'CANCELLED'}
         return self._done(context, c, self._given_ends(c))
 
-    def _given_ends(self, c):
-        """ends_json applied to curve c (the non-modal form): the toasts"""
+    def _given_ends(self, c, turned=False):
+        """ends_json applied to curve c (the non-modal form): the toasts. `turned` (1.2.132): the stroke was turned round,
+        its first point is the curve's last anchor"""
         if not self.ends_json:
             return ()
         d = json.loads(self.ends_json)
         first = (tuple(d['first']), None) if d.get('first') else None
         last = (tuple(d['last']), None) if d.get('last') else None
-        return join_ends(self.P, c, first, last)
+        return join_ends(self.P, c, last, first) if turned else join_ends(self.P, c, first, last)
 
 
 def on_ray(ray, p):
@@ -667,7 +702,7 @@ class HAIRMESH_OT_draw_hover(bpy.types.Operator):
             root = session.find_root(context); P = session.get_project(root)
             ray = model_ray(root, region, rv3d, (event.mouse_region_x, event.mouse_region_y))
             cam, piv = model_cam(root, rv3d)
-            p = edit.placePoint(P, ray, cam, piv, None, head_visible(root))
+            p = edit.placePoint(P, ray, cam, piv, None, head_visible(root), draw_rules(context, root, P, freehand=context.scene.hairmesh.draw_mode == 'FREEHAND'))
             end_hover(context, P, on_ray(ray, p) if p is not None else None, None, event.ctrl)   # (under the cursor: the point lifted off the head shows aside)
         except Exception:                                           # (every move of the mouse: logged, nothing lit, the move goes on)
             errorlog.record('draw: the hover of the Draw')
@@ -689,6 +724,65 @@ def shape_now(P, c, cam):
 
 def head_shown(root, P):
     return P.head is not None and P.head.visible and head_visible(root)
+
+
+def draw_rules(context, root, P, freehand=False):
+    """what the Draw follows beyond the original (ours, Hair from Shapes 1.2.132: core/rooted.Rules). Roots go on the
+    head where it shows, or on the scene's hair cap (Scene.hs_cap, shown or hidden; one made for another head is not
+    used); with the head hidden on nothing, as in the original. A Freehand stroke with Project On Reference keeps its
+    own way to the head (Root Rise under the reference), so it gets no ground"""
+    hm = context.scene.hairmesh
+    ground = None
+    if head_shown(root, P) and not (freehand and reference_of(hm) is not None):
+        cap = getattr(context.scene, 'hs_cap', None)
+        head = session.head_object(root)
+        if cap is not None and (cap.get('hs_cap_of') not in (None, getattr(head, 'name', None)) or cap == head):
+            cap = None
+        ground = pick.draw_ground(root, P, cap)
+    return rooted.Rules(ground=ground, centre=P.S.center.clone())
+
+
+def root_most(context, P):
+    """the most a root stands over the ground as it moves (rooted.rootHeights): what a click lifts it (1.2 %), or the
+    Distance from Head when that is more"""
+    return P.S.scale * max(0.012, f32(context.scene.hairmesh.draw_distance) / 100)
+
+
+def given_root(P, ground, p):
+    """a root given as a point (the non-modal form): on the ground's closest point, at its height over it, up to what a
+    click lifts"""
+    got = rooted.onto(ground, p)
+    if got is None:
+        return p
+    h = min(max(p.clone().sub(got[0]).dot(got[1]), 0.0), P.S.scale * 0.012)
+    return rooted.lifted(got, h)
+
+
+class RootKeep:
+    """(ours, Hair from Shapes 1.2.132) the roots among anchors moved by hand (the drag in Select, G, the gizmo's move)
+    slide over the ground the Draw puts roots on (draw_rules), each at the height it had over it when the move began,
+    no more than root_most: rooted.keepRoots. Nothing with the head hidden"""
+
+    def __init__(self, context, root, P, anchors):
+        self.ground = draw_rules(context, root, P).ground
+        self.roots = rooted.rootAnchors(P, anchors) if self.ground is not None else []
+        self.heights = rooted.rootHeights(self.roots, self.ground, root_most(context, P)) if self.roots else []
+
+    def apply(self, P, lead=None, ray=None):
+        """after a step of the move (positions from where the move began): the roots back on the ground"""
+        if not self.roots:
+            return
+        from ..core.curves import markAnchorsDirty
+        moved = rooted.keepRoots(self.roots, self.heights, self.ground, lead, ray)
+        if moved:
+            markAnchorsDirty(P, moved); P.rev += 1
+
+
+def hang_place(rules, cam):
+    """how settle places a point in the air again: on the plane facing the view through the point before it"""
+    if cam is None:
+        return None
+    return lambda ray, base: edit.planeHit(ray, base, cam)
 
 
 def reference_of(hm):
