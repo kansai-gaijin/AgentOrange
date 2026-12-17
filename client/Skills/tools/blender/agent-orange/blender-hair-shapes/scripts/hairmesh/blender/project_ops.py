@@ -170,6 +170,45 @@ def set_head_object(context, root, proj, ob, *, attach=True):
     return head
 
 
+def hair_tab_follows(context, root, head=None):
+    """ours (Hair from Shapes 1.2.129): the Hair tab works on this project. Its Project (Scene.hs_shapes) becomes the
+    project's collection and its Head (Scene.hs_surface) the project's head, so the two tabs share one head. Nothing
+    when the add-on's fields are not there (the shape tools registered on their own)."""
+    sc = context.scene
+    col = next((c for c in bpy.data.collections if c.get('hairmesh_root') == root.name), None)
+    if col is not None and hasattr(sc, 'hs_shapes') and sc.hs_shapes != col:
+        sc.hs_shapes = col
+    head = head if head is not None else session.head_object(root)
+    if head is not None and hasattr(sc, 'hs_surface') and sc.hs_surface != head:
+        sc.hs_surface = head                                        # (its update sees the project's own head: nothing more)
+
+
+def use_as_head(context, root, ob):
+    """Set Head's work: `ob` becomes the project's head, the locks are rebuilt on it, and the Hair tab follows.
+    Returns (the head, the project). ValueError for a Hair Shapes object or a head that cannot be read."""
+    if session.is_root(ob) or (ob.parent is not None and ob.get('hairmesh_type') in ('curve', 'mesh')):
+        raise ValueError('Pick the head mesh, not a Hair Shapes object')
+    try:
+        proj = session.get_project(root)
+        head = set_head_object(context, root, proj, ob)
+    except (ValueError, ProjectFormatError) as e:
+        raise ValueError(f'Could not set the head: {e}') from e
+    from . import live
+    live.invalidate_rows(root)                                      # S.headH is the default loop step: every lock from scratch
+    live.update(context, root)
+    hair_tab_follows(context, root, ob)
+    return head, proj
+
+
+def _head_candidate(context):
+    """New Project's head: the active mesh, else the Hair tab's Head (Scene.hs_surface) when one is set"""
+    ob = context.view_layer.objects.active
+    if ob is not None and ob.type == 'MESH':
+        return ob
+    ob = getattr(context.scene, 'hs_surface', None)
+    return ob if ob is not None and ob.type == 'MESH' and ob.name in context.scene.objects else None
+
+
 class HAIRMESH_OT_new_project(bpy.types.Operator):
     """Start a Hair Shapes project in this scene: a root Empty with the project kept as text inside the .blend. The active mesh can be its head (where the hair is drawn)"""
     bl_idname = 'hairmesh.new_project'
@@ -186,14 +225,14 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
         return owner.visible(context)
 
     def invoke(self, context, event):
-        ob = context.active_object
-        self.use_head = bool(ob is not None and ob.type == 'MESH')
+        ob = _head_candidate(context)
+        self.use_head = ob is not None
         return context.window_manager.invoke_props_dialog(self)
 
     def draw(self, context):
         layout = self.layout
         layout.prop(self, 'name')
-        ob = context.active_object
+        ob = _head_candidate(context)
         row = layout.row(); row.enabled = bool(ob is not None and ob.type == 'MESH')
         row.prop(self, 'use_head', text=f'Head: {ob.name}' if ob is not None and ob.type == 'MESH' else 'Head: (no active mesh)')
         if row.enabled and self.use_head:
@@ -205,8 +244,8 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
             name = name[:-len('.hairmesh')]
         from . import live
         live.drop_orphans()                                         # (the previews Blender's delete left: the natural step after it, inside this undo step — the review of lot 1.2c; before the active object is read, which may be one of them)
-        ob = context.view_layer.objects.active
-        head_ob = ob if self.use_head and ob is not None and ob.type == 'MESH' else None
+        ob = _head_candidate(context)
+        head_ob = ob if self.use_head and ob is not None else None
         proj = edit.new_project(name + '.hairmesh')
         root, root_col = make_root(context, name, proj, scale=1.0)
         if head_ob is not None:
@@ -218,6 +257,7 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
             o.select_set(False)
         root.select_set(True)
         context.view_layer.objects.active = root
+        hair_tab_follows(context, root, head_ob if head_ob is not None and proj.head else None)
         self.report({'INFO'}, f'Hair Shapes: new project "{name}"{" with head " + head_ob.name if head_ob is not None and proj.head else ""}; kept in text "{root["hairmesh_text"]}"')
         tool.activate(context, self.report)                         # the tool switches on (in the screen's 3D View when called from elsewhere; nothing in -b)
         return {'FINISHED'}
@@ -247,18 +287,11 @@ class HAIRMESH_OT_set_head(bpy.types.Operator):
     def execute(self, context):
         root = session.find_root(context)
         ob = context.active_object
-        if session.is_root(ob) or (ob.parent is not None and ob.get('hairmesh_type') in ('curve', 'mesh')):
-            self.report({'ERROR'}, 'Pick the head mesh, not a Hair Shapes object')
-            return {'CANCELLED'}
         try:
-            proj = session.get_project(root)
-            head = set_head_object(context, root, proj, ob)
-        except (ValueError, ProjectFormatError) as e:
-            self.report({'ERROR'}, f'Could not set the head: {e}')
+            head, proj = use_as_head(context, root, ob)
+        except ValueError as e:
+            self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
-        from . import live
-        live.invalidate_rows(root)                                  # S.headH is the default loop step: every lock from scratch
-        live.update(context, root)
         self.report({'INFO'}, f'Hair Shapes: head "{ob.name}" (id {head.id}), height {proj.S.headH:g}; loop step {groups.projectStep(proj):g}')
         return {'FINISHED'}
 

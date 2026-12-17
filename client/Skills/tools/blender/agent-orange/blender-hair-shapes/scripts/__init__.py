@@ -129,6 +129,109 @@ def _shapes(context):
     return context.scene.hs_shapes or bpy.data.collections.get(hs.SHAPES)
 
 
+def _is_root(ob):
+    """A Hair Shapes project's root Empty (the shape tools' own test when they are on)."""
+    if ob is None:
+        return False
+    if _tools_on:
+        from .hairmesh.blender import session
+        return session.is_root(ob)
+    return bool(ob.get("hairmesh_text"))
+
+
+def _project_root(coll):
+    """The root Empty of the Hair Shapes project whose collection this is ("Hair Shapes: <name>"), else None."""
+    if coll is None or not coll.get("hairmesh_root"):
+        return None
+    ob = bpy.data.objects.get(coll["hairmesh_root"])
+    if _is_root(ob):
+        return ob
+    return next((o for o in coll.objects if _is_root(o)), None)  # (a root renamed since keeps the old stamp)
+
+
+def _projects(scene):
+    """[(the project's collection, its root)] in this scene, in the Outliner's order."""
+    out = []
+    for c in scene.collection.children_recursive:
+        root = _project_root(c)
+        if root is not None and root.name in scene.objects:
+            out.append((c, root))
+    return out
+
+
+def _project_name(root):
+    return root.get("hairmesh_project") or root.name
+
+
+_PROJECT_ITEMS = []  # as _GROUP_ITEMS: the strings must outlive the callback
+
+
+def _project_choices(_self, context):
+    """The Project dropdown's choices: every Hair Shapes project in the scene, then a HairShapes collection that sits
+    outside them (a file from before 1.2.129, or made from code without a project)."""
+    items = [(c.name, _project_name(r), f"Work on the Hair Shapes project {_project_name(r)}: its head, its sections")
+             for c, r in _projects(context.scene)]
+    loose = bpy.data.collections.get(hs.SHAPES)
+    if loose is not None and loose.name in context.scene.collection.children:
+        items.append((loose.name, f"{hs.SHAPES} (lock sections)", "The HairShapes collection at the top of the scene: "
+                      "braids, buns, cards and locks made from code, outside any Hair Shapes project"))
+    _PROJECT_ITEMS[:] = items or [("NONE", "No project", "Make one with New (+)")]
+    return _PROJECT_ITEMS
+
+
+def _project_label(context):
+    """What the Project dropdown shows: the project or collection the Hair tab works on."""
+    coll = context.scene.hs_shapes
+    root = _project_root(coll)
+    if root is not None:
+        return _project_name(root)
+    if coll is not None:
+        return coll.name
+    loose = bpy.data.collections.get(hs.SHAPES)
+    return f"{hs.SHAPES} (lock sections)" if loose is not None else "No project"
+
+
+class HS_OT_use_project(bpy.types.Operator):
+    """Work on this project in the Hair tab: its collection holds the sections (braids, buns and cards go in it) and
+    its head becomes the Head. The Hair Shapes tool works on it too"""
+    bl_idname = "hair_shapes.use_project"
+    bl_label = "Project"
+    bl_options = {"UNDO"}  # no redo panel: its list would only offer the same choices again
+    project: EnumProperty(name="Project", items=_project_choices)
+
+    def execute(self, context):
+        coll = bpy.data.collections.get(self.project)
+        if coll is None:
+            self.report({"ERROR"}, "No project: make one with New (+)")
+            return {"CANCELLED"}
+        sc = context.scene
+        sc.hs_shapes = coll
+        root = _project_root(coll)
+        if root is not None:
+            if _tools_on:
+                from .hairmesh.blender import project_ops, session
+                project_ops.hair_tab_follows(context, root)
+                if session.find_root(context) != root:  # the Hair Shapes tool picks its project by the active object
+                    context.view_layer.objects.active = root
+                    session.find_root(context)
+            self.report({"INFO"}, f"Project {_project_name(root)}")
+        return {"FINISHED"}
+
+
+def _head_changed(scene, context):
+    """The Head field is the active project's head: a mesh set there becomes the project's head, as Set Head does."""
+    ob, root = scene.hs_surface, _project_root(scene.hs_shapes)
+    if ob is None or root is None or not _tools_on:
+        return
+    from .hairmesh.blender import project_ops, session
+    if session.head_object(root) == ob:
+        return
+    try:
+        project_ops.use_as_head(context, root, ob)
+    except ValueError as e:
+        print(f"Hair from Shapes: {ob.name} is the Head, but not the project's head: {e}")
+
+
 def _grow_on(context, ob=None):
     """What hair is attached to when baked: the hair cap when there is one, else the head."""
     return context.scene.hs_cap or _surface(context, ob)
@@ -1596,7 +1699,11 @@ class HS_PT_panel(bpy.types.Panel):
     def draw(self, context):
         sc, lay = context.scene, self.layout
         col = lay.column(align=True)
-        col.prop(sc, "hs_shapes", text="Shapes")
+        row = col.row(align=True)
+        row.operator_menu_enum("hair_shapes.use_project", "project", text=_project_label(context),
+                               icon="OUTLINER_COLLECTION")
+        if _tools_on:
+            row.operator("hairmesh.new_project", text="", icon="ADD")
         col.prop(sc, "hs_surface", text="Head")
         row = col.row(align=True)
         row.prop(sc, "hs_cap", text="Hair cap")
@@ -1607,9 +1714,7 @@ class HS_PT_panel(bpy.types.Panel):
         box = lay.box()
         box.label(text="Hair Shapes (draw locks on the head)")
         if _tools_on:
-            row = box.row(align=True)
-            row.operator("hairmesh.new_project", text="New Project")
-            row.operator("hairmesh.toggle_tool", text="Tool (Shift+Alt+H)")
+            box.operator("hairmesh.toggle_tool", text="Tool (Shift+Alt+H)")
             box.prop(sc.hairmesh, "draw_reference")
             box.operator("hair_shapes.fit_reference", icon="SNAP_FACE")
             box.operator_menu_enum("hair_shapes.shape_strands", "group", text="Strands from Hair Shapes")
@@ -1651,7 +1756,7 @@ class HS_PT_panel(bpy.types.Panel):
         box.operator("hair_shapes.export_groom")
 
 
-CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
+CLASSES = (HS_OT_use_project, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
            HS_OT_bun, HS_OT_braid,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_panel,
@@ -1660,13 +1765,16 @@ CLASSES = (HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS
 
 def register():
     bpy.types.Scene.hs_shapes = PointerProperty(type=bpy.types.Collection, name="Shapes",
-                                                description="The collection holding the locks; its children are the sections")
+                                                description="The collection holding the locks; its children are the "
+                                                            "sections. The Project dropdown sets it to a Hair Shapes "
+                                                            "project's collection")
     bpy.types.Scene.hs_cap = PointerProperty(type=bpy.types.Object, name="Hair cap", poll=lambda _s, o: o.type == "MESH",
                                              description="The scalp the hair grows from (hair_cap()); roots go on it, "
                                                          "and bakes attach to it")
     bpy.types.Scene.hs_surface = PointerProperty(type=bpy.types.Object, name="Head",
-                                                 poll=lambda _s, o: o.type == "MESH",
-                                                 description="The head the hair grows from (needs a UV map for baking)")
+                                                 poll=lambda _s, o: o.type == "MESH", update=_head_changed,
+                                                 description="The head the hair grows from (needs a UV map for baking). "
+                                                             "With a Hair Shapes project picked, its head too")
     bpy.types.Scene.hs_material = PointerProperty(type=bpy.types.Material, name="Material",
                                                   description="The material new hair gets")
     bpy.types.Scene.hs_viewport = FloatProperty(name="Viewport", default=0.1, min=0.0, max=1.0, update=_viewport_share,

@@ -1746,8 +1746,8 @@ The easiest polygonal hair shapes: curves over the head, walls between them. **H
 by Riel (a port of Stylized HairMesh Creator by catarackta, GPL-3.0-or-later), inside this add-on.
 Its own curves, walls, crowns, guides, symmetry and conversion are used as they are; Hair from Shapes
 only adds the root of each converted lock and the strands.
-- **By hand:** sidebar > Hair > Hair Shapes > New Project (with the head active), then the Hair
-  Shapes tool (Shift+Alt+H): **2** draws a curve (click along the head root first, Enter), **F** makes
+- **By hand:** sidebar > Hair > **+** beside Project (New Project, with the head active or set as Head),
+  then the Hair Shapes tool (Shift+Alt+H): **2** draws a curve (click along the head root first, Enter), **F** makes
   walls between the selected curves (Alt+F closes them into a volume lock). In the Select sub-tool (1),
   Alt+A then A twice selects every curve in the order drawn, the order F needs. The new walls stay
   selected: Width Segments and Bulge (D, Selection) set them all at once. **D** > Conversion >
@@ -2058,6 +2058,14 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
                  clumps={"size": 0.006, "factor": 0.7, "shape": 0.8},  # real clumps, gathering at the tips
                  strays=True)                              # + "Strays <group>": loose hairs
 ```
+- **One project (1.2.129):** the Hair tab's **Project** dropdown is the Hair Shapes project (a file with a
+  HairShapes collection and no project lists "HairShapes (lock sections)"). New Project (either tab) and Set
+  Head fill the add-on's `hs_shapes` (the project's collection, "Hair Shapes: <name>") and `hs_surface` (its
+  head), and a mesh set in the Hair tab's Head becomes the project's head. Braid along Curve, Bun and Cards to
+  Hair put their sections under the project's collection. Tested in background (`tests/project.py`): the
+  Hair Shapes Outliner lists only its own groups, its collection tree (`sync_collections`) leaves a braid's
+  collection and objects where they are, and after a save and reload the braid is still under the project
+  and its hair still grows. The panels were not tried by hand in a window.
 - Turn off **Attach Head to Project** in New Project, or use `S.project(head, name, attach_head=False)`,
   to read a head without changing its tags or parent. Keep the project root and the head together
   yourself when moving or appending such a project.
@@ -2171,6 +2179,10 @@ Then check it in detail:
    person reviews them, and they are the "before" in your report.
 
 ## 6. Convert
+`HairShapes` may sit under the Hair Shapes project's collection (1.2.129): `hs.lock`, `hs.strip`, `hs.bun`,
+`hs.braid` and `cards_to_sections` make it there when the scene has a project, at the top of the scene
+otherwise, and one that exists stays where it is. Every `collection="HairShapes"` (the default) looks it up
+by name, wherever it sits.
 ```python
 hs.to_cap(cap, "HairShapes")                  # every lock rooted on the cap
 hs.preview("HairShapes", on=False)            # tubes off (the hair ignores them, but they hide it)

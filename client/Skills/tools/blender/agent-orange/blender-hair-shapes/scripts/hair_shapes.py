@@ -108,11 +108,38 @@ ASSETS = ("Duplicate Hair Curves", "Clump Hair Curves", "Trim Hair Curves", "Fri
 
 # ---------------------------------------------------------------- blockout
 
+def project_collection(scene=None):
+    """The collection of the Hair Shapes project new sections go under (1.2.129): the add-on's Project
+    (Scene.hs_shapes) when it is a project's, else the only project in the scene; None without one, or with
+    several and none picked. A project's collection is "Hair Shapes: <name>", tagged hairmesh_root."""
+    scene = scene or bpy.context.scene
+
+    def ours(c):
+        root = bpy.data.objects.get(c.get("hairmesh_root") or "")
+        return root is not None and root.get("hairmesh_text") and root.name in scene.objects
+
+    picked = getattr(scene, "hs_shapes", None)
+    if picked is not None and picked.get("hairmesh_root") and picked in scene.collection.children_recursive:
+        return picked
+    found = [c for c in scene.collection.children_recursive if c.get("hairmesh_root") and ours(c)]
+    return found[0] if len(found) == 1 else None
+
+
+def _shapes_parent(name):
+    """Where a new collection `name` goes: HairShapes (SHAPES) under the scene's Hair Shapes project when there is one
+    (1.2.129), anything else, and HairShapes without a project, at the top of the scene as before."""
+    if name == SHAPES:
+        return project_collection() or bpy.context.scene.collection
+    return bpy.context.scene.collection
+
+
 def _collection(name):
+    """The collection `name`, made when missing (see _shapes_parent for where). One that exists stays where it is: it
+    is found by name wherever it sits."""
     coll = bpy.data.collections.get(name)
     if coll is None:
         coll = bpy.data.collections.new(name)
-        bpy.context.scene.collection.children.link(coll)
+        _shapes_parent(name).children.link(coll)
     return coll
 
 
@@ -2812,15 +2839,13 @@ def cards_to_sections(objects, shapes=SHAPES, prefix="Cards "):
     - Any other gets its own section collection (prefix + name) under `shapes`: one hair object per
       card object, so each can be tuned on its own.
     Returns [(section collection name, "updated" | "new", points per guide)]."""
-    root = bpy.data.collections.get(shapes)
-    if root is None:
-        root = bpy.data.collections.new(shapes)
-        bpy.context.scene.collection.children.link(root)
+    root = _collection(shapes)  # (HairShapes: under the Hair Shapes project when there is one)
     out = []
     for ob in [o for o in objects if o.type == "MESH"]:
         base = _base_name(ob.name)
-        old = next((o for c in root.children_recursive for o in c.objects
-                    if o.type == "MESH" and o is not ob and _base_name(o.name) == base), None)
+        old = next((o for c in root.children_recursive for o in c.objects  # (never a Hair Shapes group's own mesh)
+                    if o.type == "MESH" and o is not ob and _base_name(o.name) == base and not o.get("hairmesh_type")),
+                   None)
         crease_card_roots(ob)
         if old is not None:
             section = next(c for c in root.children_recursive if old.name in c.objects)
