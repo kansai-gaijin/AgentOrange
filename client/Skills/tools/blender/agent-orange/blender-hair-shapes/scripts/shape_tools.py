@@ -700,8 +700,13 @@ def rest(groups, body=None, *, clearance=0.005, stack=0.6, step=0.01, push=0.04)
     body: a mesh with the shoulders; default the project's head (or the one in Hair from Shapes' Head field). A
     cut bust has no body under its open edge, and hair past a shoulder's end can turn in under it: pass
     body=collision_proxy(), the bust continued to the floor. From where a curve first meets the body it gets an
-    anchor every `step` (0: none added), so a curve drawn with few anchors can follow the skin. Roots, and hair
-    that lies on the head from its root, stay. Convert the groups afterwards (again, if they were converted).
+    anchor every `step` (0: none added), so a curve drawn with few anchors can follow the skin. A span of any
+    length gets three anchors when the curve dips into the body within it (1.2.118): the sampled curve runs into
+    the body there, nearer the skin or deeper under it than both of the span's anchors by more than a quarter of
+    the clearance; the spans next to it get three too. A dip under the skin near a root is only followed when it
+    is deeper than `clearance` (hair no deeper than that lies on the head from its root, and stays): pass a
+    clearance smaller than through_head()'s "deepest" for it. Roots, and hair that lies on the head from its
+    root, stay. Convert the groups afterwards (again, if they were converted).
     Then the walls between the curves taken are brought out of `body` (1.2.117). Curves that each stand clear of
     the skin can have the wall between them run through it: the wall is drawn straight from one curve to the other
     (and bows by its bulge), so two curves that lie apart on skin that curves between them, or either side of a

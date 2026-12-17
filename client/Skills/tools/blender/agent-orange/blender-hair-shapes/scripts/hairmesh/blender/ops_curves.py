@@ -1281,6 +1281,8 @@ REST_PILE = 0.5                                                     # lines pile
 REST_REACH = 0.03                                                   # Keep Out Of Head's Reach (hair_shapes.keep_out_group): behind the skin within it,
 REST_WELD = 1e-5                                                    # that modifier lifts strands to the front. Vertices this near each other are one
 REST_STEP = 0.01                                                    # a curve gets an anchor this often from where it meets the body
+REST_DIP = 3                                                        # a span the sampled curve dips into the body within, between its two anchors, gets this many anchors at least
+REST_DIP_SPAN = 0.001                                               # (a span shorter than this gets none)
 REST_PUSH = 0.04                                                    # hair that has to go no further than this is pushed out of the body, its shape kept
 REST_SLOPE = 0.3                                                    # to either side of a pushed point the push falls off by this much of how far the hair runs across it
 REST_OUT = 1.15                                                     # pushed hair stands this share of the clearance off the skin: laid afterwards, it touches nothing
@@ -1818,11 +1820,12 @@ def rest_on(lines, head, clearance=REST_CLEAR, stack=REST_STACK, push=REST_PUSH)
     return [new for new, _met in laid]
 
 
-def _meets(points, body, clearance):
+def _meets(points, body, clearance, every=False):
     """the number of the first of world `points` (a curve from its root, finely) at which the curve runs into the
-    body, as rest_on() takes it: past its root and the hair that lies on the head from there. None: it hangs clear"""
+    body, as rest_on() takes it: past its root and the hair that lies on the head from there. None: it hangs clear.
+    every: the numbers of all the points at which it does, a list"""
     at, enters = body
-    clear, touch = False, REST_TOUCH * clearance
+    clear, touch, found = False, REST_TOUCH * clearance, []
     for k in range(1, len(points)):
         s = at(points[k])
         low = s is not None and _under(s)
@@ -1832,8 +1835,10 @@ def _meets(points, body, clearance):
                 continue
             clear = True
         if touches or enters(points[k - 1], points[k] - points[k - 1]) is not None:
-            return k
-    return None
+            if not every:
+                return k
+            found.append(k)
+    return found if every else None
 
 
 def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, step=REST_STEP, push=REST_PUSH):
@@ -1841,7 +1846,16 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
     (rest_on(): what only dips into it, no further than `push`, pushed out and its shape kept; the rest laid along
     the skin, together, as one lock that piles where it lies). A curve drawn with few anchors can't follow the skin between
     them, so from the span before the one where it first meets the body it gets an anchor every `step` along its own
-    path (0: none added; a traced curve has them already). Service curves (a disc's ring, a crown's, a junction's)
+    path (0: none added; a traced curve has them already). A span of any length gets REST_DIP anchors at least when
+    the curve dips into the body within it (1.2.118), and so do the spans next to it: where the sampled curve runs
+    into the body there, before the line through its anchors does, and lies nearer the skin, or deeper under it,
+    than both of the span's anchors by more than a pushed curve has to spare (REST_OUT less REST_TOUCH, of the
+    clearance: sagging further than that between two anchors that stand as far off the skin as a push puts them,
+    the curve touches it). rest_on() works on the line through the anchors and saw none of such a dip, and spans
+    of 9 to 10 mm, shorter than a step and a half, got no anchor: a curve that ran 1.4 mm under an ear's edge
+    between two anchors that lay 0.3 and 0.5 mm over the skin stayed. Past where the anchors' line meets the body
+    nothing is added for a dip: the hair is in the body there, and deep inside it no span says how its curve lies.
+    Service curves (a disc's ring, a crown's, a junction's)
     and closed curves are left alone, and so is an anchor attached to something or shared with a curve not given.
     A curve that gets nowhere on the skin loses the anchors past where it stopped. Distances in world units.
     Then the walls between the curves taken are brought out of the body (1.2.117, _walls_out()): two curves that
@@ -1862,6 +1876,13 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
     shape = _body(body)
     CU.rebuild_dirty(P)
     refined = set()
+    slack = (REST_OUT - REST_TOUCH) * clearance
+
+    def gap(x):
+        """how far x stands off the skin, negative under it"""
+        s = shape[0](x)
+        return math.inf if s is None else -s[1] if _under(s) else s[1]
+
     if step > 0.0:
         for c in cs:
             if c.dirty:                                             # (anchors put into a curve welded along it)
@@ -1870,6 +1891,16 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
             k = _meets(pts, shape, clearance)
             if k is None:
                 continue
+            line = [world(a.pos) for a in c.anchors]
+            seen = _meets(line, shape, clearance)                   # where the line through its anchors runs into it
+            last = len(line) - 1 if seen is None else seen - 1      # (from there on rest_on() has it)
+            off = [gap(x) for x in line[:last + 1]]
+            dips = set()                                            # the spans the curve dips into the body within
+            for j in _meets(pts, shape, clearance, True):
+                seg = c.samples[j].seg
+                if seg not in dips and seg < last and gap(pts[j]) < min(off[seg], off[seg + 1]) - slack:
+                    dips.add(seg)
+            dips |= {seg + way for seg in dips for way in (-1, 1)}     # (and the hair either side, which bends for it)
             for seg in range(len(c.anchors) - 2, max(c.samples[k].seg - 1, 0) - 1, -1):
                 span = [world(x.p) for x in c.samples if x.seg == seg] + [world(c.anchors[seg + 1].pos)]
                 far = [0.0]
@@ -1877,6 +1908,10 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
                     far.append(far[-1] + (b - a).length)
                 count = int(math.ceil(far[-1] / step - 1e-6)) - 1
                 if far[-1] <= 1.5 * step or count < 1:
+                    count = 0
+                if seg in dips and far[-1] > REST_DIP_SPAN:
+                    count = max(count, REST_DIP)
+                if count < 1:
                     continue
                 for j in range(count, 0, -1):                       # from the far end: the span keeps its number
                     run, i = far[-1] * j / (count + 1), 0
@@ -2094,7 +2129,7 @@ class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
     stack: FloatProperty(name='Keep Thickness', default=REST_STACK, min=0.0, max=1.0, subtype='FACTOR',
                          description='The share of its thickness the lock keeps where it lies down: a curve lands on the curves that pass under it (0: every curve on the skin, a sheet)')
     step: FloatProperty(name='Anchor Step', default=REST_STEP, min=0.0, max=0.05, subtype='DISTANCE', unit='LENGTH',
-                        description='From where a curve first meets the body it gets an anchor this often along its path, so it can follow the skin (0: only its own anchors move)')
+                        description='From where a curve first meets the body it gets an anchor this often along its path, so it can follow the skin. A span the curve dips into the body within, between two anchors, gets three however short it is (0: only its own anchors move)')
     push: FloatProperty(name='Push Out', default=REST_PUSH, min=0.0, max=0.3, subtype='DISTANCE', unit='LENGTH',
                         description='Hair that has to move no further than this to clear the body is pushed out of it and keeps its shape, the hair next to it bending along. Deeper hair is pushed this far and its end laid along the skin. Hair that meets the skin end-on is laid, not pushed (0: all of it is laid). Curves are lifted no further than this for a wall between them')
 

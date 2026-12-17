@@ -406,6 +406,54 @@ def test_walls(body):
     assert through("Over 3", body) == ([], [], [])
 
 
+def test_dip(body):
+    """A dip between two anchors (1.2.118): a curve that sags into the body between two anchors that stand clear
+    gets anchors there, whatever the step, and is pushed out; one that does not sag is left as it is."""
+    def beside(near, far=.012):
+        """a line down the side of the head, its anchors 1 cm apart in height and this far off the skin: the
+        two in the middle `near`, those next to them `far`. The curve through them sags towards the skin between
+        the two near ones"""
+        out = []
+        for z, off in ((1.525, .02), (1.515, far), (1.505, near), (1.495, near), (1.485, far), (1.475, .02)):
+            reach = math.sqrt(HEAD_RADIUS ** 2 - (z - HEAD_CENTRE.z) ** 2)
+            out.append(Vector((reach + off, 0., z)))
+        return out
+
+    def sampled(cid):
+        root, project = shapes._current()
+        coords = shapes._mods()[1]('blender.coords')
+        return [world(root, coords, x.p) for x in project.items[cid].samples]
+
+    clear, touch = .002, .9 * .002
+    with shapes.batch():
+        gid = shapes.group("Dip")
+        dip = shapes.curve(gid, beside(.002))
+        still = shapes.group("Dip, no step")
+        same = shapes.curve(still, beside(.002))
+        flat = shapes.group("No dip")
+        level = shapes.curve(flat, beside(.004, far=.004))
+    line = anchors(dip)
+    assert max((b - a).length for a, b in zip(line, line[1:])) < .015        # no span gets an anchor for its length
+    assert min(gap(body, p) for p in line) > .002 and min(gap(body, p) for p in sampled(dip)) < touch - .0003
+    assert min(gap(body, p) for p in sampled(level)) > touch + .0003
+    info = shapes.rest(["Dip"], body=body, clearance=clear)
+    assert info["moved"] == 1 and info["added"] == 9 and info["cut"] == 0, info   # the span it sags in, and the two next to it
+    new = sampled(dip)
+    assert min(gap(body, p) for p in new) > touch - 1e-4, min(gap(body, p) for p in new)
+    assert abs(length(anchors(dip)) / length(line) - 1.) < .02
+    assert (anchors(dip)[0] - line[0]).length < 1e-6
+    again = shapes.rest(["Dip"], body=body, clearance=clear)
+    assert again["moved"] == 0 and again["added"] == 0, again
+    # Step 0 adds no anchor, as before, and the curve stays.
+    info = shapes.rest(["Dip, no step"], body=body, clearance=clear, step=0.)
+    assert info["moved"] == 0 and info["added"] == 0, info
+    # A curve that does not sag between its anchors comes out as it went in.
+    before = anchors(level)
+    info = shapes.rest(["No dip"], body=body, clearance=clear)
+    assert info["moved"] == 0 and info["added"] == 0, info
+    assert len(anchors(level)) == len(before) and all((a - b).length < 1e-9 for a, b in zip(anchors(level), before))
+
+
 def open_edges(ob):
     """a mesh object's open edges, as pairs of world points"""
     bm = bmesh.new()
@@ -617,6 +665,7 @@ if __name__ == "__main__":
     test_groups(whole_bust)
     test_operator(whole_bust)
     test_walls(whole_bust)
+    test_dip(whole_bust)
     test_proxy(curves, whole_bust)
     test_push(curves, whole_bust)
     test_gap(curves)

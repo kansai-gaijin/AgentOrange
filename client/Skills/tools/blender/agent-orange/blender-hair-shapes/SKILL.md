@@ -944,19 +944,46 @@ ornaments):
         and the wall was reported as left.
       - Not run in the scene. The other 24 pigtail locks of hair15 were not run, and no hair was
         grown or rendered from these results.
-    - **Rest On Body does not clear an ear.** It leaves a root, and hair that lies on the head
-      from its root, where it is. A curve is followed only from where it first stands clear of
-      the skin (0.9 of the clearance), or first dives deeper under it than the clearance. A
-      stroke rooted beside an ear goes into the ear before either happens, so it stays.
-      - Observed on hair15: on a short lock in front of an ear, three of eight curves were 0.4
-        to 1.5 mm inside the ear's front edge, 6 to 10 mm from their roots.
-        `S.rest([lock], body=head, clearance=0.002)` moved four other curves by 0.6 to 0.8 mm and
-        left those three.
-      - Tested on a made-up head (`tests/through.py`: a ball with a slab 2 mm off it): a curve
-        that runs 0.8 mm inside the slab's near face from its root on is not moved with a 2 mm
-        clearance. That lock of hair15 was not run again for this.
-      - Such hair wants a longer Root Rise, not a rest: see Measure from Cap in section 4, and
-        `S.through_head` in section 7.
+    - **Rest On Body and an ear: it clears a dip under the skin, when the clearance is smaller
+      than the dip is deep** (1.2.118; the note of 1.2.114 said it does not clear an ear). It
+      leaves a root, and hair that lies on the head from its root, where it is. A curve is
+      followed only from where it first stands clear of the skin (0.9 of the clearance), or first
+      dives deeper under it than the clearance. Hair that goes into an ear from its root, no
+      deeper than the clearance, stays.
+      - **It now sees a dip between two anchors without a `step`.** Rest On Body works on the line
+        through a curve's anchors. A span got more anchors only when it was longer than 1.5 steps
+        (15 mm), so a curve that ran into the skin between two anchors 9 mm apart was not seen.
+        Now a span of any length gets three anchors when the sampled curve runs into the body
+        within it and lies nearer the skin, or deeper under it, than both of the span's anchors
+        by more than a quarter of the clearance. The two spans next to it get three as well.
+        `step=0` still adds none. A curve that does not dip like that comes out as before.
+      - Observed on hair15's short lock in front of an ear (8 curves of 3.7 cm, 4 or 5 anchors
+        each, 9 to 10 mm apart): curves 0 and 1 ran 1.4 mm under the ear's front edge, 5 to 10 mm
+        from their roots, between anchors that lay 0.3 and 0.5 mm over the skin (curve 1: 0.3
+        over and 0.3 under). Run on that lock, exported with the head and rested in a new
+        project in background Blender:
+        - `S.rest([lock], body=head, clearance=0.001)`. 1.2.117: moved 0. 1.2.118: 18 anchors
+          added, 3 curves moved, their lowest sample then 0.94 mm or more off the skin (it was
+          1.4 mm under), tips moved 8.0, 4.3 and 0.4 mm. `S.through_head` listed 2 curves and 2
+          walls before and nothing after. A second call moved nothing. `step=0.003`, which
+          1.2.117 needed for it, adds 45 anchors and gives the same tips within 0.1 mm and the
+          same lowest samples within 0.04 mm.
+        - `clearance=0.002`: only curve 1 was cleared (6 anchors, tip moved 5.2 mm). Curve 0
+          stayed 1.4 mm under the skin. Its dip is shallower than the clearance, and before it
+          the curve never stood 1.8 mm off the skin, so it counts as hair lying on the head from
+          its root. Curve 1 does stand that far off before its dip.
+        - Default clearance (5 mm): all 8 curves moved, tips by 3.3 to 3.5 mm, and both dips
+          stayed.
+        - So for a dip that `S.through_head` lists near a root, call `S.rest` with a clearance
+          smaller than its `deepest`, and check again.
+      - Not run in the scene, and no hair was grown or rendered from these results.
+      - Tested on made-up heads. `tests/rest.py`: a curve whose anchors stand 2 mm off the side
+        of a ball, 1 cm apart, and that sags to less than 1.5 mm off it between two of them, gets 9
+        anchors and is pushed clear with `clearance=0.002`; with `step=0` it stays. `tests/through.py`
+        (a ball with a slab 2 mm off it): a curve that runs 0.8 mm inside the slab's near face
+        from its root on is not moved with a 2 mm clearance.
+      - Hair that lies in an ear from its root wants a longer Root Rise, not a rest: see Measure
+        from Cap in section 4, and `S.through_head` in section 7.
     - Hair sags only onto skin that faces up. Off the end of a shoulder it hangs down; it doesn't
       cling round to the underside.
     - **A cut bust needs a body under it: Make Collision Proxy** (1.2.95). A bust ends under the
@@ -994,7 +1021,8 @@ ornaments):
       proxy as well; the tool's own proxy has one open edge, the ring on the floor.
     - `body=` takes any mesh. When the hair will sit on a full body, rest it on that body.
     - A curve drawn with few anchors gets one every centimetre from where it first meets the body
-      (`step=`, Anchor Step; 0 adds none), so it can follow the skin between them.
+      (`step=`, Anchor Step; 0 adds none), so it can follow the skin between them. A span the
+      curve dips into the body within gets three, however short it is (1.2.118, see the ear above).
     - It is no physics bake: where the hair hangs free it keeps the shape it was drawn in.
   - On hair2's bust (2 million faces, 4k colour map) the whole hair took about 70 s, a fringe box about
     30 s. The image and the hair mask are kept between calls on the same mesh.
