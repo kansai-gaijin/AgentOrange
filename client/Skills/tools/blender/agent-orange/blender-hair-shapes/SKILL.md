@@ -590,18 +590,25 @@ ornaments):
         faces of the lock those pieces lie on as well, so its long lines are in the same call.
       - `info["tie_kinks"]` (1.2.120) lists the curves made, as indices into `info["curves"]`,
         that have a kink on their way from the tie to where their line begins: a doubled point,
-        or a turn of more than 60 degrees within one step either side of a point. `[]` is what a
-        sound lock gives. A curve listed there grows as a squiggle or a spike: look at it, and
-        do not grow the lock before it is mended or left out. Not looked at: the root's way up
-        to the opening, the first five radii of the opening after it (hair turns out of an
-        elastic and into a lock that begins beside it there, by design), and the traced line's
-        own turns after its first point.
+        or a turn of more than 60 degrees within one step either side of a point. Since 1.2.124
+        it also lists a curve whose way turns one way and back by more than 60 degrees in all
+        within four radii of the opening along it, where no single turn need be sharp (an S, see
+        "An S where the way from the tie meets its line" below). The same key, because the
+        answer is the same: `[]` is what a sound lock gives. A curve listed there grows as a
+        squiggle, a spike or a wave across the lock: look at it, and do not grow the lock
+        before it is mended or left out. Not looked at: the root's way up to the opening, the
+        first five radii of the opening after it (hair turns out of an elastic and into a lock
+        that begins beside it there, by design), and the traced line's own turns after its
+        first point (for an S: further than two radii past it).
+      - `info["tie_hooks"]` (1.2.124) lists the curves, as indices into `info["curves"]`, whose
+        traced line lost its first point or two as a hook. Such a curve ends in the rest of the
+        line. See the same note.
       - `info["tie_straight"]` (1.2.120) lists the curves whose line begins part-way down the
         lock beside another and still went from the tie straight to its beginning, because the
         way down the lock would have had a kink. See "A way is kept off the head only where the
         head is" below.
-      - `S.through_tie(lines, tie, cap, report=)` with a dict fills `report["kinks"]` and
-        `report["straight"]` with indices into its lines.
+      - `S.through_tie(lines, tie, cap, report=)` with a dict fills `report["kinks"]`,
+        `report["straight"]` and, since 1.2.124, `report["hooks"]` with indices into its lines.
       - `S.tie_lines(lines, tie, report)` with a dict fills `report["turned"]` and
         `report["unsure"]` with indices into the lines it returns. Give it all the lines of the
         tail in one call. A few lines at a time have nothing beside them to tell.
@@ -609,7 +616,8 @@ ornaments):
         beginning (by more than that quarter). It goes by the distance, tip first. Nothing in
         one line tells that, so trace no piece of a flick alone.
       - Curves to Hair Shapes > Hangs From Tie does the same and names the unsure curves' count
-        in its report, and since 1.2.120 the count of curves with a kink on the way from the tie.
+        in its report, and since 1.2.120 the count of curves with a kink on the way from the tie
+        (since 1.2.124 an S-bend counts). It does not name the hooks.
       - Checked on the traced lines of one hair15 pigtail lock, in background, with a sphere
         standing in for the head. Of its 15 lines one is a 6.6 cm piece along the flick, its
         ends 29.7 and 29.9 cm from the tie, the tip the nearer. Before, it began at the tip.
@@ -938,8 +946,9 @@ ornaments):
         point, or a turn of more than 60 degrees that is over 15 degrees sharper than the guide's
         sharpest), it is not made. The line goes from the opening straight to its beginning, as
         every line did before 1.2.116, Leave Out Stubs measures that shorter curve, and
-        `tie_straight` names it. The usual cause: the line's first segment runs across the lock
-        where it begins.
+        `tie_straight` names it. The usual cause was a line whose first segment runs across the
+        lock where it begins. Since 1.2.124 such a first point is left out as a hook, or the
+        way is led up to the line along its run, before the straight way is tried.
       - Tests: a head on shoulders cut open under them, a pigtail of 8 lines that hangs 12 cm
         below the cut and two pieces that begin 3.5 and 5.5 cm below it. On 1.2.119 the two
         pieces' curves had steps of 0.01 and 0.03 mm and turns of 90 and 130 degrees. Now no
@@ -962,9 +971,93 @@ ornaments):
         point, where Rest On Body's push meets the part it laid on the proxy (45 degrees there
         before the rest): Rest On Body made it, not the way. Not mended here.
       - Not run: the scene itself, `flow_group` on the sculpt (the traced lines were taken as
-        recorded), growing the hair, any picture. Not mended: the turn where a way that follows
-        a guide meets a line whose first segment runs at an angle to the lock (up to 57 degrees
-        above, under the 60 that goes straight).
+        recorded), growing the hair, any picture. Not mended in 1.2.120: the turn where a way
+        that follows a guide meets a line whose first segment runs at an angle to the lock (up
+        to 57 degrees above, under the 60 that goes straight). 1.2.124 mends it, next note.
+    - **An S where the way from the tie meets its line** (1.2.124). A trace often begins with a
+      step across its lock before it turns to run down it. Seen on hair15, on locks built with
+      1.2.121: one lock's earliest kept line begins 8.7 cm from the tie with a first segment of
+      9.4 mm that lies 51 degrees off its next. The way from the tie eased into that segment and
+      the line turned back at its second point. The lock's six other lines begin lower and
+      follow that curve down the lock, so all seven had the same S there, 100 to 122 degrees.
+      On short pieces near a tip the way came down the lock as its guide runs, turned into the
+      piece's first step and the piece turned back. No single turn was over 60 degrees, so
+      `tie_kinks` was empty. The S is measured like this: the curve sampled every 4 mm, and
+      over a window of 4 cm the turns between samples added up, less the turn from the
+      window's first step to its last. An arc gives 0. 30 degrees out and 30 back give 60.
+      Rebuild a lock made with `tie=` before 1.2.124 when lines of it begin further from the
+      tie than five radii of its opening.
+      - **A hook is left out of the curve.** A line's first point is a hook when its segment
+        lies more than 22.5 degrees off the way the line runs on from the next point, read over
+        one radius of the opening along the line. One or two first points can go, and only
+        when the line does run on from the point after them. A line that is still off its run
+        after two points curves there (a curl, a flick): it stays whole. The points that go
+        take up at most 30 % of the line's length and at most two radii of the opening.
+        Nothing is ever taken from a tip. The way from the tie then goes to the point after the
+        hook. `info["tie_hooks"]` lists those curves. The rest of the line is exactly as traced.
+      - Why 22.5 degrees: a first step that is left in turns the curve into it and back out,
+        twice its angle as an S. With the 15 degrees a way may differ from its guide, that must
+        stay under the 60 degrees of a kink.
+      - **A line that begins within five radii of the opening stays as traced**, hook or not:
+        there the lock turns out of the elastic, and its curve is made as before 1.2.124.
+      - A way that follows no guide arrives along the line's first segment, as before. Where
+        that segment lies more than 15 degrees off the line's run and was not left out, and the
+        line runs on after it, the way arrives along the line's run over two radii from its
+        first point: between the two.
+      - A way that follows a guide arrived as its guide runs. Now, where the line begins
+        running more than 15 degrees another way than its guide runs there, the way goes down
+        the lock to a point two radii before the line's first point, on the line's run
+        continued backwards, and then along that run into the line, the turn between rounded.
+        Only for a line that begins further than seven radii from the tie. If that way has a
+        kink, the way as before is taken, and failing that the straight one (`tie_straight`).
+      - `tie_kinks` reads the S its own way, off the curve as made: the way the curve runs is
+        read over one radius ahead of a place, at places a quarter of a radius apart, from five
+        radii past the opening to two radii past the line's first point. For three places in
+        a row no more than four radii apart, the middle one on the way or at the line's first
+        point, the two turns are added and the turn from the first to the third taken off. Over
+        60 degrees is listed. A curve that follows a guide is listed only when it also swings
+        15 degrees more than its guide's curve does up to there: a bend the guide's traced line
+        has is the lock's shape, and the guide is listed for its own.
+      - A line's own S further down is not looked at and not changed: a traced line's course
+        is the reference's.
+      - Tests (made-up lines, a sphere for the head, an opening of 9 mm radius):
+        - A lock whose two earliest lines are stubs and go at `stubs=.8`. Its earliest kept
+          line begins 9 cm below the tie with a first segment of 9.4 mm, 55 degrees across the
+          lock. Six more begin 13 to 20 cm below. The first point is left out
+          (`hooks` [0]), every other traced point is in place, and no curve of the seven has an
+          S over 20 degrees further than 5 cm from the tie. The curve as 1.2.123 made it scores
+          over 60 by both measures, with no turn over 60.
+        - A piece of six points that begins 25 cm below the tie, 5 mm beside one of a lock's
+          eight lines, which begin 3 cm below it. With a first segment 45 or 30 degrees off straight
+          down, the first point is left out and the S within 2 cm either side of the join is
+          under 10 degrees. With 12 degrees the point stays and the S is under 30.
+        - Lines that turn 10 or 35 degrees at every point from their first: no hook, and the
+          curves are the ones 1.2.123 makes, to a micrometre.
+        - Eight lines that begin within five radii of the opening, each with a first segment
+          40 degrees off its next: nothing is left out, and the curves are the ones 1.2.123
+          makes.
+      - Every curve the older tests make through a tie is the same as on 1.2.123, but for ways
+        that go round the test head: those differ by up to about 2 mm, as they do between two
+        runs of 1.2.123 itself.
+      - Checked on seven hair15 pigtail locks, in background Blender, on the real head and cap
+        meshes and the traced lines as recorded from the scene (85 curves, an opening of
+        11.2 mm radius). The largest S further than 5 cm from the tie, per lock, on 1.2.121 and
+        now: 122 and 37, 79 and 36, 101 and 89, 82 and 66, 73 and 54, 61 and 45, 68 and 40
+        degrees. Curves over 60: 21 before, 4 now. Those four score about the same on their
+        traced lines alone, 64 to 89 degrees, 35 to 41 cm down three curves of one lock and inside
+        the traced part of one hem piece of another: the reference's own bends, left as traced.
+        Nine of the 85 lines lost one first point, a step of 7.6 to 10.2 mm lying 24 to 53
+        degrees off its line's run. None lost two. `tie_kinks` and `tie_straight` empty for
+        all seven. By `tie_kinks`' own measure the 1.2.121 curves score over 60 on nine curves
+        (all seven of the first lock) and the new ones 29 at most.
+      - The 23 of those lines that begin within five radii of the tie make the same curves as
+        on 1.2.123, point for point. Of the 62 that begin further, 29 curves changed. A join
+        beside the tie can score over 60 by the window measure (two of these did, up to 102):
+        the lock turns out of the elastic there. That is by design, and `tie_kinks` does not
+        look there.
+      - Not run: the scene itself, `flow_group` on the sculpt (the traced lines were taken as
+        recorded), growing the hair, any picture. Not tested: a hook of two points on hair15
+        (none occurred), and a lock whose guide itself has a hook that its followers do not.
     - A closed lock left with two lines gets one wall, a ribbon (1.2.94). Before, it got no wall and
       converted to nothing.
     - **Wide point spacing at a tie** (1.2.96). On long strokes the usual distance between points
@@ -975,8 +1068,10 @@ ornaments):
     - **A hard corner where the hanging lock first shows** (1.2.105). A trace can start on the
       far side of the tail and head straight down. The route from the elastic used to meet it
       from the side. Inspect the outside of the tail in profile. Through Tie now rounds the
-      approach into the first traced segment where there is room. It keeps the turn through the
-      opening and every point of the trace outside it. A route drawn taut over skin stays put,
+      approach into the first traced segment where there is room (since 1.2.124 into the way the
+      line runs on, where that first segment lies off it and the line begins further than five
+      radii from the tie). It keeps the turn through the opening and every point of the trace
+      outside it, but for a hook (1.2.124, above). A route drawn taut over skin stays put,
       as does a straight span where the rounded approach would run into the head. To update
       an existing trace, use Through Tie again on the original lines and reconvert that lock.
     - If a row bunches up in the elastic, compare the spacing of its neighbours through

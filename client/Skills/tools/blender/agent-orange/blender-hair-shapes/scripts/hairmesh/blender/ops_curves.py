@@ -1005,6 +1005,10 @@ TIE_TWIN = 0.25                                                     # two points
 TIE_KINK = 60.0                                                     # a way that turns more than this many degrees within a step either side of a point has a kink there
 TIE_SAME = 15.0                                                     # a way that turns no more than this many degrees more than its guide turns as its guide does
 TIE_EASED = 5.0                                                     # a way turns out of its tie and into a lock that begins beside it within this many radii of the opening (_way())
+TIE_RUN = 2.0                                                       # the way a line runs on from a point is read over this many radii of the opening (the length a way takes to turn, _way()), and a way that is led up to a line along its run comes that far along it
+TIE_HOOK = (TIE_KINK - TIE_SAME) / 2                                # first points that lie further off the way their line runs on than this many degrees are a hook. A curve turns into a first step that is left in and back out of it, twice its angle as an S whatever way leads up to it: with what a way may turn beside it and still run the same way (TIE_SAME), that stays under a kink
+TIE_HOOK_POINTS = 2                                                 # a hook is this many points at most: a line still off its run after them curves, and stays whole
+TIE_HOOK_SHARE = 0.3                                                # and this share of its line's length at most (and no longer than a run is read over): what is left is over two thirds of the trace
 
 
 def _in_the_way(head, clearance=TIE_CLEAR):
@@ -1090,7 +1094,8 @@ def _in_the_way(head, clearance=TIE_CLEAR):
 def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR, tangent=None, lift=None):
     """the points after p on the way to q, q among them, at most `step` apart: out of p along `a` at first, turning
     for q within twice `leave` (hair comes out of an elastic along its hole, not through its band). A free span
-    turns into the first segment of the traced lock as it arrives.
+    turns into `tangent` as it arrives: the way the traced lock runs at its first point (through_tie() gives its
+    first segment, or its run where that segment lies off it).
     Where `head` is in the way the points slide over it `clearance` off the skin, and the way is drawn taut, as hair
     lies from a pigtail's elastic down the side of the head to where its lock shows. Each step is lifted from just
     under the skin, never from deep inside, so a mouth bag or a body below the neck can't catch it, and not from
@@ -1246,9 +1251,31 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
     the line goes from the opening straight to its beginning, as every line did before 1.2.116, and Leave Out
     Stubs measures that curve. (A kink: a doubled point, _doubled(), or a turn of more than TIE_KINK degrees that
     is more than TIE_SAME sharper than the guide's sharpest, _sharpest().)
+    A way arrives running the way its line runs on, and a line's first points that lie off its run are left
+    out (1.2.124). A trace often begins with a step across its lock: on hair15 a line's first segment, 9 mm long,
+    lay 51 degrees off its next. The way eased into that segment and the line turned back at its second point: an
+    S of over 100 degrees, 9 cm from the tie, and the six lines that followed that curve copied it. No single
+    turn was over TIE_KINK, so nothing was reported. Three things mend it, for lines that begin further from the
+    tie than TIE_EASED radii of its opening (nearer, a line is in the turn out of the tie and stays as traced):
+    - _hook(): up to TIE_HOOK_POINTS first points that lie more than TIE_HOOK degrees off the way the line runs
+      on, where the line does run on after them, are left out of the curve, and the way goes to the point after
+      them. A line that goes on turning (a curl) has no hook and stays whole; nothing is taken from a tip.
+    - A free way (_way()) arrives along the line's first segment as before. Where that segment lies more than
+      TIE_SAME degrees off the way the line runs on after it, and the line does run on (a first step off the
+      line, not a curl), it arrives along the line's run over TIE_RUN radii from its first point (_run()):
+      between the two, so the curve turns half as far into the step and back.
+    - A way down the lock arrives as its guide runs. Where the line begins running more than TIE_SAME degrees
+      another way than its guide runs there, the line's run is continued backwards by TIE_RUN radii and the way
+      goes down the lock to there, then along the run, the turn between rounded (led(); only where that point
+      is past the turn out of the tie too). Before, such a way turned into the line at its first point, and
+      where the guide's own line had a corner just before, it copied the corner and turned back. If the way so
+      led has a kink, the way as before is taken, and failing that the straight one.
     `report`, a dict, gets 'kinks': the lines (indices) whose curve has a doubled point or a sharp turn on its
-    way from the tie to the line's own first point, that point included, and 'straight': the lines that have a
-    guide and went straight for that reason.
+    way from the tie to the line's own first point, that point included, or that swings there: turns one way
+    and back by more than TIE_KINK degrees in all within twice TIE_RUN radii (_swing(); for a line that
+    follows a guide, more than TIE_SAME over what the guide's own curve swings up to there, which is the
+    lock's shape). 'straight': the lines that have a guide and went straight for that reason. 'hooks': the
+    lines whose first points were left out as a hook; the curves returned for them end in the rest of the line.
     Its root and its place in the opening are its own, measured as for every line, and no other line's way
     changes. The cross-section is still measured where the last line of all begins, so with a piece at the end
     of a lock that is near the lock's tip, where the lines meet, and lines that meet there get roots close
@@ -1304,21 +1331,128 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
 
     lift = _in_the_way(head, clearance)
 
-    def direct(l, inside, step):
-        """the points from the opening straight to line l's own first point, that point among them, and the
+    reach = TIE_RUN * r
+    beyond = [(l[0] - c).length > TIE_EASED * r for l in kept]     # past the turn out of the tie: nearer, a line is as traced
+    clear = [(l[0] - c).length > TIE_EASED * r + reach for l in kept]      # and a run continued back from it is past it too
+    hooks = []
+    for i, l in enumerate(kept):                                    # (after the cross-section: every line keeps its place in it)
+        hook = _hook(l, reach) if beyond[i] else 0
+        if hook:
+            kept[i] = l[hook:]
+            hooks.append(i)
+
+    def heading(i):
+        """the way line i runs at its first point, for its way to arrive along: its first segment. Past the turn
+        out of the tie, where that segment lies more than TIE_SAME off the way the line runs on after it and the
+        line does run on (its second segment within TIE_SAME of the run after that: a first step off the line
+        that is no hook, or too long to leave out), its run over `reach` from the first point: the way then
+        comes in between the two, and the curve turns half as far into the first step and back. A line that
+        goes on turning curves from its first point, and its first segment is the way it runs there"""
+        l = kept[i]
+        if len(l) < 2:
+            return None
+        first = l[1] - l[0]
+        if (not beyond[i] or len(l) < 3 or _off_run(l, 1, reach) <= TIE_SAME
+                or _off_run(l, 2, reach) > TIE_SAME):
+            return first
+        run = _run(l, 0, reach)
+        return run if run.length > DUP else first
+
+    def direct(i, inside, step):
+        """the points from the opening straight to line i's own first point, that point among them, and the
         smallest step meant on that way"""
+        l = kept[i]
         if (l[0] - inside).length <= DUP:
             return [], step
         leave = min(r, 0.5 * (l[0] - inside).length)
         # A sparse stroke can step past the whole turn or go straight through the band.
         # Resolve the turn at the scale of the opening. Keep the traced points beyond it.
         step = min(step, max(0.0005, leave / 3), 0.005)
-        tangent = l[1] - l[0] if len(l) > 1 else None
-        return _way(inside, l[0], a, leave, step, head, clearance, tangent, lift) or span(inside, l[0], step), step
+        return _way(inside, l[0], a, leave, step, head, clearance, heading(i), lift) or span(inside, l[0], step), step
+
+    def led(i, course, inside, twin, step):
+        """a way down the lock for line i that arrives along the line's own run (1.2.124): the points between
+        `inside`, its place in the opening, and its first point; None where there is none. `course` is the
+        guide's, from the opening to its point nearest the line's beginning.
+        The line's run is continued backwards from its first point by `reach`, and the way goes down the lock to
+        there as it would to a line that began there: the guide's course up to its point nearest that, shifted.
+        The turn onto the line's run is rounded over half of `reach` either side."""
+        l, way = kept[i], heading(i)
+        if way is None or way.length <= DUP:
+            return None
+        way = way.normalized()
+        knee = l[0] - way * reach
+        best = None
+        for m, (p, q) in enumerate(zip(course, course[1:])):
+            d = q - p
+            t = max(0.0, min(1.0, (knee - p).dot(d) / max(d.length_squared, 1e-18)))
+            off = (p + d * t - knee).length
+            if best is None or off < best[0]:
+                best = (off, m, p + d * t)
+        if best is None:
+            return None
+        _off, m, beside = best
+        cut = course[:m + 1]
+        if (beside - cut[-1]).length > DUP:
+            cut = cut + [beside]
+        if len(cut) < 2:
+            return None
+        ran = [0.0]
+        for p, q in zip(cut, cut[1:]):
+            ran.append(ran[-1] + (q - p).length)
+        first, last = inside - cut[0], knee - beside
+        pts, came = [inside], [cut[0]]                              # the way so far, and for each point where it came from
+        for g, at in zip(cut[1:-1], ran[1:-1]):
+            f = at / max(ran[-1], 1e-12)
+            pts.append(g + first.lerp(last, f * f * (3 - 2 * f)))
+            came.append(g)
+        pts.append(knee)
+        came.append(beside)
+        # round the turn at the knee: from half a reach before it to half a reach past it, one arc
+        back = [0.0]
+        for p, q in zip(pts[::-1], pts[-2::-1]):
+            back.append(back[-1] + (q - p).length)
+        half = min(0.5 * reach, 0.5 * back[-1])
+        n = len(pts) - 1                                            # (the knee)
+        k = n
+        while k > 0 and back[n - k + 1] < half:
+            k -= 1                                                  # pts[k - 1] is the last point further back than `half`
+        if k < 1:
+            return None
+        span_ = back[n - k + 1] - back[n - k]
+        start = pts[k].lerp(pts[k - 1], (half - back[n - k]) / max(span_, 1e-12))
+        stop = knee + way * half
+        del pts[k:], came[k:]
+        steps = max(2, int(math.ceil(2 * half / step - 1e-6)))
+        for s in range(steps + 1):
+            u = s / steps
+            pts.append(start.lerp(knee, u).lerp(knee.lerp(stop, u), u))
+            came.append(pts[-2])
+        steps = max(1, int(math.ceil((reach - half) / step - 1e-6)))
+        for s in range(1, steps):
+            pts.append(stop.lerp(l[0], s / steps))
+            came.append(pts[-2])
+        left = [0.0]                                                # how far each point has to go to the line's beginning
+        for p, q in zip((pts + [l[0]])[::-1], pts[::-1]):
+            left.append(left[-1] + (q - p).length)
+        left = left[:0:-1]
+        out_ = []
+        for x, g, far_ in zip(pts[1:], came[1:], left[1:]):
+            up = lift(x, g)[0] - x
+            far_ *= TIE_SINK                                        # (the line's own beginning is not lifted: down to it)
+            if up.length > far_:
+                up *= far_ / up.length
+            x = x + up
+            if (x - (out_[-1] if out_ else inside)).length >= twin:
+                out_.append(x)
+        while out_ and (out_[-1] - l[0]).length < twin:
+            out_.pop()
+        return out_
 
     guides, order = _tie_guides(kept, c, 2 * r)                     # (a way turns for its line within twice the opening's radius)
     out, opening = [None] * len(kept), [0] * len(kept)             # opening[i]: which point of out[i] lies in the opening
     least, kinks, straight = [0.0] * len(kept), [], []             # least[i]: the smallest step meant on line i's way
+    like = [0.0] * len(kept)                                        # like[i]: how far the course line i follows swings itself
     for i in order:
         l, e = kept[i], E[i]
         root, _n = _surface(surface, foot + e * scale)
@@ -1353,24 +1487,120 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
                     way.append(x)
             while way and (way[-1] - l[0]).length < twin:
                 way.pop()
-            made = new + way + l
-            end = len(new) + len(way)
-            sharp = _sharpest(made, opening[i], end, TIE_EASED * r, step)
-            if not _doubled(made, opening[i], end, twin) and (
-                    sharp <= TIE_KINK
-                    or sharp <= _sharpest(out[j], opening[j], mine - 1, TIE_EASED * r, step) + TIE_SAME):
-                out[i] = made
+            ways = [way]
+            runs = heading(i)
+            if clear[i] and runs is not None and runs.length > DUP:
+                # where the line begins running another way than its guide runs there, that way would turn into
+                # it at its first point: first the way led up to it along its run
+                there = kept[j][k + 1] - kept[j][k]
+                if there.length > DUP and math.degrees(there.angle(runs)) > TIE_SAME:
+                    other = led(i, course, inside, twin, min(step, least[j]))
+                    if other is not None:
+                        ways.insert(0, other)
+            limit = _sharpest(out[j], opening[j], mine - 1, TIE_EASED * r, step) + TIE_SAME
+            like[i] = _swing(out[j], opening[j], mine - 1, TIE_EASED * r, reach)
+            for way in ways:
+                made = new + way + l
+                end = len(new) + len(way)
+                sharp = _sharpest(made, opening[i], end, TIE_EASED * r, step)
+                if not _doubled(made, opening[i], end, twin) and (sharp <= TIE_KINK or sharp <= limit):
+                    out[i] = made
+                    break
+            if out[i] is not None:
                 continue
             straight.append(i)                                      # no sound way down the lock: as before 1.2.116
-        way, least[i] = direct(l, inside, step)
+            like[i] = 0.0
+        way, least[i] = direct(i, inside, step)
         out[i] = new + way + l[1:]
     for i, l in enumerate(out):
         end = len(l) - len(kept[i])
-        if _doubled(l, opening[i], end, TIE_TWIN * least[i]) or _sharpest(l, opening[i], end, TIE_EASED * r) > TIE_KINK:
+        if (_doubled(l, opening[i], end, TIE_TWIN * least[i]) or _sharpest(l, opening[i], end, TIE_EASED * r) > TIE_KINK
+                or _swing(l, opening[i], end, TIE_EASED * r, reach) > max(TIE_KINK, like[i] + TIE_SAME)):
             kinks.append(i)
     if report is not None:
-        report.update(kinks=kinks, straight=sorted(straight))
+        report.update(kinks=kinks, straight=sorted(straight), hooks=hooks)
     return out
+
+
+def _run(l, k, reach):
+    """the way root-first line l runs on from its point k (1.2.124): the vector from that point to the line's
+    point `reach` further along it, or to its end where the line is shorter. Read over a stretch, the trace's
+    first step does not speak for the line: a trace often begins with a step across its lock."""
+    left = reach
+    for p, q in zip(l[k:], l[k + 1:]):
+        d = (q - p).length
+        if left <= d and d > 1e-12:
+            return p.lerp(q, left / d) - l[k]
+        left -= d
+    return l[-1] - l[k]
+
+
+def _off_run(l, k, reach):
+    """how far, in degrees, the segment that ends at point k of root-first line l lies off the way the line runs
+    on from that point (1.2.124), read over half of `reach` (_run(); the stretch _swing() reads a direction
+    over). 0.0 where the line does not run on from there."""
+    step, run = l[k] - l[k - 1], _run(l, k, reach / 2)
+    return math.degrees(step.angle(run)) if step.length > DUP and run.length > DUP else 0.0
+
+
+def _hook(l, reach):
+    """how many of root-first line l's first points are a hook (1.2.124): 0, or up to TIE_HOOK_POINTS. A trace
+    often begins with a step across its lock before it turns to run down it. A curve through those points
+    swings out to them and back.
+    Point k - 1 lies off the line's run when the segment from it to point k lies more than TIE_HOOK degrees off
+    the way the line runs on from point k (_off_run()). The hook is the first points that do, when the line runs on
+    from the point after them: that point's own segment lies within TIE_HOOK of the run after it. A line that
+    is still off its run after TIE_HOOK_POINTS points curves there (a curl, a flick): it has no hook and stays
+    whole. Nor is it a hook when those points take up more than TIE_HOOK_SHARE of the line's length, or more
+    than `reach`. Nothing is ever taken from a line's tip."""
+    length = sum((q - p).length for p, q in zip(l, l[1:]))
+    gone = 0.0
+    for k in range(1, TIE_HOOK_POINTS + 2):
+        if k >= len(l) - 1 or _off_run(l, k, reach) <= TIE_HOOK:
+            return k - 1 if k < len(l) - 1 and gone <= min(reach, TIE_HOOK_SHARE * length) else 0
+        gone += (l[k] - l[k - 1]).length
+    return 0
+
+
+def _swing(line, start, end, turn, reach):
+    """the most the way of a curve through a tie turns one way and back (1.2.124), in degrees: an S, which no
+    single turn shows. `line` is the curve, its point `start` the one in the tie's opening and its point `end`
+    the traced line's own first point.
+    The way the curve runs is read over half of `reach` ahead of a place, every eighth of `reach` along it. For
+    three places one after the other, no further apart than twice `reach`, the turn from the first to the
+    second and the turn from the second to the third are added and the turn from the first to the third is
+    taken off: an arc gives 0, and a curve that swings 30 degrees out and 30 back gives 60. The worst of them
+    counts. Read over a stretch, the fine steps of a way that slides over a faceted head are not a swing, and
+    nothing adds up along the curve.
+    The first place lies further along than `turn` from the opening (hair turns out of an elastic and into a
+    lock that begins beside it within that, by design: _way()), the second no further than the line's own first
+    point, and the third within `reach` past that point. So a way that turns into a line's first step and the
+    line then turns back is seen, and turns of the traced line alone, past its first step, are its own. 0.0
+    where the way is too short for three such places."""
+    end = min(end, len(line) - 1)
+    if end <= start or reach <= DUP:
+        return 0.0
+    P = np.array([tuple(p) for p in line[start:]], float)
+    at = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))))
+    over, step = reach / 2, reach / 8
+    join = at[end - start]
+    last = min(join + reach, at[-1]) - over                         # the last place a direction is read from
+    if last - turn < 2 * step:
+        return 0.0
+    s = np.arange(turn, last + 1e-9, step)
+    here = np.stack([np.interp(s, at, P[:, k]) for k in range(3)], 1)
+    there = np.stack([np.interp(s + over, at, P[:, k]) for k in range(3)], 1)
+    d = there - here
+    d /= np.maximum(np.linalg.norm(d, axis=1)[:, None], 1e-12)
+    angle = np.arccos(np.clip(d @ d.T, -1.0, 1.0))
+    n, wide = len(s), 16                                            # (twice `reach`, in steps)
+    middle = int(np.searchsorted(s, join + 1e-9)) - 1               # the last place at or before the line's first point
+    worst = 0.0
+    for i in range(n - 2):
+        far = min(i + wide, n - 1)
+        for m in range(i + 1, min(far - 1, middle) + 1):
+            worst = max(worst, float((angle[i, m] + angle[m, m + 1:far + 1] - angle[i, m + 1:far + 1]).max()))
+    return math.degrees(worst)
 
 
 def _doubled(line, start, end, twin):
@@ -2903,7 +3133,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             msg += (f' ({unsure} with both ends about as far from the tie and no line beside '
                     f'{"it" if unsure == 1 else "them"} to tell the root end: check {"it" if unsure == 1 else "them"})')
         if kinks:
-            msg += (f' ({kinks} with a doubled point or a sharp turn on the way from the tie: '
+            msg += (f' ({kinks} with a doubled point, a sharp turn or an S-bend on the way from the tie: '
                     f'check {"it" if kinks == 1 else "them"})')
         if merged:
             msg += f' ({merged} merged into a neighbour at a shared root)'

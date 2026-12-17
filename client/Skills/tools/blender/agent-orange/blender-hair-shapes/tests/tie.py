@@ -749,7 +749,7 @@ def test_open_edge(head, tie):
     assert sorted(oc._tie_guides(lines, TIE_CENTRE, 2 * OPENING)[0]) == [8, 9]
     report = {}
     out = oc.through_tie(lines, tie, shoulders, head=shoulders, report=report)
-    assert report == {"kinks": [], "straight": []}, report
+    assert report == {"kinks": [], "straight": [], "hooks": []}, report
     lift = oc._in_the_way(shoulders, .005)
     for new, old in zip(out, lines):
         assert new[-len(old):] == old
@@ -790,7 +790,7 @@ def test_open_edge(head, tie):
     sunk = [arc(.086, t, 0.) for t in range(35, 61, 4)]
     report = {}
     out = oc.through_tie(side + [sunk], tie, head, head=head, report=report)
-    assert report == {"kinks": [], "straight": []} and list(oc._tie_guides(side + [sunk], TIE_CENTRE, 2 * OPENING)[0]) == [6]
+    assert report == {"kinks": [], "straight": [], "hooks": []} and list(oc._tie_guides(side + [sunk], TIE_CENTRE, 2 * OPENING)[0]) == [6]
     new = out[6]
     assert new[-len(sunk):] == sunk
     k = next(i for i, p in enumerate(new) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
@@ -820,7 +820,7 @@ def test_open_edge(head, tie):
     report = {}
     out = oc.through_tie(hook + [across], tie, head, head=head, report=report)
     assert list(oc._tie_guides(hook + [across], TIE_CENTRE, 2 * OPENING)[0]) == [8]
-    assert report == {"kinks": [], "straight": [8]}, report
+    assert report == {"kinks": [], "straight": [8], "hooks": []}, report
     new = out[8]
     k = next(i for i, p in enumerate(new) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
     length = lambda l: sum((q - p).length for p, q in zip(l, l[1:]))
@@ -844,6 +844,204 @@ def test_open_edge(head, tie):
     bpy.data.objects.remove(shoulders)
 
 
+def s_bend(line, start=0., end=None, step=.004, window=.04):
+    """the most a polyline turns one way and back, in degrees: walked in steps of `step` from `start` along it to
+    `end`, and over every `window` of it the turns between the steps added up, less the turn from the window's
+    first step to its last. An arc gives 0; 30 degrees out and 30 back give 60"""
+    at = [0.]
+    for p, q in zip(line, line[1:]):
+        at.append(at[-1] + (q - p).length)
+    end = at[-1] if end is None else min(end, at[-1])
+
+    def point(x):
+        k = max(i for i in range(len(line) - 1) if at[i] <= x + 1e-12)
+        return line[k].lerp(line[k + 1], min(1., (x - at[k]) / max(at[k + 1] - at[k], 1e-12)))
+
+    pts = [point(start + step * i) for i in range(int((end - start) / step + 1e-9) + 1)]
+    ways = [(q - p).normalized() for p, q in zip(pts, pts[1:])]
+    bends = [math.degrees(a.angle(b)) for a, b in zip(ways, ways[1:])]
+    n, worst = int(round(window / step)), 0.
+    for i in range(max(1, len(ways) - n + 1)):
+        j = min(i + n, len(ways)) - 1
+        worst = max(worst, sum(bends[i:j]) - math.degrees(ways[i].angle(ways[j])))
+    return worst
+
+
+def test_join_bends(head, tie):
+    """A way from the tie arrives running the way its line runs on: no S where it meets a line whose trace
+    begins with a step across the lock, on that line's curve or on those that follow it (1.2.124)."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    axis = Vector((1., 0., 0.))
+    radius, reach = OPENING, 2 * OPENING                            # (TIE_RUN radii)
+    assert abs(oc.tie_frame(tie, head)[2] - radius) < 2e-4 and oc.TIE_RUN == 2. and oc.TIE_EASED == 5.
+    assert oc.TIE_HOOK == 22.5 and oc.TIE_KINK == 60. and oc.TIE_SAME == 15.
+    top = TIE_CENTRE + Vector((.04, 0., 0.))
+    down = Vector((0., 0., -1.))
+
+    def fall(i, n, start, end, lock=.012):
+        """line i of n round a lock that hangs straight down beside the tie, from `start` to `end` below it"""
+        a = math.tau * i / n
+        first = top + Vector((math.cos(a), math.sin(a), 0.)) * lock + down * start
+        return [first + down * (.01 * k) for k in range(int(round((end - start) / .01)) + 1)]
+
+    def step_across(line, degrees, length=.0094):
+        """the line with one more point ahead of it: a first segment that lies `degrees` off straight down"""
+        a = math.radians(degrees)
+        return [line[0] + Vector((0., math.sin(a), math.cos(a))) * length] + line
+
+    def opening(curve):
+        return next(i for i, p in enumerate(curve) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
+
+    def far(curve):
+        """how far along the curve it has left the tie behind: 5 cm from it"""
+        at = 0.
+        for p, q in zip(curve, curve[1:]):
+            at += (q - p).length
+            if (q - TIE_CENTRE).length > .05:
+                break
+        return at
+
+    def before(curve, line):
+        """the curve as made before 1.2.124: the same root and place in the opening, a free way that eases into
+        the line's first segment, and every point of the line"""
+        k = opening(curve)
+        way = oc._way(curve[k], line[0], axis, radius, .003, head, .005, line[1] - line[0])
+        return curve[:k + 1] + way + line[1:], k
+
+    # 1. A lock whose only early lines are stubs, and whose kept lines begin part-way down: the earliest 9 cm
+    # below the tie with a first segment 55 degrees across the lock, six more from 13 to 20 cm below. All end
+    # 30 cm below. As flow_group does: stubs out by the curves' lengths, then through the tie.
+    hooked = step_across(fall(0, 7, .10, .30), 55)
+    lines = [fall(0, 2, .01, .05, .004), fall(1, 2, .01, .05, .004), hooked]
+    lines += [fall(i, 7, start, .30) for i, start in zip(range(1, 7), (.13, .13, .15, .15, .20, .20))]
+    verdict = oc.judge_ends(lines, .8, oc.tie_lengths(lines, tie, head, head))
+    assert verdict == ['short', 'short'] + [''] * 7, verdict
+    kept = lines[2:]
+    guides = oc._tie_guides(kept, TIE_CENTRE, 2 * radius)[0]
+    assert sorted(guides) == [1, 2, 3, 4, 5, 6] and all(g[0] == 0 for g in (guides[1], guides[2]))
+    report = {}
+    out = oc.through_tie(kept, tie, head, head=head, report=report)
+    assert report == {"kinks": [], "straight": [], "hooks": [0]}, report
+    # The hooked line's course past the hook is its own, and the curve does not swing out to the first point.
+    new = out[0]
+    assert new[-(len(hooked) - 1):] == hooked[1:] and hooked[0] not in new
+    assert off_line(hooked[0], new) > .006 and on_head(head, new[0])
+    k, end = opening(new), len(new) - (len(hooked) - 1)
+    assert math.degrees((new[end] - new[end - 1]).angle(down)) < 8      # the way arrives running down the lock
+    # The S is gone, there and on the curves that follow that one, by the add-on's own measure and by one made here.
+    for curve, line in zip(out, kept):
+        join = len(curve) - len(line) + (1 if line is hooked else 0)
+        assert curve[-len(line[1:]):] == line[1:]
+        assert s_bend(curve, far(curve)) < 20, s_bend(curve, far(curve))
+        assert oc._swing(curve, opening(curve), join, 5 * radius, reach) < 20
+        steps = [(q - p).length for p, q in zip(curve, curve[1:])]
+        assert max(steps) < .012 and min(steps) > 1e-4
+    # Before, the way eased into the step across and the line turned back: over 60 degrees one way and back,
+    # with no single turn over 60. The report's measure sees that curve, and the followers that copied it.
+    old, k = before(new, hooked)
+    end = len(old) - len(hooked)
+    assert old[-len(hooked):] == hooked and max(turns(old[k + 6:])) < 60
+    assert oc._sharpest(old, k, end, 5 * radius) < 60
+    assert s_bend(old, far(old)) > 60 and oc._swing(old, k, end, 5 * radius, reach) > 60
+    copied = old[:end + 3] + [p + Vector((.004, 0., 0.)) for p in hooked[3:]]      # a follower: that way, then its own line
+    assert oc._swing(copied, k, end + 3, 5 * radius, reach) > 60
+
+    # 2. A short piece near the tip, 5 mm beside a line of the lock, with a first segment off its run. At 45
+    # and at 30 degrees the first point is a hook and is left out: no S at the join. At 12 the step is the
+    # trace's own and stays: the curve turns into it and back out, twice 12 degrees, and no more than that.
+    lock = [fall(i, 8, .03, .30) for i in range(8)]
+    for degrees, hooks, limit in ((45, [8], 10), (30, [8], 10), (12, [], 30)):
+        piece = step_across([top + Vector((.007, 0., -.25 - .01 * i)) for i in range(6)], degrees)
+        assert list(oc._tie_guides(lock + [piece], TIE_CENTRE, 2 * radius)[0]) == [8]
+        report = {}
+        out = oc.through_tie(lock + [piece], tie, head, head=head, report=report)
+        assert report == {"kinks": [], "straight": [], "hooks": hooks}, report
+        assert all(a[-len(l):] == l for a, l in zip(out[:8], lock))      # the lock's own lines are whole
+        new = out[8]
+        whole = 8 not in report["hooks"]
+        assert new[-len(piece):] == piece if whole else new[-(len(piece) - 1):] == piece[1:] and piece[0] not in new
+        join = len(new) - len(piece) + (0 if whole else 1)
+        at = sum((q - p).length for p, q in zip(new[:join], new[1:join + 1]))
+        bend = s_bend(new, at - .02, at + .02, step=.002)
+        assert bend < limit, (degrees, bend)
+        assert oc._swing(new, opening(new), join, 5 * radius, reach) < limit
+
+    # 3. Lines that curve evenly from their first points have no hook, however tight the curl: every point
+    # stays, and the way arrives along the first segment as before 1.2.124 (the same points, to a micrometre).
+    # Round the tight curl the lines differ in length, three begin further from the tie than the others and
+    # follow them, and their ways are made straight: 1.2.123 reports the same three.
+    def curl(i, n, per_step, start=.10, count=9):
+        """line i of n round a lock that begins `start` below the tie and curls in the YZ plane, turning
+        `per_step` degrees at every point"""
+        a = math.tau * i / n
+        p = top + Vector((math.cos(a), math.sin(a), 0.)) * .012 + down * start
+        line, way = [p], 0.
+        for _ in range(count):
+            p = p + Vector((0., math.sin(way), -math.cos(way))) * .01
+            line.append(p)
+            way += math.radians(per_step)
+        return line
+
+    for per_step, straight in ((10, []), (35, [0, 1, 2])):
+        curls = [curl(i, 6, per_step) for i in range(6)]
+        assert all(oc._hook(l, reach) == 0 for l in curls)
+        report = {}
+        out = oc.through_tie(curls, tie, head, head=head, report=report)
+        assert report == {"kinks": [], "straight": straight, "hooks": []}, report
+        for new, line in zip(out, curls):
+            old, k = before(new, line)
+            assert len(new) == len(old) and max((p - q).length for p, q in zip(new, old)) < 1e-6
+    # 4. A lock whose lines all begin at the tie, each with a first segment 40 degrees off the next (the lock
+    # turning out of the elastic): within five radii of the opening a line is as traced, and so is its way.
+    way = Vector((.6, 0., -.8)).normalized()
+    side = way.cross(Vector((0., 1., 0.))).normalized()
+    bent = [[l[0] - (way * math.cos(math.radians(40)) + side * math.sin(math.radians(40))) * .008] + l
+            for l in ring(TIE_CENTRE, (.6, 0., -.8))]
+    assert all(radius < (l[0] - TIE_CENTRE).length < 5 * radius and oc._hook(l, reach) == 1 for l in bent)
+    report = {}
+    out = oc.through_tie(bent, tie, head, head=head, report=report)
+    assert report == {"kinks": [], "straight": [], "hooks": []}, report
+    for new, line in zip(out, bent):
+        k = opening(new)
+        leave = min(radius, .5 * (line[0] - new[k]).length)
+        old = new[:k + 1] + oc._way(new[k], line[0], axis, leave, min(.005, leave / 3), head, .005,
+                                    line[1] - line[0]) + line[1:]
+        assert len(new) == len(old) and max((p - q).length for p, q in zip(new, old)) < 1e-6
+    # What a hook is. One or two first points more than 22.5 degrees off the way the line runs on, when it does
+    # run on after them; not a third of the line or more, and nothing at a line's tip.
+    straight = [Vector((0., 0., -.01 * i)) for i in range(12)]
+    aside = lambda degrees, size=.01: Vector((0., math.sin(math.radians(degrees)), math.cos(math.radians(degrees)))) * size
+    assert oc._hook(straight, reach) == 0
+    assert [oc._hook([straight[0] + aside(d)] + straight, reach) for d in (15, 25, 60, 90)] == [0, 1, 1, 1]
+    two = [straight[0] + aside(60, .004) + aside(70, .004), straight[0] + aside(60, .004)] + straight
+    assert oc._hook(two, reach) == 2                                # two short steps across, then down the lock
+    three = [straight[0] + aside(40, .008) + aside(80, .008) + aside(120, .008),
+             straight[0] + aside(40, .008) + aside(80, .008), straight[0] + aside(40, .008)] + straight
+    assert oc._hook(three, reach) == 0                              # still off its run after two points: it curves
+    assert oc._hook([straight[0] + aside(50)] + straight[:3], reach) == 0     # a third of a 3 cm line
+    assert oc._hook([straight[0] + aside(50, .02)] + straight, reach) == 0    # longer than a run is read over
+    flicked = straight + [straight[-1] + Vector((0., .008, .006))]
+    assert oc._hook(flicked, reach) == 0 and oc._hook(flicked[::-1], reach) == 1     # (told from the root end only)
+    report = {}
+    out = oc.through_tie([[top + down * .10 + p for p in flicked]], tie, head, head=head, report=report)
+    assert report["hooks"] == [] and out[0][-len(flicked):] == [top + down * .10 + p for p in flicked]
+    # What the report measures: an arc swings nothing, and the fine steps of a way that slides over a faceted
+    # head are no S (each point 0.5 mm to one side, the next to the other: a turn of 37 degrees at every point,
+    # and well under half a kink by this measure, which reads a direction over a stretch).
+    arc = [Vector((0., .1 * math.sin(a), -.1 * math.cos(a))) for a in (math.radians(2 * i) for i in range(60))]
+    assert oc._swing(arc, 0, 50, .045, reach) < 1 and s_bend(arc) < 1
+    rough = [Vector((.0005 * (-1) ** i, 0., -.003 * i)) for i in range(60)]
+    assert max(turns(rough)) > 35 and oc._swing(rough, 0, 50, .045, reach) < 25
+    # flow_group reports the hooks too: none on a plain lock.
+    ref = strips("Plain", hanging([.2] * 8))
+    shapes.project(head, "Bend test", attach_head=False)
+    info = shapes.flow_group(ref, "Plain", walls="CLOSED", segs=2, tie=tie, hair_only=False, texture=False,
+                             spacing=.007, min_length=.03)
+    assert info["tie_hooks"] == [] and info["tie_kinks"] == [] and info["tie_straight"] == []
+    shapes.delete(info["group"])
+    bpy.data.objects.remove(ref)
+
+
 if __name__ == "__main__":
     head_object, tie_object = scene()
     test_frame(head_object, tie_object)
@@ -861,4 +1059,5 @@ if __name__ == "__main__":
     test_flick(head_object, tie_object)
     test_follow(head_object, tie_object)
     test_open_edge(head_object, tie_object)
+    test_join_bends(head_object, tie_object)
     print("Tie checks passed")

@@ -456,10 +456,23 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None):
     begins below the cut is gone down to as it is. A line that begins under the skin, or nearer it than
     `clearance`, is come down to over the last of the way down its lock. Where the way down the lock would have
     a kink its guide has not, the line goes from the opening straight to its beginning, as before 1.2.116.
-    Pass a dict as `report` to learn of both: report["kinks"] lists the lines (indices) whose curve has a
-    doubled point or a sharp turn on its way from the tie to its own first point (more than 60 degrees within
-    a step either side of a point, further than five radii of the opening from it), report["straight"] the
-    lines that have a line to follow and went straight.
+    A way arrives running the way its line runs on (1.2.124). A trace often begins with a step across its lock,
+    and a way that eased into that step turned back with the line at its second point: an S that no single turn
+    showed. For a line that begins further from the tie than five radii of its opening: first points that lie
+    more than 22.5 degrees off the way the line runs on are a hook and are left out of the curve (two points and
+    0.3 of the line's length at most, no more than two radii, and only where the line runs on after them: a line that goes on turning,
+    a curl, stays whole, and nothing is taken from a tip). The way arrives along the line's first segment, or,
+    where that segment lies more than 15 degrees off the way the line runs on after it and is no hook, along
+    the line's run over two radii from its first point, which lies between the two. A line that follows
+    another and begins running more than 15 degrees another way than that one runs there has its run continued
+    backwards by two radii, and its way goes down the lock to there. A line nearer the tie stays as traced.
+    Pass a dict as `report` to learn what was done: report["kinks"] lists the lines (indices) whose curve has
+    a doubled point or a sharp turn on its way from the tie to its own first point (more than 60 degrees within
+    a step either side of a point, further than five radii of the opening from it), or an S there (one way and
+    back by more than 60 degrees in all within four radii, directions read over one radius; a line that follows
+    another is listed only when it swings 15 degrees more than that one's curve does up to there),
+    report["straight"] the lines that have a line to follow and went straight, report["hooks"] the lines whose
+    first points were left out as a hook (the lines returned for them end in the rest of the line).
     `tie`: the elastic, its hole along its local Z (hair_shapes.tie() makes one; an Empty's display size is its
     opening). Give the lines in order across for walls, as for curve(). Returns the new lines."""
     if not 0. < fill <= 1.:
@@ -516,9 +529,13 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     the lock's tip and back up the flick. Where tie_unsure is not 0, give this call the faces of the lock those
     pieces lie on as well. tie_kinks lists the curves made (indices into the report's curves) that have a
     doubled point or a sharp turn on their way from the tie to where their line begins (1.2.120,
-    through_tie()): [] is what a sound lock gives, and a curve listed there is one to look at before it is
-    grown. tie_straight lists the curves whose line begins part-way down the lock beside another and yet went
-    from the tie straight to its beginning, because the way down the lock had a kink. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs; 0 off) leaves out lines
+    through_tie()), or an S there: a way that turns one way and back by more than 60 degrees in all, though no
+    single turn is sharp (1.2.124, the same key: it is one list to check). [] is what a sound lock gives, and a
+    curve listed there is one to look at before it is grown. tie_straight lists the curves whose line begins
+    part-way down the lock beside another and yet went from the tie straight to its beginning, because the way
+    down the lock had a kink. tie_hooks lists the curves whose traced line lost its first point or two (1.2.124,
+    through_tie()): they lay off the way the line runs on, the trace's first step across the lock, and the
+    curve would have swung out to them. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs; 0 off) leaves out lines
     that don't end where the lines beside them end: on a closed lock the walls from such a line to its neighbours
     stretch into a fin, and the strands on them run across the lock (why, with figures: ops_curves.leave_out_stubs).
     A line is judged by where it ends, not by how long it is (1.2.109; ops_curves.judge_ends). It goes as a stub
@@ -687,6 +704,7 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         made = [i for run in sheets for i in run]                   # the curves in the order they are made
         info["tie_kinks"] = [n for n, i in enumerate(made) if i in ways["kinks"]]
         info["tie_straight"] = [n for n, i in enumerate(made) if i in ways["straight"]]
+        info["tie_hooks"] = [n for n, i in enumerate(made) if i in ways["hooks"]]
     make_walls = globals()["walls"]                                 # `walls` here is the argument
     ids, nwalls = [], 0
     with batch():
