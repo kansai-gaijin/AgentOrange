@@ -1828,6 +1828,8 @@ def _curves_object(name, parent=None):
 KEEP_OUT = "AO Keep Out Of Head"
 KEEP_OUT_VERSION = 4
 RIM_DISTANCE = 0.002
+UNDER_SKIN = 0.0005                                                 # report(): a point further under the skin than this may count as inside (the modifier's Margin)
+OVER_SKIN = 0.0001                                                  # a point on the skin, or within that of it, is taken to stand this far over it when the next one goes under
 
 
 def keep_out_group():
@@ -4123,6 +4125,47 @@ def _solid(ob, dg):
     return bvh, mw.inverted(), _pick().rim_test(tris, points)
 
 
+def _strand_depth(tree, rim, points, near=None):
+    """How deep a strand goes into a solid, in metres; 0.0 when it does not go in. `points`: its points from the root,
+    in the space of `tree` (the solid's BVH); `rim`: its open-edge test (pick.rim_test), None for a mesh with no open
+    edge; `near`: what tree.find_nearest gave for each point after the root, when the caller has it.
+    A point further behind its nearest face than UNDER_SKIN is deep. On a mesh with no open edge every deep point
+    after the root counts, as before 1.2.122: there is nothing to go round. On a mesh with an open edge a deep point
+    counts when the strand got there through the skin. Each straight
+    step from one point to the next is looked at for the last face it goes through: through a face's front
+    the strand comes in, through its back it goes out. A deep point is under the skin when the strand has come in
+    more often than it has gone out, or came in through the last face it met. A deep root that is not by an open edge
+    counts as having come in. The step to the first deep point after one that is not deep is taken from OVER_SKIN over
+    that point's nearest face when it lies lower, so a point in the skin still has the skin to go through. Hair that
+    passes an open edge (a bust's cut, an open neck, an arm hole) and then hangs behind the faces there went through
+    no face: it is beside the model, not in it, whether its nearest point of the mesh is the edge or lies in from it.
+    Before 1.2.122 each point was judged by its nearest face alone, and one whose nearest point lay more than
+    RIM_DISTANCE in from the edge counted. The root and the points within RIM_DISTANCE of an open edge are not
+    measured, as before."""
+    if near is None:
+        near = [tree.find_nearest(p) for p in points[1:]]
+    if rim is None:
+        return max((0.0, *(-h for h in ((p - at[0]).dot(at[1]) for p, at in zip(points[1:], near)) if h < -UNDER_SKIN)))
+    near = [tree.find_nearest(points[0]), *near]
+    height = [(p - at[0]).dot(at[1]) for p, at in zip(points, near)]
+    came_in = height[0] < -UNDER_SKIN and not rim(near[0][0], RIM_DISTANCE)
+    deepest, tally, latest = 0.0, int(came_in), int(came_in)
+    for i in range(1, len(points)):
+        deep = height[i] < -UNDER_SKIN
+        start = points[i - 1]
+        if deep and height[i - 1] >= -UNDER_SKIN:
+            start = start + near[i - 1][1] * max(0.0, OVER_SKIN - height[i - 1])
+        back = start - points[i]
+        if near[i][3] <= back.length:                               # (else no face is near enough for the step to meet)
+            _co, normal, _index, _far = tree.ray_cast(points[i], back, back.length)
+            if normal is not None:
+                latest = 1 if normal.dot(back) > 0.0 else -1
+                tally += latest
+        if deep and (tally > 0 or latest > 0) and -height[i] > deepest and not rim(near[i][0], RIM_DISTANCE):
+            deepest = -height[i]
+    return deepest
+
+
 def _root_index(collection, dg):
     """Nearest root of this section. A neighbouring section can start right at our tips."""
     from mathutils.kdtree import KDTree
@@ -4163,7 +4206,9 @@ def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None, *, r
     """Counts and checks on the evaluated hair: strands, length range, how far roots are from the
     surface, and `backwards`: strands whose tip is nearer a lock's start than their root is (should
     be about 0). With the head as `surface`, `inside`: strands that go into it, or into anything in
-    `avoid` (horns...), by more than 0.5 mm (must be 0: no hair through the model). With `cap`,
+    `avoid` (horns...), by more than 0.5 mm (must be 0: no hair through the model). A strand goes in when it
+    gets under the skin through the skin, or is under it from its root on (_strand_depth); one that passes an
+    open edge of the mesh and hangs behind the faces there (below a bust's cut) is not inside (1.2.122). With `cap`,
     `off_cap`: strands whose root is more than 1 mm off the hair cap (must be 0: hair grows only
     from the cap). Check direction against each object's own section, using `shapes` as a fallback
     for hair without a live source. By default, sample the viewport hair: the counts are then of the
@@ -4231,12 +4276,12 @@ def _report(hair_objects, surf, shapes, c, others, render_density):
                     gaps.append(bvh.find_nearest(mi @ pts[0])[3])
                 if solids:
                     deep = 0.0
-                    for p in pts[1:]:
-                        for sb, smi, srim in solids:
-                            loc, nor, _i, _d = sb.find_nearest(smi @ p)
-                            s = (smi @ p - loc).dot(nor)
-                            if s < -0.0005 and not (srim and srim(loc, RIM_DISTANCE)):
-                                deep = max(deep, -s)
+                    for sb, smi, srim in solids:
+                        local = [smi @ p for p in pts]
+                        near = [sb.find_nearest(p) for p in local[1:]]
+                        # (only a strand with a point behind its nearest face is looked at further: _strand_depth)
+                        if any((p - at[0]).dot(at[1]) < -UNDER_SKIN for p, at in zip(local[1:], near)):
+                            deep = max(deep, _strand_depth(sb, srim, local, near))
                     if deep:
                         inside += 1
                         deepest = max(deepest, deep)

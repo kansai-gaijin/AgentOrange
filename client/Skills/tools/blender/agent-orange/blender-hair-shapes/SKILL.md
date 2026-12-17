@@ -153,7 +153,61 @@ Then the rules carry through every step:
   into the head. `hs.baby_hair(..., cap=cap)` grows only on the cap.
   - From 1.2.81, Keep Out Of Head checks the distance from the nearest face hit to the open
     edges themselves. Hair hanging past a cut bust can look fine in a report yet bend sharply
-    onto the rim in an older modifier. Inspect it from below.
+    onto the rim in an older modifier. Inspect it from below. That check lets a point be only
+    when its nearest point of the mesh is within 2 mm of the open edge. It was not enough: see
+    the next note.
+  - **Hair that passes an open edge is beside the head, not in it: `report`** (1.2.122). A bust
+    is cut open under the shoulders, a head at the neck. Past such an edge a point can lie far
+    behind the faces at the edge with no skin gone through to get there. Up to 1.2.121 `inside`
+    judged each point by its nearest face alone, and passed one behind it only when the nearest
+    point of the mesh lay within 2 mm of the open edge. Where the skin flares out towards the
+    cut, as a shoulder does, a point under the cut has its nearest point further in.
+    - Observed on hair15 (1.2.119): `inside` 1 of 350,215 strands, 35.4 mm deep. It was the end
+      of a pigtail that curls in under the place where the shoulder is cut off. Its last point's
+      nearest point of the head lay between 2 and 3 mm in from the open edge. No segment of the
+      strand crosses a face, and nothing done to the hair could bring `inside` to 0.
+    - The rule now, on a mesh that has an open edge. A point further behind its nearest face
+      than 0.5 mm is deep. Each straight step of a strand, from one point to the next, is looked
+      at for the last face it goes through: through a face's front the strand comes in, through
+      its back it goes out. A deep point is inside when the strand has come in more often than
+      it has gone out, or came in through the last face it met. A deep root counts as having
+      come in, unless its nearest point of the mesh is within 2 mm of an open edge. A strand
+      that gets behind the faces round an open edge went through no face. Its points there are
+      not inside, however deep they are and wherever their nearest point of the mesh lies: on
+      the edge or in from it.
+    - A mesh with no open edge is judged as before, each point by its nearest face. There is
+      nothing to go round.
+    - Still counted, as deep as before: a strand through the skull, a strand that dips more than
+      0.5 mm under the skin, a strand under the skin from its root on. A deep point within 2 mm
+      of an open edge is still not measured, and neither is the root.
+    - A strand that goes in through the skin and runs on down past the cut has not come out. Its
+      end under the cut counts with the rest.
+    - The same rule holds for every mesh in `avoid`.
+    - `inside` 0 no longer tells you that no hair hangs where the body would be under a cut
+      bust. Hair that turns in under the cut went through no skin. See "A cut bust needs a body
+      under it" in section 3.
+    - Tested on made-up meshes (`tests/inside.py`). A cone that flares out to an open edge, with
+      a strand hanging past the edge whose last points have their nearest point of the mesh on
+      the edge, 3 mm and 8 mm in from it, 5 to 15 mm behind the faces: not inside (1.2.121: 1,
+      15 mm deep). The same on up into the hollow through the opening: not inside. The strand
+      pushed in through the wall above the edge: inside, 15 mm. A 2 mm dip under the wall before
+      the edge: inside, 2 mm, and its end past the edge not measured. A root 3 mm under the
+      wall: inside, 3 mm. A strand that begins under the cut: not inside. The cone with a ball
+      through its wall, two shells in one mesh: a strand in through the ball and on under the
+      cone's wall is inside, 9 mm; one that reaches the same place round the open edge is not.
+      A closed ball, turned and moved as an object: seven strands, each counted or not, and as
+      deep, as 1.2.121 did. The same ball with one face taken out, far from the hair, judged by
+      the rule for open meshes: the same seven answers.
+    - Tried on hair15's head mesh (23,860 triangles, 604 open edges) and that strand, both
+      rebuilt from saved points in background Blender: 1.2.121 counts it, 1.2.122 does not. A
+      copy moved 50 mm towards the neck goes in through the shoulder's skin between its points
+      29 and 30: counted, 37.1 mm deep, as 1.2.121 gave. A copy with only its hanging part
+      moved 40 mm that way crosses no face: not counted (1.2.121: 37.7 mm).
+    - It is no slower. 5,000 copies of that strand, each within 3 mm of it: 1.1 s where 1.2.121
+      took 2.4 s. 5,000 strands of 30 points clear of the head: 0.76 s where it took 0.79 s.
+      Only a strand with a point behind its nearest face gets rays, and of its steps only those
+      with a face near enough to meet.
+    - Not run: the scene itself, the whole hairdo, a render.
   - **Check the first few points after the roots along a part** (1.2.104). An imported head
     can have separate rows of vertices at exactly the same positions along a seam. Older
     versions treated both rows as open edges. Strands could dip through the scalp there
@@ -162,8 +216,8 @@ Then the rules carry through every step:
     mesh stays untouched. For existing hair, run `hs.update_keep_out(hair_objects)` to
     update just those modifiers in place, keeping their Head, Cap, Avoid, Margin and Reach.
     Then run `hs.report(hair_objects, head, cap=cap, render_density=True)` on a saved copy.
-- `hs.report(hair, head, cap=cap)`: `inside` (strands that go into the head) and `off_cap` (roots off the
-  cap) must both be 0.
+- `hs.report(hair, head, cap=cap)`: `inside` (strands that go into the head: through its skin, or
+  under it from the root on) and `off_cap` (roots off the cap) must both be 0.
 - **Anything else on the head** (horns, a crown, a helmet) is an obstacle too:
   - Put it in a collection with `avoid = hs.avoid_collection([horns])`.
   - Pass `avoid=avoid` to `hair`, `strays`, `baby_hair` and `report`.
@@ -1138,6 +1192,17 @@ ornaments):
       shoulders, and hair that hangs past the end of one turns in under it, where the upper arm and
       the chest would be. On hair15 (a bust 28 cm across) the tips of 2 of a pigtail's 18 locks did,
       and `report()` counted 775 of their strands as inside the head, up to 51 mm deep.
+      - That count was of 1.2.95. From 1.2.122 `report()` does not count hair that turned in
+        under the cut as inside the head: it went through no skin (section 2). `inside` 0 does
+        not show that this hair is fine. Look at it from below.
+      - `report()` can count against the proxy: `hs.report(hair, head, cap=cap, avoid=[proxy])`
+        (`avoid` takes a list of objects as well as a collection). Tried with one hair15 strand
+        and a proxy, both rebuilt from saved points: the strand, all of it outside the proxy,
+        was not counted. Of 2,000 copies of it moved up to 3 mm, the check's test counted 358.
+        A count of rays found 359 with a point in the proxy more than 0.5 mm from its skin,
+        those 358 among them. Not run on a whole hairdo. The proxy's skin is not the head's
+        (on hair15 within 0.8 mm of it at 5 degrees), and what the check counts against a
+        proxy on the head itself was not looked at.
       `proxy = S.collision_proxy()` (Object > Hair Shapes > **Make Collision Proxy**) makes the
       stand-in, then `S.rest(groups, body=proxy)` (by hand: its name in the **Body** field). On
       hair15, with a proxy made by hand the same way: 44 of 161 curves moved, nothing above the jaw,
@@ -2066,6 +2131,11 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
     section's preview settings before evaluating the next. Check that `checked` equals
     `strands` and that each section has hair.
   - `inside` must be 0: no strand goes into the head.
+    - From 1.2.122 a strand counts when it gets under the skin through the skin, or is under it
+      from its root on. A strand end that hangs past a bust's cut, behind the faces there, is
+      not counted (section 2, "Hair that passes an open edge").
+    - If an older version left `inside` at 1 or 2 for strand ends beside a cut-off shoulder,
+      run the check again on this version before changing the hair.
   - `off_cap` must be 0: every root is on the cap.
   - `backwards` should be about 0.
     As of 1.2.78 the check uses the Shapes collection on each object's live modifier, following
