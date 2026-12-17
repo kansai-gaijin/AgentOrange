@@ -1677,6 +1677,9 @@ r = hs.look(["CamFront", "CamLeft", "CamBack", "CamTopBack"], "look", cap=cap, h
   over 1 cm² and where it is on the head. It colours the cap red where bare (to see it, render the
   cap for that picture only, with Workbench's Attribute colour). Inside the hairline, no scalp may
   show: get it to no patches. Then check the strands the same way, and in renders with the cap hidden.
+  `hs.coverage(cap, hair, name=None)` (1.2.119) measures without writing the colour attribute and
+  without changing the cap's active colour. The cap and the hair can stay hidden or disabled: see
+  "Hidden hair, cap or head" under `hs.report` in section 7.
 
 Then check it in detail:
 1. Turn the tubes on with `hs.preview("HairShapes", on=True, material=grey)`.
@@ -1919,6 +1922,33 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
     As of 1.2.78 the check uses the Shapes collection on each object's live modifier, following
     a bake back to its source. A short lock can point straight at the roots of another section.
     Supply `shapes=` for imported strands or a bake whose source has been removed.
+  - **Hidden hair, cap or head (1.2.119): leave them hidden, `report()` and `coverage()` read them.**
+    - What Blender 5.3.1 does, measured in background on a small test head: it does not evaluate
+      an object that is disabled in viewports (the monitor icon), or that is in a collection that
+      is disabled in viewports or excluded from the view layer. Such a hair object has 0 strands
+      to read and such a mesh gives no mesh. An object with only its eye off, or in a collection
+      with its eye off, is evaluated as usual.
+    - Before 1.2.119 that went wrong without a word. `report()` on a disabled hair object returned
+      `{"strands": 0, "checked": 0}`. `coverage()` counted disabled hair as no hair (all bare),
+      and in a file reopened with the cap disabled it found no hair over the cap (bare 1.0
+      where 0.9986 was right: the cap's `matrix_world` is identity then). With the cap or the head disabled `report()` raised
+      `Cannot get a mesh from object`.
+    - Now both enable what is disabled while they read it (the object, or the collection it is
+      in), and put every switch back as it was, also when they stop on an error. The results were
+      the same as with everything shown, before and after reopening the file, for: the hair object
+      disabled, its eye off, its collection disabled, its collection's eye off, the head disabled,
+      the cap disabled, and `render_density=True` in each of these. An object's eye that was off
+      under a disabled collection was still off afterwards.
+    - **A hair object in a collection that is excluded from the view layer (its checkbox) is not
+      read, and the result says so:** its entry in `report()` is
+      `{"strands": None, "checked": 0, "unread": why}`, and `coverage()` returns
+      `"unread": [names]` and counts the scalp under that hair as bare. Either is no result:
+      include the collection, then check again. The tools do not include it for you: in the test,
+      excluding a collection and including it again turned an object's eye back on.
+    - The hair is evaluated while it is read, at the viewport's density (at render density with
+      `render_density=True`): that takes the time and memory that showing it takes.
+    - Not run: in a session with a window open, and on the real head. Whether a viewport draws the
+      hair in the moment it is enabled was not observed.
 - **A viewport picture shows the viewport share, not the hair that renders.** A screenshot or an
   offscreen draw of the viewport shows a tenth of the children by default (`viewport=0.1`). Don't
   judge how thick the hair is, or whether scalp shows, from such a picture at the working share.

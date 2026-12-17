@@ -47,7 +47,7 @@ Match the references (hair_match.py):
   compare(cam, hair, out, render)    measures the hair or blockout against that reference, in millimetres
 Check:
   look(cams, out, cap=cap)           the blockout as hair beside each reference: judge this, not the tubes
-  coverage(cap, hair)                bare scalp: its share, each patch and where; the cap coloured red there
+  coverage(cap, hair)                bare scalp: its share, each patch and where; the cap coloured red there (name=None: not coloured)
   report(hair_objects, surface)      guide and strand counts, root gaps, roots-first, length range
   strand_counts(hair_objects)        the strands each object renders (guides x children), without evaluating them
   render_density(hair_objects)       a with-block for a viewport picture with all the children, under max_strands
@@ -4054,35 +4054,90 @@ def eevee_hair_settings(scene=None):
 
 # ---------------------------------------------------------------- checks
 
+def _pick():
+    """the add-on's mesh queries, which also read objects Blender has not evaluated"""
+    if __package__:
+        from .hairmesh.blender import pick
+    else:
+        from hairmesh.blender import pick
+    return pick
+
+
+@contextmanager
+def _shown(objects):
+    """Objects that are disabled in viewports, or in a collection that is, enabled for the length of the block
+    (1.2.119). Blender does not evaluate such an object: evaluated_get() gives the object itself, a hair object's
+    data then has no strands, a mesh gives BVHTree.FromObject nothing ("Cannot get a mesh from object"), and once
+    the file has been reopened its matrix_world is identity. An object with only its eye off, or in a collection
+    with its eye off, is evaluated as usual. On a weak machine the hair, the cap and the helper meshes are kept
+    disabled, and the checks must read them all the same. Every switch is put back as it was afterwards, also on
+    an error. A collection that is excluded from the view layer is left alone (including it again does not give
+    back what it held as it was): what is in it stays unevaluated, and the caller says so."""
+    objects = [o for o in dict.fromkeys(objects) if o is not None]
+    off = [o for o in objects if o.hide_viewport]
+    off += [c for c in bpy.data.collections if c.hide_viewport and any(c.all_objects.get(o.name) == o for o in objects)]
+    try:
+        for o in off:
+            o.hide_viewport = False
+        if off:
+            bpy.context.view_layer.update()
+        yield
+    finally:
+        for o in off:
+            o.hide_viewport = True
+        if off:
+            bpy.context.view_layer.update()
+
+
+def _evaluated(ob, dg):
+    """Has Blender evaluated ob in this dependency graph? Not when it is disabled in viewports, or in a collection
+    that is disabled or excluded from the view layer: evaluated_get() then hands back the object itself."""
+    return ob.evaluated_get(dg).is_evaluated
+
+
+def _world(ob, dg):
+    """ob's world matrix: Blender's when it has evaluated the object, else from its saved transforms
+    (pick.reference_matrix: an object that was not evaluated since the file opened has an identity matrix_world)"""
+    return ob.matrix_world if _evaluated(ob, dg) else _pick().reference_matrix(ob)
+
+
+def _mesh_tree(ob, dg):
+    """(BVH tree, the mesh it was made of, world matrix) of mesh object ob as it is evaluated. For an object Blender
+    has not evaluated even when enabled in viewports (in a collection excluded from the view layer): its own mesh,
+    without its modifiers, placed from its saved transforms, as Rest On Body reads such an object (pick.nearest_on)."""
+    pick = _pick()
+    if _evaluated(ob, dg):
+        evaluated = ob.evaluated_get(dg)
+        return BVHTree.FromObject(ob, dg), evaluated.data, evaluated.matrix_world.copy()
+    ob.data.calc_loop_triangles()
+    return pick._own_tree(ob), ob.data, pick.reference_matrix(ob)
+
+
 def _solid(ob, dg):
     """BVH, world-to-object matrix and open-edge test on the same evaluated surface."""
-    if __package__:
-        from .hairmesh.blender.pick import rim_test
-    else:
-        from hairmesh.blender.pick import rim_test
-    bvh = BVHTree.FromObject(ob, dg)
-    evaluated = ob.evaluated_get(dg)
-    me = evaluated.data
+    bvh, me, mw = _mesh_tree(ob, dg)
     points = np.empty((len(me.vertices), 3), dtype=np.float32)
     tris = np.empty((len(me.loop_triangles), 3), dtype=np.int32)
     me.vertices.foreach_get("co", points.ravel())
     me.loop_triangles.foreach_get("vertices", tris.ravel())
-    return bvh, evaluated.matrix_world.inverted(), rim_test(tris, points)
+    return bvh, mw.inverted(), _pick().rim_test(tris, points)
 
 
-def _root_index(collection):
+def _root_index(collection, dg):
     """Nearest root of this section. A neighbouring section can start right at our tips."""
     from mathutils.kdtree import KDTree
     starts = []
     for s in collection.all_objects:
         if s.type == "CURVE":
+            mw = _world(s, dg)                                       # (the shapes are read as they are: hidden or not)
             for spline in s.data.splines:
                 pts = spline.bezier_points if spline.type == "BEZIER" else spline.points
                 if pts:
-                    starts.append(s.matrix_world @ Vector(pts[0].co[:3]))
+                    starts.append(mw @ Vector(pts[0].co[:3]))
         elif s.type == "MESH" and "crease_edge" in s.data.attributes:
+            mw = _world(s, dg)
             cr = s.data.attributes["crease_edge"].data
-            starts += [s.matrix_world @ s.data.vertices[v].co for e in s.data.edges if cr[e.index].value > 0.5 for v in e.vertices]
+            starts += [mw @ s.data.vertices[v].co for e in s.data.edges if cr[e.index].value > 0.5 for v in e.vertices]
     if not starts:
         return None
     kd = KDTree(len(starts))
@@ -4114,30 +4169,51 @@ def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None, *, r
     for hair without a live source. By default, sample the viewport hair: the counts are then of the
     viewport share of the children, not of what renders (strand_counts() gives that, without
     evaluating the children). With render_density=True,
-    check every strand at render density, one object at a time, then restore its preview settings."""
+    check every strand at render density, one object at a time, then restore its preview settings.
+    Hair objects, the surface, the cap and what is in `avoid` may be disabled in viewports or hidden with the eye
+    (1.2.119): what is disabled, or in a disabled collection, is enabled while it is read and put back as it was,
+    also on an error. A hair object Blender still does not evaluate (it is in a collection that is excluded from
+    the view layer) has no strands to read: its entry is {"strands": None, "checked": 0, "unread": why}, never a
+    count of 0, and a line is printed."""
+    hair_objects = [bpy.data.objects[ob] if isinstance(ob, str) else ob for ob in hair_objects]
+    surf = (bpy.data.objects[surface] if isinstance(surface, str) else surface) if surface else None
+    others = []
+    if avoid is not None:
+        coll = bpy.data.collections[avoid] if isinstance(avoid, str) else avoid
+        objs = coll.all_objects if isinstance(coll, bpy.types.Collection) else [_ob(o) for o in coll]
+        others = [o for o in objs if o.type == "MESH"]
+    c = _ob(cap) if cap is not None else None
+    with _shown([surf, c, *others, *hair_objects]):
+        return _report(hair_objects, surf, shapes, c, others, render_density)
+
+
+def _report(hair_objects, surf, shapes, c, others, render_density):
+    """report() on objects that are enabled in viewports"""
     dg = bpy.context.evaluated_depsgraph_get()
     bvh = mi = cap_bvh = cap_mi = None
     rim = None
     solids = []
-    if surface:
-        surf = bpy.data.objects[surface] if isinstance(surface, str) else surface
+    if surf is not None:
         bvh, mi, rim = _solid(surf, dg)
         solids.append((bvh, mi, rim))
-    if avoid is not None:
-        coll = bpy.data.collections[avoid] if isinstance(avoid, str) else avoid
-        objs = coll.all_objects if isinstance(coll, bpy.types.Collection) else [_ob(o) for o in coll]
-        solids += [_solid(o, dg) for o in objs if o.type == "MESH"]
-    if cap is not None:
-        c = _ob(cap)
-        cap_bvh, cap_mi = BVHTree.FromObject(c, dg), c.matrix_world.inverted()
+    solids += [_solid(o, dg) for o in others]
+    if c is not None:
+        cap_bvh, _mesh, cap_mw = _mesh_tree(c, dg)
+        cap_mi = cap_mw.inverted()
     fallback = bpy.data.collections.get(shapes) if isinstance(shapes, str) else shapes
     roots = {None: None}
 
     def inspect(ob, depsgraph):
         section = _source_section(ob, fallback)
         if section not in roots:
-            roots[section] = _root_index(section)
+            roots[section] = _root_index(section, dg)
         kd = roots[section]
+        if not _evaluated(ob, depsgraph):
+            why = ("Blender does not evaluate this object in this view layer (it is in a collection that is "
+                   "excluded from it, or in no collection of this scene): its strands were not read")
+            print(f"REPORT {ob.name}: {why}")
+            return {"strands": None, "checked": 0, "unread": why}
+        world = ob.evaluated_get(depsgraph).matrix_world.copy()
         ev = ob.evaluated_get(depsgraph).data
         n = len(ev.curves)
         info = {"strands": n, "checked": 0}
@@ -4148,7 +4224,7 @@ def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None, *, r
             step = 1 if render_density else max(1, n // 4000)
             for c in range(0, n, step):
                 a, b = offs[c], offs[c + 1]
-                pts = [ob.matrix_world @ Vector(pos[i].vector) for i in range(a, b)]
+                pts = [world @ Vector(pos[i].vector) for i in range(a, b)]
                 lengths.append(sum((q - p).length for p, q in zip(pts, pts[1:])))
                 checked += 1
                 if bvh:
@@ -4184,7 +4260,6 @@ def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None, *, r
 
     out = {}
     for ob in hair_objects:
-        ob = bpy.data.objects[ob] if isinstance(ob, str) else ob
         if render_density:
             with _at_render_density(ob) as full:
                 out[ob.name] = inspect(ob, full)
@@ -4222,17 +4297,28 @@ def coverage(cap, hair=SHAPES, reach=0.03, gap=0.0015, name="hs_bare"):
     `gap` m. Use it on the blockout, and again on the strands (thin hair counts low there).
     hair: collections or their names, or objects (hair objects count their evaluated strands).
     Writes a colour attribute `name` on the cap (red: bare) and makes it the active one, so a
-    Workbench render coloured by Attribute shows where. Prints each bare patch over 1 cm2 and where it
+    Workbench render coloured by Attribute shows where. name=None checks without writing an attribute or
+    changing the active colour. Prints each bare patch over 1 cm2 and where it
     is on the head. Returns {"bare": share of the cap's area, "patches": [(cm2, centre, where)]}.
-    Inside the hairline no scalp may show: aim for no patches at all."""
-    from mathutils.kdtree import KDTree
+    Inside the hairline no scalp may show: aim for no patches at all.
+    The cap and the hair may be disabled in viewports or hidden with the eye (1.2.119): a cap, a hair object or
+    a mesh that is disabled, or in a disabled collection, is enabled while it is read and put back as it was, also
+    on an error. A hair object Blender still does not evaluate (in a collection excluded from the view layer)
+    covers nothing here: the result then has "unread": [their names], and a line is printed. The scalp under it
+    counts as bare."""
     cap = _ob(cap)
+    found = [ob for ob in _expand(hair) if ob != cap]
+    with _shown([cap] + [ob for ob in found if ob.type in ("CURVES", "MESH")]):
+        return _coverage(cap, found, reach, gap, name)
+
+
+def _coverage(cap, found, reach, gap, name):
+    """coverage() on objects that are enabled in viewports"""
+    from mathutils.kdtree import KDTree
     dg = bpy.context.evaluated_depsgraph_get()
-    tubes, trad, strands, meshes = [], [], [], []
-    for ob in _expand(hair):
-        if ob == cap:
-            continue
-        mw = ob.matrix_world
+    tubes, trad, strands, meshes, unread = [], [], [], [], []
+    for ob in found:
+        mw = _world(ob, dg)
         if ob.type == "CURVE":
             for sp in ob.data.splines:
                 pts = ([(mw @ Vector(p.co[:3]), p.radius) for p in sp.points] if sp.type == "POLY" else
@@ -4247,6 +4333,9 @@ def coverage(cap, hair=SHAPES, reach=0.03, gap=0.0015, name="hs_bare"):
                     tubes.append(pts[-1][0])
                     trad.append(pts[-1][1])
         elif ob.type == "CURVES":
+            if not _evaluated(ob, dg):
+                unread.append(ob.name)
+                continue
             ev = ob.evaluated_get(dg).data
             pos = ev.attributes.get("position")
             if pos is None or not len(pos.data):
@@ -4256,7 +4345,8 @@ def coverage(cap, hair=SHAPES, reach=0.03, gap=0.0015, name="hs_bare"):
             a = a.reshape(-1, 3) @ np.array(mw.to_3x3()).T + np.array(mw.translation)
             strands.append(a)
         elif ob.type == "MESH":
-            meshes.append((BVHTree.FromObject(ob, dg), mw, mw.inverted()))
+            bvh, _mesh, mw = _mesh_tree(ob, dg)
+            meshes.append((bvh, mw, mw.inverted()))
     kt = None
     if tubes:
         kt = KDTree(len(tubes))
@@ -4273,7 +4363,7 @@ def coverage(cap, hair=SHAPES, reach=0.03, gap=0.0015, name="hs_bare"):
     ce = cap.evaluated_get(dg)
     me = ce.to_mesh()
     try:
-        mw = cap.matrix_world
+        mw = _world(cap, dg)
         nm = mw.inverted().transposed().to_3x3()
         vs = [mw @ v.co for v in me.vertices]
         ns = [(nm @ v.normal).normalized() for v in me.vertices]
@@ -4330,7 +4420,7 @@ def coverage(cap, hair=SHAPES, reach=0.03, gap=0.0015, name="hs_bare"):
         patches.sort(key=lambda t: -t[0])
         total = sum(area) or 1.0
         share = sum(a for a, b in zip(area, bare) if b) / total
-        if len(cap.data.vertices) == len(vs):  # colour the cap: red where bare
+        if name is not None and len(cap.data.vertices) == len(vs):  # colour the cap: red where bare
             ca = cap.data.color_attributes.get(name) or cap.data.color_attributes.new(name, "FLOAT_COLOR", "POINT")
             cols = np.array([(0.9, 0.08, 0.04, 1.0) if b else (0.18, 0.18, 0.2, 1.0) for b in bare], np.float32)
             ca.data.foreach_set("color", cols.ravel())
@@ -4340,7 +4430,13 @@ def coverage(cap, hair=SHAPES, reach=0.03, gap=0.0015, name="hs_bare"):
     print(f"COVERAGE {cap.name}: {share:.1%} of the scalp is bare, {len(patches)} patch(es) over 1 cm2")
     for ar, c, w in patches[:12]:
         print(f"  {ar:6.1f} cm2 at {c}: {w}")
-    return {"bare": round(share, 4), "patches": patches}
+    out = {"bare": round(share, 4), "patches": patches}
+    if unread:
+        print(f"COVERAGE {cap.name}: NOT READ, Blender does not evaluate them in this view layer (in a collection "
+              f"that is excluded from it, or in none of this scene): {', '.join(unread)}. "
+              f"The scalp under them counts as bare")
+        out["unread"] = unread
+    return out
 
 
 def look(cams, out, collection=SHAPES, hair_objects=None, cap=None, head=None, color=(0.16, 0.12, 0.1), **hair_args):

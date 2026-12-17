@@ -3,7 +3,10 @@
 
 A hair cap, a tie and a collision proxy are hidden most of the time. An object that is hidden when a file opens has
 not been evaluated: its matrix_world is identity and closest_point_on_mesh() raises 'has no evaluated mesh data'.
-The tools that read such objects must give the same answers as in the session that made them."""
+The tools that read such objects must give the same answers as in the session that made them.
+
+report() and coverage() read evaluated hair, which a disabled object does not have: they must give the same answers
+whatever is disabled or hidden, leave every switch as they found it, and say so where they could not read."""
 import math
 import os
 import sys
@@ -44,6 +47,19 @@ def build():
     bpy.ops.object.delete()
     head = sphere("Head", HEAD_RADIUS, HEAD_CENTRE)
     cap = sphere("Cap", CAP_RADIUS, HEAD_CENTRE, head)
+    existing = cap.data.color_attributes.new("Paint", "FLOAT_COLOR", "POINT")
+    existing.data[0].color = (.125, .375, .625, 1.)
+    cap.data.color_attributes.active_color = existing
+    sphere("Outer", CAP_RADIUS + .01, HEAD_CENTRE)
+    hs.lock("Upright", [HEAD_CENTRE + Vector((0., 0., CAP_RADIUS + z)) for z in (0., .01, .03)],
+            radii=.0001, collection="Root check")
+    hs.hair("Test hair", collection="Root check", guides=4, children=0, trim=0, noise=0, frizz=0, clump=0)
+    hair = bpy.data.objects["Test hair"]
+    own = bpy.data.collections.new("Hair")
+    bpy.context.scene.collection.children.link(own)
+    for col in list(hair.users_collection):
+        col.objects.unlink(hair)
+    own.objects.link(hair)
     bpy.ops.mesh.primitive_torus_add(major_radius=.012, minor_radius=.003, location=TIE_CENTRE)
     tie = bpy.context.active_object
     tie.name = "Tie"
@@ -62,6 +78,127 @@ def build():
     tie.hide_set(True)
     bpy.context.view_layer.layer_collection.children["Away"].hide_viewport = True
     bpy.context.view_layer.update()
+
+
+def same(a, b):
+    """two results agree: the same keys and words, numbers to a micrometre"""
+    if isinstance(a, dict):
+        return isinstance(b, dict) and a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+    if isinstance(a, (list, tuple)):
+        return isinstance(b, (list, tuple)) and len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    if isinstance(a, float) or isinstance(b, float):
+        return abs(a - b) < 1e-6
+    return a == b
+
+
+def switches():
+    """every switch that hides something, to see that a check leaves them all as they were"""
+    layers, todo = [], [bpy.context.view_layer.layer_collection]
+    while todo:
+        lc = todo.pop()
+        layers.append((lc.name, lc.exclude, lc.hide_viewport, lc.collection.hide_viewport))
+        todo += lc.children
+    here = bpy.context.view_layer.objects
+    return (sorted(layers), [(ob.name, ob.hide_viewport, ob.hide_render, ob.hide_get() if ob.name in here else None)
+                             for ob in bpy.data.objects])
+
+
+FIRST = {}
+
+
+def test_checks():
+    """report() and coverage() on a cap that is disabled in viewports, and on hair that is hidden in each way"""
+    head, cap, shell, hair = (bpy.data.objects[n] for n in ("Head", "Cap", "Outer", "Test hair"))
+    own = bpy.data.collections["Hair"]
+    layer = bpy.context.view_layer.layer_collection.children["Hair"]
+    attrs = cap.data.color_attributes
+    paint = (list(attrs.keys()), attrs.active_color.name, tuple(attrs["Paint"].data[0].color))
+    start = switches()
+    assert cap.hide_viewport and not cap.visible_get() and hair.visible_get()
+
+    def checks():
+        return (hs.report([hair], surface=head, cap=cap)[hair.name], hs.coverage(cap, [hair], name=None))
+
+    shown = checks()                                             # the hair shown, the cap disabled: as build() left them
+    said, bare = shown
+    assert said["strands"] and said["checked"] == said["strands"], said
+    assert not said["inside"] and not said["off_cap"], said
+    assert abs(said["root_gap_p95_m"] - (CAP_RADIUS - HEAD_RADIUS)) < .0005, said      # rooted on the cap, over the head
+    assert 0. < bare["bare"] < 1. and "unread" not in bare, bare
+    assert hs.coverage(cap, [shell], name=None) == {"bare": 0., "patches": []}
+    none = hs.coverage(cap, [], name=None)
+    assert none["bare"] == 1. and len(none["patches"]) == 1
+    assert (Vector(none["patches"][0][1]) - HEAD_CENTRE).length < 1e-4, none     # the cap is where it is, not at the origin
+    assert (list(attrs.keys()), attrs.active_color.name, tuple(attrs["Paint"].data[0].color)) == paint
+    assert same(FIRST.setdefault("shown", shown), shown)          # and after reopening the file, the same again
+
+    def hidden(how, undo):
+        """in this state the checks say what they said with the hair shown, and leave the state as it was"""
+        how()
+        bpy.context.view_layer.update()
+        state = switches()
+        try:
+            got = checks()
+            assert same(got, shown), (got, shown)
+            full = hs.report([hair], surface=head, cap=cap, render_density=True)[hair.name]
+            assert full["checked"] == full["strands"] == said["strands"] and not full["inside"], full
+            assert switches() == state
+        finally:
+            undo()
+            bpy.context.view_layer.update()
+
+    def off(ob):
+        return (lambda: setattr(ob, "hide_viewport", True)), (lambda: setattr(ob, "hide_viewport", False))
+
+    hidden(*off(hair))                                           # disabled in viewports: Blender has no strands for it
+    hidden(lambda: hair.hide_set(True), lambda: hair.hide_set(False))
+    hidden(*off(own))                                            # its collection disabled: no strands either
+    hidden(lambda: (hair.hide_set(True), setattr(own, "hide_viewport", True)),
+           lambda: (setattr(own, "hide_viewport", False), hair.hide_set(False)))    # the eye under it is kept
+    hidden(*off(layer))                                          # the collection's eye
+    hidden(*off(head))                                           # the surface, with the cap its child
+    hidden(lambda: [setattr(ob, "hide_viewport", True) for ob in (head, hair, shell)],
+           lambda: [setattr(ob, "hide_viewport", False) for ob in (head, hair, shell)])
+    shell.hide_viewport = True
+    assert hs.coverage(cap, [shell], name=None) == {"bare": 0., "patches": []} and shell.hide_viewport
+    shell.hide_viewport = False
+
+    layer.exclude = True                                         # excluded: not evaluated, and not to be included
+    bpy.context.view_layer.update()                              # for a moment (that loses the eyes under it)
+    state = switches()
+    unread = hs.report([hair], surface=head, cap=cap)[hair.name]
+    assert unread["strands"] is None and unread["checked"] == 0 and unread["unread"], unread
+    uncovered = hs.coverage(cap, [hair, shell], name=None)
+    assert uncovered == {"bare": 0., "patches": [], "unread": [hair.name]}, uncovered
+    assert hs.coverage(cap, [hair], name=None)["unread"] == [hair.name]
+    assert switches() == state
+    layer.exclude = False
+    bpy.context.view_layer.update()
+
+    hair.hide_viewport = True                                    # an error on the way: everything is put back
+    bpy.context.view_layer.update()
+    state = switches()
+    real = hs._solid, hs._world
+
+    def fail(*_a):
+        raise RuntimeError("stopped on purpose")
+
+    try:
+        for name in ("_solid", "_world"):
+            setattr(hs, name, fail)
+            try:
+                hs.report([hair], surface=head, cap=cap) if name == "_solid" else hs.coverage(cap, [hair], name=None)
+                raise AssertionError(f"{name} was not asked")
+            except RuntimeError:
+                pass
+            finally:
+                hs._solid, hs._world = real
+            assert switches() == state
+    finally:
+        hair.hide_viewport = False
+        bpy.context.view_layer.update()
+    assert switches() == start
+    assert (list(attrs.keys()), attrs.active_color.name, tuple(attrs["Paint"].data[0].color)) == paint
 
 
 def lines():
@@ -122,6 +259,7 @@ def test_facts():
 build()
 test_facts()
 before = answers()
+test_checks()
 path = os.path.join(tempfile.mkdtemp(), "hidden.blend")
 bpy.ops.wm.save_as_mainfile(filepath=path)
 bpy.ops.wm.open_mainfile(filepath=path)
@@ -139,5 +277,8 @@ test_facts()
 after = answers()
 assert len(before) == len(after)
 assert max(abs(a - b) for a, b in zip(before, after)) < 1e-5, max(abs(a - b) for a, b in zip(before, after))
+stale = [ob.name for ob in (cap, tie, body) if np.allclose(np.array(ob.matrix_world), np.eye(4), atol=1e-6)]
+print(f"before the checks: identity matrix_world on {stale or 'none'}")
+test_checks()
 os.remove(path)
 print("Hidden checks passed")
