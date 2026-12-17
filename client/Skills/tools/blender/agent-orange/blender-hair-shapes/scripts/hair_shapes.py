@@ -47,7 +47,7 @@ Match the references (hair_match.py):
   compare(cam, hair, out, render)    measures the hair or blockout against that reference, in millimetres
 Check:
   look(cams, out, cap=cap)           the blockout as hair beside each reference: judge this, not the tubes
-  coverage(cap, hair)                bare scalp: its share, each patch and where; the cap coloured red there
+  coverage(cap, hair)                bare scalp and where. Pass name=None to leave the cap untouched
   report(hair_objects, surface)      guide and strand counts, root gaps, roots-first, length range
   strand_counts(hair_objects)        the strands each object renders (guides x children), without evaluating them
   render_density(hair_objects)       a with-block for a viewport picture with all the children, under max_strands
@@ -4054,12 +4054,18 @@ def eevee_hair_settings(scene=None):
 
 # ---------------------------------------------------------------- checks
 
+def _pick_tools():
+    """Mesh queries for checks, including hidden objects, without registering the drawing tools."""
+    if __package__:
+        from .hairmesh.blender import pick
+    else:
+        from hairmesh.blender import pick
+    return pick
+
+
 def _solid(ob, dg):
     """BVH, world-to-object matrix and open-edge test on the same evaluated surface."""
-    if __package__:
-        from .hairmesh.blender.pick import rim_test
-    else:
-        from hairmesh.blender.pick import rim_test
+    pick = _pick_tools()
     bvh = BVHTree.FromObject(ob, dg)
     evaluated = ob.evaluated_get(dg)
     me = evaluated.data
@@ -4067,7 +4073,7 @@ def _solid(ob, dg):
     tris = np.empty((len(me.loop_triangles), 3), dtype=np.int32)
     me.vertices.foreach_get("co", points.ravel())
     me.loop_triangles.foreach_get("vertices", tris.ravel())
-    return bvh, evaluated.matrix_world.inverted(), rim_test(tris, points)
+    return bvh, pick.reference_matrix(ob).inverted(), pick.rim_test(tris, points)
 
 
 def _root_index(collection):
@@ -4129,7 +4135,7 @@ def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None, *, r
         solids += [_solid(o, dg) for o in objs if o.type == "MESH"]
     if cap is not None:
         c = _ob(cap)
-        cap_bvh, cap_mi = BVHTree.FromObject(c, dg), c.matrix_world.inverted()
+        cap_bvh, cap_mi = BVHTree.FromObject(c, dg), _pick_tools().reference_matrix(c).inverted()
     fallback = bpy.data.collections.get(shapes) if isinstance(shapes, str) else shapes
     roots = {None: None}
 
@@ -4221,18 +4227,20 @@ def coverage(cap, hair=SHAPES, reach=0.03, gap=0.0015, name="hs_bare"):
     through hair: a lock's or a braid's tube (centre line and radius), a mesh strip, or strands within
     `gap` m. Use it on the blockout, and again on the strands (thin hair counts low there).
     hair: collections or their names, or objects (hair objects count their evaluated strands).
-    Writes a colour attribute `name` on the cap (red: bare) and makes it the active one, so a
-    Workbench render coloured by Attribute shows where. Prints each bare patch over 1 cm2 and where it
+    By default, writes a colour attribute `name` on the cap (red: bare) and makes it the active one,
+    so a Workbench render coloured by Attribute shows where. Pass name=None to check without writing
+    an attribute or changing the active colour. Prints each bare patch over 1 cm2 and where it
     is on the head. Returns {"bare": share of the cap's area, "patches": [(cm2, centre, where)]}.
     Inside the hairline no scalp may show: aim for no patches at all."""
     from mathutils.kdtree import KDTree
     cap = _ob(cap)
     dg = bpy.context.evaluated_depsgraph_get()
+    pick = _pick_tools()
     tubes, trad, strands, meshes = [], [], [], []
     for ob in _expand(hair):
         if ob == cap:
             continue
-        mw = ob.matrix_world
+        mw = pick.reference_matrix(ob)
         if ob.type == "CURVE":
             for sp in ob.data.splines:
                 pts = ([(mw @ Vector(p.co[:3]), p.radius) for p in sp.points] if sp.type == "POLY" else
@@ -4273,7 +4281,7 @@ def coverage(cap, hair=SHAPES, reach=0.03, gap=0.0015, name="hs_bare"):
     ce = cap.evaluated_get(dg)
     me = ce.to_mesh()
     try:
-        mw = cap.matrix_world
+        mw = pick.reference_matrix(cap)
         nm = mw.inverted().transposed().to_3x3()
         vs = [mw @ v.co for v in me.vertices]
         ns = [(nm @ v.normal).normalized() for v in me.vertices]
@@ -4330,7 +4338,7 @@ def coverage(cap, hair=SHAPES, reach=0.03, gap=0.0015, name="hs_bare"):
         patches.sort(key=lambda t: -t[0])
         total = sum(area) or 1.0
         share = sum(a for a, b in zip(area, bare) if b) / total
-        if len(cap.data.vertices) == len(vs):  # colour the cap: red where bare
+        if name is not None and len(cap.data.vertices) == len(vs):  # colour the cap: red where bare
             ca = cap.data.color_attributes.get(name) or cap.data.color_attributes.new(name, "FLOAT_COLOR", "POINT")
             cols = np.array([(0.9, 0.08, 0.04, 1.0) if b else (0.18, 0.18, 0.2, 1.0) for b in bare], np.float32)
             ca.data.foreach_set("color", cols.ravel())

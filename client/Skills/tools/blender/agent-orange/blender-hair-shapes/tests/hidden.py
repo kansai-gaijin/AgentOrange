@@ -44,6 +44,13 @@ def build():
     bpy.ops.object.delete()
     head = sphere("Head", HEAD_RADIUS, HEAD_CENTRE)
     cap = sphere("Cap", CAP_RADIUS, HEAD_CENTRE, head)
+    existing = cap.data.color_attributes.new("Paint", "FLOAT_COLOR", "POINT")
+    existing.data[0].color = (.125, .375, .625, 1.)
+    cap.data.color_attributes.active_color = existing
+    sphere("Outer", CAP_RADIUS + .01, HEAD_CENTRE)
+    hs.lock("Upright", [HEAD_CENTRE + Vector((0., 0., CAP_RADIUS + z)) for z in (0., .01, .03)],
+            radii=.0001, collection="Root check")
+    hs.hair("Test hair", collection="Root check", guides=4, children=0, trim=0, noise=0, frizz=0, clump=0)
     bpy.ops.mesh.primitive_torus_add(major_radius=.012, minor_radius=.003, location=TIE_CENTRE)
     tie = bpy.context.active_object
     tie.name = "Tie"
@@ -62,6 +69,23 @@ def build():
     tie.hide_set(True)
     bpy.context.view_layer.layer_collection.children["Away"].hide_viewport = True
     bpy.context.view_layer.update()
+
+
+def test_coverage():
+    cap, shell = bpy.data.objects["Cap"], bpy.data.objects["Outer"]
+    attrs = cap.data.color_attributes
+    before = (list(attrs.keys()), attrs.active_color.name, tuple(attrs["Paint"].data[0].color))
+    assert hs.coverage(cap, [shell], name=None) == {"bare": 0., "patches": []}
+    bare = hs.coverage(cap, [], name=None)
+    assert bare["bare"] == 1. and len(bare["patches"]) == 1
+    centre = Vector(bare["patches"][0][1])
+    assert (centre - HEAD_CENTRE).length < 1e-4, centre
+    assert (list(attrs.keys()), attrs.active_color.name, tuple(attrs["Paint"].data[0].color)) == before
+    assert cap.hide_viewport and not cap.visible_get()
+    hair = bpy.data.objects["Test hair"]
+    checked = hs.report([hair], surface=cap, cap=cap)[hair.name]
+    assert checked["checked"] and not checked["inside"] and not checked["off_cap"], checked
+    assert checked["root_gap_p95_m"] < .001, checked
 
 
 def lines():
@@ -120,6 +144,7 @@ def test_facts():
 
 
 build()
+test_coverage()
 test_facts()
 before = answers()
 path = os.path.join(tempfile.mkdtemp(), "hidden.blend")
@@ -135,6 +160,7 @@ except RuntimeError:
     unasked = True
 print(f"after reopening: identity matrix_world on {stale or 'none'}; the cap's mesh "
       f"{'is not there to ask' if unasked else 'answers'}")
+test_coverage()
 test_facts()
 after = answers()
 assert len(before) == len(after)
