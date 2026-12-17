@@ -241,7 +241,9 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
     kept in stroke.gaps (None in the air).
     `rules` (ours, Hair from Shapes 1.2.132, rooted.Rules): with a ground, a stroke's first point in the air stands on it,
     where a root aimed there would (rooted.rootAt: a mark for now, settle makes it the root), and the points in the air
-    after it go on from it, not from the pivot."""
+    after it go on from it, not from the pivot. And (1.2.133) a point in the air (not with Alt, `hang`, which keeps the
+    plane facing the view) hangs from the point before it round the head's middle (rooted.hangPoint): from the last hit
+    as the lift will lift it, or from the last point in the air, the same from every view."""
     h = strokeHit(stroke, ray, cam_dir, hits, jump, hang)
     ground = rules.ground if rules is not None else None
     if h is not None:
@@ -253,15 +255,22 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
         p = got[0] if got is not None else edit.planeHit(ray, pivot, cam_dir)
         n = None
     else:
-        if stroke.last is None and ground is not None:
+        falls = rules is not None and rules.centre is not None and not hang and bool(stroke.pts)
+        if stroke.last is None and stroke.pts and (ground is not None or falls):
             base = stroke.pts[len(stroke.pts) - 1]
         elif stroke.last is None:
             base = pivot
+        elif falls and stroke.air:
+            base = stroke.pts[len(stroke.pts) - 1]
         elif stroke.lift != 0 and stroke.lastN is not None:
             base = lifted(stroke.last, stroke.lastN, stroke.lift * riseShare(stroke.lastS, stroke.rise))
         else:
             base = stroke.last
-        p = edit.planeHit(ray, base, cam_dir)
+        if falls:
+            from .rooted import hangPoint
+            p = hangPoint(ray, base, rules.centre)
+        else:
+            p = edit.planeHit(ray, base, cam_dir)
         n = None
     if p is not None:
         if stroke.pts:

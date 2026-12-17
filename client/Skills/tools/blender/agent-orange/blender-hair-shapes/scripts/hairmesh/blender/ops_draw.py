@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Riel
 """The Draw sub-tool (phase 3.2): a port of the original's drawing flow (4645-4665, 5323, 5405, 7415) as a modal
 operator. Each click places an anchor on the head under the cursor (lifted a little along the normal) or, off the
-head, on a plane facing the view through the last anchor; a ghost line follows the cursor; Enter or a right click
+head, on a plane facing the view through the last anchor (here since 1.2.133: hanging from it round the head, the same
+from every view, core/rooted.hangPoint); a ghost line follows the cursor; Enter or a right click
 finishes, Esc finishes and goes back to Select. The curve is born in the group of the selection (the
 original's targetGroup: a selected group, else the group of the last selected item) and selected. A curve with fewer than 2 points is discarded.
 The Draw page of the D is ours (the original's Draw has no panel, renderToolPanel 12918): where the next curve goes and
@@ -84,7 +85,8 @@ def draw_running():
 FREEHAND_HELP = '\n'.join(('LMB drag: draw a stroke; each stroke is a curve.',
                            'Project On: Surface lands on what is nearest, Head on the head alone,',
                            'Reference on a mesh of the hairstyle (Depth under its surface).',
-                           'Hold Alt while drawing: the stroke hangs in the air (a lock past the jaw).',
+                           'Off the head a stroke hangs round the head, the same from every view.',
+                           'Hold Alt while drawing: it hangs on the plane facing the view instead, and lands on nothing (a lock past the jaw).',
                            'Ctrl while drawing: its ends join no other curve.',
                            'Esc during a stroke: cancel it.',
                            'Select two strokes, then Walls in the pie: a wall between them.',
@@ -121,7 +123,7 @@ def simplify_text(hm):
 
 
 class HAIRMESH_OT_draw_curve(bpy.types.Operator):
-    """Draw a hair curve: in Anchors each click places an anchor on the head (or on a plane facing the view), Enter or right click finishes, Esc finishes and goes back to Select; in Freehand drag a stroke, the release makes the curve. An end that falls on a lit anchor welds into it, on a curve's body attaches to it (Ctrl: neither)"""
+    """Draw a hair curve: in Anchors each click places an anchor on the head (off it, hanging from the last one round the head; the first one always on the head), Enter or right click finishes, Esc finishes and goes back to Select; in Freehand drag a stroke, the release makes the curve. An end that falls on a lit anchor welds into it, on a curve's body attaches to it (Ctrl: neither)"""
     bl_idname = 'hairmesh.draw_curve'
     bl_label = 'Draw Hair Shapes Curve'
     bl_options = {'REGISTER', 'UNDO'}
@@ -730,7 +732,8 @@ def draw_rules(context, root, P, freehand=False):
     """what the Draw follows beyond the original (ours, Hair from Shapes 1.2.132: core/rooted.Rules). Roots go on the
     head where it shows, or on the scene's hair cap (Scene.hs_cap, shown or hidden; one made for another head is not
     used); with the head hidden on nothing, as in the original. A Freehand stroke with Project On Reference keeps its
-    own way to the head (Root Rise under the reference), so it gets no ground"""
+    own way to the head (Root Rise under the reference), so it gets no ground. The head's middle (1.2.133) is always
+    given: points off the head hang round it (rooted.hangPoint)"""
     hm = context.scene.hairmesh
     ground = None
     if head_shown(root, P) and not (freehand and reference_of(hm) is not None):
@@ -778,11 +781,12 @@ class RootKeep:
             markAnchorsDirty(P, moved); P.rev += 1
 
 
-def hang_place(rules, cam):
-    """how settle places a point in the air again: on the plane facing the view through the point before it"""
-    if cam is None:
+def hang_place(rules, cam=None):
+    """how settle places a point in the air again: hanging from the point before it round the head's middle, as
+    strokePoint does (rooted.hangPoint, 1.2.133). `cam`: no longer read (the view's direction placed it up to 1.2.132)"""
+    if rules is None or rules.centre is None:
         return None
-    return lambda ray, base: edit.planeHit(ray, base, cam)
+    return lambda ray, base: rooted.hangPoint(ray, base, rules.centre)
 
 
 def reference_of(hm):

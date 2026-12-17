@@ -1905,6 +1905,30 @@ only adds the root of each converted lock and the strands.
     first on the forehead (the root should be at the hairline above). Drag a root anchor off the head,
     then move it with G and with the gizmo's arrows (it should stay on the head). Start a stroke on a
     lit anchor, with and without Ctrl (it should weld, then not).
+- **Off the head a curve no longer depends on the view** (1.2.133): Anchors, Lock and Freehand.
+  - The rule: a point off the head lies as far from the head's upright middle line as the point before
+    it, so the hair hangs straight down round the head (on the upright cylinder about that line through
+    the point before, closed by a dome above it). Where the cursor passes outside that, the point is the
+    one under the cursor nearest to it. Before, it went on the plane facing the view through the last
+    point, so the same lock drawn from the front and from the side made two curves.
+  - Measured in `tests/draw.py` (made-up ball head): the same lock, as seen from the front, from 45°
+    and from the side, drawn in each view. A lock that wraps round the head as it hangs: the three
+    curves were up to 35 mm apart before, 9 mm after (Freehand); 36 mm and 8 mm with Anchors clicks.
+    A lock hanging straight down: 7 mm both before and after (the head behind it, which a stroke drawn
+    in front of the head lands on from the 45° view). A lock that sweeps out from the head or forward
+    is not on the rule's surface: it keeps its distance from the middle line, and its three curves
+    were 41 to 54 mm apart before and 69 to 96 mm after. Draw such a lock with Alt.
+  - Hold **Alt** while drawing for the old way: the part off the head hangs on the plane facing the
+    view through the last point on the head, and lands on nothing. The side-lock and curl recipes
+    below use it and are unchanged.
+  - With the head hidden a first point in the air still goes on the plane facing the view through the
+    pivot; the points after it hang by the rule.
+  - Unchanged: points on the head, welding, attaching, Ctrl, the Freehand fit, Distance from Head and
+    Root Rise.
+  - Tested in background Blender only. **Not tried by hand in a window.** To check it by hand: draw a
+    lock from the side that leaves the cheek and hangs past the jaw, then orbit to the front (it should
+    hang straight down beside the face, not swing in or out). Draw the same lock from the front and
+    compare. Draw one with Alt held from the cheek (it should follow the view, as before).
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Simplify > Keep All** (1.2.68) keeps every sampled point as an anchor, including the extra
     samples at steep edges. Use it for a precise trace. Even the lowest By Tolerance setting fits a
@@ -2078,7 +2102,8 @@ only adds the root of each converted lock and the strands.
       air, on a plane through the view's pivot: a root 5 cm forward, over the head, and a torn wall.
   - Hold **Ctrl** while drawing side by side: otherwise a stroke's ends weld into the curves they touch.
   - Hold **Alt** from where a lock leaves the head (a side lock at the cheekbone): the rest of the
-    stroke hangs in the air, on the plane facing the view through the last point on the head, at the
+    stroke hangs in the air, on the plane facing the view through the last point on the head (without
+    Alt, since 1.2.133, it hangs straight down round the head, the same from every view), at the
     stroke's Distance from Head. Without Alt the stroke lands on whatever the cursor passes over (the
     jaw, the neck, a shoulder). Press it before the cursor leaves the cheek: one more sample without it
     lands on the head behind the lock, becomes that last point, and the whole hanging part goes on a

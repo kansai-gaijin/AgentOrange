@@ -1,14 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riel
-"""Where a drawn curve stands (ours, Hair from Shapes 1.2.132; the original has nothing of it). Pure Python, no bpy: the
-viewport gives the surface as functions of a ray and of a point (Ground).
+"""Where a drawn curve stands and where it hangs (ours, Hair from Shapes 1.2.132 and 1.2.133; the original has nothing of
+it). Pure Python, no bpy: the viewport gives the surface as functions of a ray and of a point (Ground).
 
 Every curve the Draw sub-tool makes has its root on the head. The original put a first click off the head on the plane
 facing the camera through the orbit pivot: the root floated wherever the pivot's depth happened to be. Now a first click,
 or the start of a stroke, that misses the head lands on the head's point nearest to the cursor's ray (the outline under
 the cursor: rootAt). With a hair cap (the scalp) the roots go on the cap: a root aimed at the head outside it (the face,
 the neck) or past it goes to the cap's point nearest to where it was aimed, its edge. A root moved later (the drag, G, the
-gizmo's move) slides over that surface (keepRoots), at the height over it it had, no more than a drawn root's."""
+gizmo's move) slides over that surface (keepRoots), at the height over it it had, no more than a drawn root's.
+
+Off the head (1.2.133) the original put a point on the plane facing the camera through the curve's last anchor, so the
+same stroke drawn from the front and from the side made two curves. Now a point off the head lies as far from the head's
+upright middle line as the point before it: the hair hangs straight down round the head, on the upright cylinder about
+that line through the point before it, and above that point on the dome that closes the cylinder (hangPoint). Where the
+cursor's ray passes outside that surface, the point is the one of the ray nearest to it. The surface is the same from
+every view, so a stroke that follows it makes the same curve from any of them."""
 import math
 from dataclasses import dataclass
 from typing import Any
@@ -97,6 +104,46 @@ def rootAt(ground, ray):
     if h is not None:
         return h[0].clone(), h[1].clone().normalize()
     return rayNearest(ground, ray)
+
+
+def hangPoint(ray, base, centre):
+    """where a point off the head goes (1.2.133): on the surface `base` stands on, the points as far from the upright
+    line through `centre` (the head's middle; y is up) as `base` — the cylinder below base's height, the half sphere
+    about the line's point at that height above it. The first such point along the ray; for a ray that passes outside,
+    its point nearest to the line below base's height (nearest to its top where the ray runs along it). None for a ray
+    of no length"""
+    o, d = ray.origin, ray.direction.clone()
+    if d.lengthSq() <= 0:
+        return None
+    d.normalize()
+    cx, cz, y0 = centre.x, centre.z, base.y
+    r = math.hypot(base.x - cx, base.z - cz)
+    best = math.inf
+    ox, oz = o.x - cx, o.z - cz
+    a = d.x * d.x + d.z * d.z
+    if a > 1e-12:                                                   # (the cylinder, below y0)
+        b = ox * d.x + oz * d.z
+        q = b * b - a * (ox * ox + oz * oz - r * r)
+        if q >= 0:
+            for t in ((-b - math.sqrt(q)) / a, (-b + math.sqrt(q)) / a):
+                if 0 < t < best and o.y + t * d.y <= y0:
+                    best = t
+    wy = o.y - y0                                                   # (the dome, above y0)
+    b = ox * d.x + wy * d.y + oz * d.z
+    q = b * b - (ox * ox + wy * wy + oz * oz - r * r)
+    if q >= 0:
+        for t in (-b - math.sqrt(q), -b + math.sqrt(q)):
+            if 0 < t < best and o.y + t * d.y >= y0:
+                best = t
+    if best == math.inf:
+        # outside: the point of the ray nearest to the half line (cx, y0 - s, cz), s >= 0
+        bb = -d.y; dd = ox * d.x + wy * d.y + oz * d.z; e = -wy
+        den = 1 - bb * bb
+        t, s = ((bb * e - dd) / den, (e - bb * dd) / den) if den > 1e-9 else (-dd, 0.0)
+        if s < 0:
+            t = -dd
+        best = max(t, 0.0)
+    return o.clone().addScaledVector(d, best)
 
 
 def lifted(got, lift):
