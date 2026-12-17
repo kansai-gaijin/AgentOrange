@@ -301,6 +301,111 @@ def test_operator(body):
     assert len(shapes._current()[1].items[cid].anchors) == count
 
 
+def over(y, off=.007, top=1.6, start=.10, end=.17, step=.005):
+    """a line that comes down beside the neck and lies along the top of the shoulder to its end, `off` off the skin,
+    this far to the front (y < 0) or the back of the shoulder's ridge"""
+    lying = []
+    for k in range(int(round((end - start) / step)) + 1):
+        x = start + k * step
+        on = Vector((x, y, SHOULDERS.z + RADII.z * math.sqrt(1. - (x / RADII.x) ** 2 - (y / RADII.y) ** 2)))
+        n = Vector(((on.x - SHOULDERS.x) / RADII.x ** 2, (on.y - SHOULDERS.y) / RADII.y ** 2, (on.z - SHOULDERS.z) / RADII.z ** 2))
+        lying.append(on + n.normalized() * off)
+    count = int((top - lying[0].z - .02) / .01)
+    return [Vector((start, y, top - .01 * k)) for k in range(count + 1)] + lying
+
+
+def anchors(cid):
+    root, project = shapes._current()
+    coords = shapes._mods()[1]('blender.coords')
+    return [world(root, coords, a.pos) for a in project.items[cid].anchors]
+
+
+def test_walls(body):
+    """The wall between two curves that each stand clear of the body (1.2.117): brought out of it by lifting its
+    two curves, no further than `push`, and left and reported where a lift would take a curve into skin."""
+    def lock(name, lines):
+        with shapes.batch():
+            gid = shapes.group(name)
+            ids = [shapes.curve(gid, line) for line in lines]
+            shapes.walls(ids, segs=2, bulge=0.)
+        return ids
+
+    def through(name, head):
+        found = shapes.through_head([name], head=head)[name]
+        return [s for s in found["through"] if "wall" in s], [s for s in found["rest"] if "wall" in s], \
+            [s for s in found["through"] + found["rest"] if "curve" in s]
+
+    # Two curves along the top of a shoulder, 4 cm to either side of its ridge: both clear, and the wall between
+    # them, drawn straight from one to the other, runs under the ridge.
+    lines = [over(-.04), over(.04)]
+    assert min(gap(body, p) for line in lines for p in line) > CLEAR
+    ids = lock("Over", lines)
+    up, hangs, curves = through("Over", body)
+    assert not up and not curves and len(hangs) == 1 and .004 < hangs[0]["deepest"] < .007, hangs
+    deep = hangs[0]["deepest"]
+    # With a push too short for it the curves are lifted that far and the wall is reported as left.
+    info = shapes.rest(["Over"], body=body, push=.002)
+    assert info["walls"] == 1 and info["walls_left"] == 1 and info["walls_mended"] == 0 and info["walls_root"] == 0, info
+    assert info["moved"] == 2 and .001 < info["walls_lift"] < .0025 and .001 < info["walls_deepest"] < deep - .001, info
+    hangs = through("Over", body)[1]
+    assert hangs and abs(max(s["deepest"] for s in hangs) - info["walls_deepest"]) < 1e-6
+    # With the default one it comes out: the check finds nothing, the curves are as long as they were and stand off
+    # the skin by no more than the wall was deep, and a second call moves nothing.
+    info = shapes.rest(["Over"], body=body)
+    assert info["walls"] == 1 and info["walls_mended"] == 1 and info["walls_left"] == 0 and info["walls_deepest"] == 0., info
+    assert info["moved"] == 2 and .002 < info["walls_lift"] < .012, info
+    assert through("Over", body) == ([], [], [])
+    for cid, line in zip(ids, lines):
+        new = anchors(cid)
+        assert len(new) == len(line) and abs(length(new) / length(line) - 1.) < .01
+        assert min(gap(body, p) for p in new) > CLEAR and max((a - b).length for a, b in zip(new, line)) < .012
+        assert max((a - b).length for a, b in zip(new[:5], line[:5])) < 1e-6      # the hair above it stays
+    again = shapes.rest(["Over"], body=body)
+    assert again["moved"] == 0 and again["walls_left"] == 0 and again["walls_mended"] == 0 and again["walls_lift"] == 0., again
+    # The same inside batch(), as locks are rested one by one: the walls are judged there too.
+    ids = lock("Over 2", lines)
+    with shapes.batch():
+        info = shapes.rest(["Over 2"], body=body)
+    assert info["walls_mended"] == 1 and info["walls_left"] == 0 and through("Over 2", body) == ([], [], [])
+    # Curves with a clear wall between them come out as they went in.
+    near = [over(-.006), over(.006)]
+    ids = lock("Near", near)
+    info = shapes.rest(["Near"], body=body)
+    assert info["moved"] == 0 and info["walls"] == 1 and info["walls_mended"] == info["walls_left"] == 0, info
+    assert all((a - b).length < 1e-6 for cid, line in zip(ids, near) for a, b in zip(anchors(cid), line))
+    # Two curves either side of an ear (a plate 12 mm off the head): the wall runs through the plate, and lifting
+    # it out would take the curve behind the plate into it. Nothing moves, and the report says the wall is left.
+    ear = bust("Eared", flap=.012)
+    plate = HEAD_RADIUS + .012
+    sides = [down(plate - .006, top=1.62, bottom=1.45), down(plate + FLAP + .007, top=1.62, bottom=1.45)]
+    ids = lock("Ear", sides)
+    hangs = through("Ear", ear)[1]
+    assert len(hangs) == 1 and .001 < hangs[0]["deepest"] < .0022, hangs
+    info = shapes.rest(["Ear"], body=ear)
+    assert info["moved"] == 0 and info["walls_left"] == 1 and info["walls_mended"] == 0 and info["walls_lift"] == 0., info
+    assert abs(info["walls_deepest"] - hangs[0]["deepest"]) < 1e-6
+    assert all((a - b).length < 1e-6 for cid, line in zip(ids, sides) for a, b in zip(anchors(cid), line))
+    # A wall that goes into the plate on its way up from its root is Root Rise's: counted, not moved.
+    short = [down(plate - .006, top=1.55, bottom=1.45), down(plate + FLAP + .007, top=1.55, bottom=1.45)]
+    lock("Ear root", short)
+    up, hangs, _curves = through("Ear root", ear)
+    assert up and not hangs
+    info = shapes.rest(["Ear root"], body=ear)
+    assert info["moved"] == 0 and info["walls_root"] == 1 and info["walls_left"] == 0 and info["walls_mended"] == 0, info
+    # The menu says what it did about the walls.
+    get = shapes._mods()[1]
+    select, Selection = get('blender.select'), get('core.selection').Selection
+    root, project = shapes._current()
+    gid = shapes.group("Over 3")
+    with shapes.batch():
+        ids = [shapes.curve(gid, line) for line in lines]
+        shapes.walls(ids, segs=2, bulge=0.)
+    bpy.context.view_layer.objects.active = root
+    select.store(bpy.context.scene.hairmesh, Selection([gid], []))
+    assert bpy.ops.hairmesh.rest_on_body(body=body.name) == {'FINISHED'}
+    assert through("Over 3", body) == ([], [], [])
+
+
 def open_edges(ob):
     """a mesh object's open edges, as pairs of world points"""
     bm = bmesh.new()
@@ -511,6 +616,7 @@ if __name__ == "__main__":
     test_cut(curves)
     test_groups(whole_bust)
     test_operator(whole_bust)
+    test_walls(whole_bust)
     test_proxy(curves, whole_bust)
     test_push(curves, whole_bust)
     test_gap(curves)

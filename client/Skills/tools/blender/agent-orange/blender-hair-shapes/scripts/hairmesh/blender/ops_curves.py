@@ -1286,6 +1286,9 @@ REST_SLOPE = 0.3                                                    # to either 
 REST_OUT = 1.15                                                     # pushed hair stands this share of the clearance off the skin: laid afterwards, it touches nothing
 REST_SETTLE = 24                                                    # rounds of pushing a line out
 REST_SAME = 3.0                                                     # a point goes the way the hair next to it is pushed while that is no more than this many times its nearest way out
+REST_WALL = 0.2                                                     # a wall brought out of the body stands this share of the clearance off the skin
+REST_WALL_ROUNDS = 4                                                # rounds of lifting curves for the walls between them
+REST_WALL_MOVED = 0.0001                                            # a round that would move no anchor this far is not made
 REST_GAIN = 0.3                                                     # pushed hair that comes less than this share of the way it was pushed meets the skin end-on: that push is taken back
 
 
@@ -1841,10 +1844,16 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
     path (0: none added; a traced curve has them already). Service curves (a disc's ring, a crown's, a junction's)
     and closed curves are left alone, and so is an anchor attached to something or shared with a curve not given.
     A curve that gets nowhere on the skin loses the anchors past where it stopped. Distances in world units.
-    Returns a report: curves (taken), moved (changed), added (anchors), cut (curves that lost their end)."""
+    Then the walls between the curves taken are brought out of the body (1.2.117, _walls_out()): two curves that
+    each stand clear can have the wall between them run through it.
+    Returns a report: curves (taken), moved (changed), added (anchors), cut (curves that lost their end), and for
+    the walls between two curves taken: walls (looked at), walls_mended (brought out of the body), walls_left
+    (still under the skin past the root) with walls_deepest (how deep), walls_lift (how far the furthest anchor
+    was moved for a wall) and walls_root (walls that go into the body on their way up from the root: Root Rise's)."""
     cs = [c for c in dict.fromkeys(curves)
           if edit._serviceOwner(c) is None and not c.closed and len(c.anchors) >= 2]
-    info = {'curves': len(cs), 'moved': 0, 'added': 0, 'cut': 0, 'changed': []}
+    info = {'curves': len(cs), 'moved': 0, 'added': 0, 'cut': 0, 'changed': [], 'walls': 0, 'walls_mended': 0,
+            'walls_left': 0, 'walls_deepest': 0.0, 'walls_lift': 0.0, 'walls_root': 0}
     if not cs:
         return info
     m = root.matrix_world
@@ -1881,7 +1890,7 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
     mine = {c.id for c in cs}
     users = P.anchor_curves()
     new = rest_on([[world(a.pos) for a in c.anchors] for c in cs], shape, clearance, stack, push)
-    moved, gone, done = [], [], set()
+    moved, gone, done, shifted = [], [], set(), set()
     for c, line in zip(cs, new):
         own = lambda a: a.att is None and all(h.id in mine for h in users.get(a.id, ()))
         changed = False
@@ -1900,6 +1909,7 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
             changed = True
         if changed:
             info['moved'] += 1
+            shifted.add(c.id)
         if changed or c.id in refined:
             info['changed'].append(c.id)
     if gone:
@@ -1909,7 +1919,151 @@ def rest_curves(root, P, curves, body, clearance=REST_CLEAR, stack=REST_STACK, s
         P.rev += 1
     CU.rebuild_dirty(P)
     info['changed'] = [i for i in info['changed'] if i in P.items]
+    _walls_out(root, P, [c for c in cs if c.id in P.items], body, shape, clearance, push, info, shifted)
     return info
+
+
+def _lift_at(x, rows, lifts):
+    """the lift at world point x of a curve: that of the wall's rows it lies between (`rows`: their points along
+    this curve, an array; `lifts`: a vector each)"""
+    k = int(np.argmin(((rows - np.array(x)) ** 2).sum(axis=1)))
+    best, out = None, lifts[k]
+    for i in (k - 1, k):
+        if 0 <= i < len(rows) - 1:
+            a, d = Vector(rows[i]), Vector(rows[i + 1] - rows[i])
+            t = min(1.0, max(0.0, (x - a).dot(d) / max(d.length_squared, 1e-18)))
+            far = (a + d * t - x).length_squared
+            if best is None or far < best:
+                best, out = far, lifts[i].lerp(lifts[i + 1], t)
+    return out
+
+
+def _walls_out(root, P, cs, body, shape, clearance, reach, info, shifted=()):
+    """Rest On Body's last step (1.2.117): the walls between the curves it took, brought out of the body. Curves
+    that each stand clear of the skin can have the wall between them run through it: a wall is drawn straight from
+    one curve to the other (bowed by its bulge, on the body's side of a lock towards the body), and curves that lie
+    apart on skin that curves between them, or either side of a corner of the body, have a chord through it between
+    them. Grown, the strands between the two are under the skin there.
+    A wall is judged as Check Through Head judges it (_wall_lines(), _stretches(): against `body`, a stretch more
+    than THROUGH_DEEP deep, past the root). Where it hangs and then runs under the skin, its two curves are lifted
+    off the skin together, the way the skin faces at the stretch's deepest point, by how deep that is and REST_WALL
+    of the clearance more, so the wall between them comes out by as much. The hair to either side along the curves
+    moves along, less by REST_SLOPE of how far it runs from the stretch (as a push bends hair), and each curve is
+    drawn to its length again from the first anchor that moved. That is done again while a wall is under the skin,
+    REST_WALL_ROUNDS times at most (a lifted curve is sampled anew, and a curve that hangs the way it is lifted
+    comes back when drawn to its length: the other one then carries the wall). No anchor is lifted further than
+    `reach` in all, the bound on how far hair stands off the skin for a wall: what would take more is left and
+    reported. A lift never takes a curve under the skin, through it, or nearer it than it stood where that is
+    nearer than it may lie; a curve it would is not lifted. An anchor attached to something or used by another
+    curve stays, and so does a curve from such an anchor on. A wall that goes into the body on its way up from its
+    root is Root Rise's (shape_tools.place_sheet): counted, not moved.
+    Adds to the report `info`: walls (between two curves taken), walls_mended (out of the body now), walls_left
+    (still under the skin past the root) with walls_deepest (how deep, world units), walls_lift (how far the
+    furthest anchor was moved for a wall) and walls_root (those that go in on their way up from the root)."""
+    from . import pick
+    mine = {c.id for c in cs}
+    if not any(sf.a in mine and sf.b in mine for sf in P.surfaces()):
+        return
+    at, enters = shape
+    m = root.matrix_world
+    inv, unit = m.inverted(), m.to_scale().x
+    depth = pick.head_depth(P, root, None if body is session.head_object(root) else body, THROUGH_RIM / unit)
+    if depth is None:
+        return
+    world = lambda v: m @ Vector(coords.to_blender(v))             # noqa: E731
+    touch, margin = REST_TOUCH * clearance, REST_WALL * clearance
+    users = P.anchor_curves()
+    alone = lambda a: a.att is None and len(users.get(a.id, ())) == 1   # noqa: E731
+    came, was, seen, changed, dead = {}, {}, set(), set(), set()    # how far each anchor was lifted, where it was; the walls found under the skin, and those given up
+    for turn in range(REST_WALL_ROUNDS + 1):
+        rows, tally, want, left, rooted = {}, {'walls': 0}, {}, {}, set()
+        for sf, _j, line in _wall_lines(root, P, mine, tally, rows):
+            found = _stretches(line, depth, unit)
+            if not found:
+                continue
+            pts = [world(x) for x in line]
+            run = [0.0]
+            for a, b in zip(pts, pts[1:]):
+                run.append(run[-1] + (b - a).length)
+            size, lift = [0.0] * len(pts), [Vector() for _ in pts]
+            for kind, a, b, d, x in found:
+                if kind != 'rest':
+                    rooted.add(sf.id)
+                    continue
+                left[sf.id] = max(left.get(sf.id, 0.0), d * unit)
+                s = at(world(x))
+                if s is None:
+                    continue
+                need = d * unit + margin
+                for k, r in enumerate(run):                         # (the hair either side of the stretch moves along)
+                    t = need - REST_SLOPE * max(a * unit - r, r - b * unit, 0.0)
+                    if t > size[k]:
+                        size[k], lift[k] = t, s[3] * t
+            if any(size):
+                for cid, mine_rows in zip((sf.a, sf.b), rows[sf.id]):
+                    want.setdefault(cid, []).append((sf.id, np.array([world(x) for x in mine_rows]), lift))
+        seen |= set(left)
+        info.update(walls=tally['walls'], walls_left=len(left), walls_deepest=max(left.values(), default=0.0),
+                    walls_root=len(rooted), walls_mended=len(seen - set(left)))
+        if not want or turn == REST_WALL_ROUNDS:
+            break
+        while True:                                                 # a wall's two curves are lifted together, or neither
+            plans, blocked = [], None
+            for c in cs:
+                asks = [ask for ask in want.get(c.id, ()) if ask[0] not in dead]
+                if not asks:
+                    continue
+                old = [world(a.pos) for a in c.anchors]
+                vec, by = [Vector() for _ in old], [None] * len(old)
+                for i in range(1, len(old)):
+                    for wall, mine_rows, lift in asks:              # (a curve between two such walls: the larger lift)
+                        v = _lift_at(old[i], mine_rows, lift)
+                        if v.length > vec[i].length:
+                            vec[i], by[i] = v, wall
+                    room = max(reach - came.get(c.anchors[i].id, 0.0), 0.0)
+                    if vec[i].length > room:
+                        vec[i] = vec[i] * (room / vec[i].length)
+                first = next((i for i, v in enumerate(vec) if v.length > 1e-7), None)
+                if first is None:
+                    continue
+                if not all(alone(a) for a in c.anchors[first:]):
+                    blocked = {wall for wall, _rows, _lift in asks}
+                    break
+                new = old[:first]
+                for i in range(first, len(old)):                    # as long as it was, each step the way it runs now
+                    step = old[i] + vec[i] - old[i - 1] - vec[i - 1]
+                    new.append(new[-1] + step * ((old[i] - old[i - 1]).length / step.length) if step.length > 1e-12
+                               else Vector(new[-1]))
+                for i in range(first, len(old)):
+                    s0, s1 = at(old[i]), at(new[i])
+                    if s1 is not None and (_under(s1) or s1[1] < touch and (s0 is None or s1[1] < s0[1] - 1e-6)) \
+                            or enters(old[i], new[i] - old[i]) is not None:
+                        blocked = {by[i]} if by[i] is not None else {wall for wall, _rows, _lift in asks}
+                        break
+                if blocked:
+                    break
+                plans.append((c, first, old, new))
+            if blocked is None:
+                break
+            dead |= blocked
+        if max(((b - a).length for _c, _first, old, new in plans for a, b in zip(old, new)), default=0.0) < REST_WALL_MOVED:
+            break                                                   # (nothing a wall would show: what was found stands)
+        moved = []
+        for c, first, old, new in plans:
+            for i in range(first, len(old)):
+                a, far = c.anchors[i], (new[i] - old[i]).length
+                if far > 1e-7:
+                    was.setdefault(a.id, (a, old[i]))
+                    came[a.id] = came.get(a.id, 0.0) + far
+                    a.pos.copy(V3(*coords.from_blender(*(inv @ new[i]))))
+                    moved.append(a)
+                    changed.add(c.id)
+        CU.markAnchorsDirty(P, moved)
+        P.rev += 1
+        CU.rebuild_dirty(P)
+    info['walls_lift'] = max(((world(a.pos) - x).length for a, x in was.values()), default=0.0)
+    info['moved'] += len(changed - set(shifted))                    # (a curve the rest left and a wall moved)
+    info['changed'] += [i for i in changed if i not in info['changed']]
 
 
 def rest_targets(P, sel):
@@ -1928,7 +2082,7 @@ REST_NEED = 'Select the curves to lay on the body, or the groups they are in (th
 
 
 class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
-    """Bring the selected curves, and the curves of the selected groups, to rest on the body where they run into it. Hair that only dips into it (a curled end that meets a shoulder) is pushed out and keeps its shape; hair that goes through a shoulder is laid on it and runs on along the skin, as long as it was. The curves are taken together as one lock, which piles up where it lies. A cut bust has no body under it: Make Collision Proxy gives it one to name in Body. Convert again afterwards"""
+    """Bring the selected curves, and the curves of the selected groups, to rest on the body where they run into it. Hair that only dips into it (a curled end that meets a shoulder) is pushed out and keeps its shape; hair that goes through a shoulder is laid on it and runs on along the skin, as long as it was. The curves are taken together as one lock, which piles up where it lies. A wall between two of them that still runs through the body has its two curves lifted off the skin until it is out, and the walls that can't be are reported. A cut bust has no body under it: Make Collision Proxy gives it one to name in Body. Convert again afterwards"""
     bl_idname = 'hairmesh.rest_on_body'
     bl_label = 'Rest On Body'
     bl_options = {'REGISTER', 'UNDO'}
@@ -1942,7 +2096,7 @@ class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
     step: FloatProperty(name='Anchor Step', default=REST_STEP, min=0.0, max=0.05, subtype='DISTANCE', unit='LENGTH',
                         description='From where a curve first meets the body it gets an anchor this often along its path, so it can follow the skin (0: only its own anchors move)')
     push: FloatProperty(name='Push Out', default=REST_PUSH, min=0.0, max=0.3, subtype='DISTANCE', unit='LENGTH',
-                        description='Hair that has to move no further than this to clear the body is pushed out of it and keeps its shape, the hair next to it bending along. Deeper hair is pushed this far and its end laid along the skin. Hair that meets the skin end-on is laid, not pushed (0: all of it is laid)')
+                        description='Hair that has to move no further than this to clear the body is pushed out of it and keeps its shape, the hair next to it bending along. Deeper hair is pushed this far and its end laid along the skin. Hair that meets the skin end-on is laid, not pushed (0: all of it is laid). Curves are lifted no further than this for a wall between them')
 
     @classmethod
     def poll(cls, context):
@@ -1974,8 +2128,15 @@ class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
             self.report({'WARNING'}, "Rest On Body needs a mesh to rest the hair on: name it in Body, or set the project's head")
             return {'CANCELLED'}
         info = rest_curves(root, P, cs, body, self.clearance, self.stack, self.step, self.push)
+        walls = ''
+        if info['walls_mended']:
+            walls += (f". {info['walls_mended']} wall{'s' if info['walls_mended'] != 1 else ''} between them brought out of it"
+                      f" (curves lifted up to {info['walls_lift'] * 1000:.1f} mm)")
+        if info['walls_left']:
+            walls += (f". {info['walls_left']} wall{'s' if info['walls_left'] != 1 else ''} between them still run{'s' if info['walls_left'] == 1 else ''}"
+                      f" through it, up to {info['walls_deepest'] * 1000:.1f} mm deep: see Check Through Head")
         if not info['moved'] and not info['added']:
-            self.report({'INFO'}, f'No selected curve runs into {body.name}')
+            self.report({'WARNING' if info['walls_left'] else 'INFO'}, f'No selected curve runs into {body.name}' + walls)
             return {'CANCELLED'}
         msg = f"{info['moved']} of {info['curves']} curve{'s' if info['curves'] != 1 else ''} brought to rest on {body.name}"
         if not info['moved']:
@@ -1984,6 +2145,7 @@ class HAIRMESH_OT_rest_on_body(bpy.types.Operator):
             msg += f" ({info['added']} anchor{'s' if info['added'] != 1 else ''} added)"
         if info['cut']:
             msg += f" ({info['cut']} ended where the skin held {'them' if info['cut'] != 1 else 'it'})"
+        msg += walls
         sel = sel.prune(P)
         return select.commit(context, root, P, sel=sel, report=self.report, msg=msg, touch=info['changed'])
 
@@ -1994,6 +2156,52 @@ THROUGH_STEP = 0.0005                                               # a line is 
 THROUGH_RIM = 0.002                                                 # skin this near the head's open edge has no inside (hair_shapes.RIM_DISTANCE)
 THROUGH_REACH = 0.03                                                # a line that has been this far from the skin has left the head: it hangs (ops_draw.RISE_REACH)
 THROUGH_SHARE = 0.5                                                 # and past this share of its length it is not on its way up from the root (freehand.RISE_LIMIT)
+
+
+def _stretches(line, depth, unit, deep=THROUGH_DEEP, skip=THROUGH_ROOT):
+    """the stretches of model-space `line` (a curve as sampled, a line along a wall; root first) that run through
+    the head, as Check Through Head counts them: (kind, from, to, deepest, where) each, in model units. depth:
+    pick.head_depth()'s answer; unit: world units to a model unit. kind 'through': the line goes in on its way up
+    from its root; 'rest': it hangs and then runs into the body (through_head())."""
+    from ..core import freehand
+    found = [s for s in freehand.underSkin(line, depth, THROUGH_STEP / unit, skip / unit) if s[2] * unit > deep]
+    if not found:
+        return []
+    run, hangs = 0.0, None                                          # how far along the line has left the head
+    for k in range(1, len(line)):
+        run += line[k].distanceTo(line[k - 1])
+        if hangs is None and depth.gap(line[k]) > THROUGH_REACH / unit and depth(line[k]) <= 0.0:
+            hangs = run
+    up = min(THROUGH_SHARE * run, run if hangs is None else hangs)
+    return [('through' if a <= up else 'rest', a, b, d, x) for a, b, d, x in found]
+
+
+def _wall_lines(root, P, mine, info=None, rows=None):
+    """the lines Check Through Head judges of every wall between two of the curves whose ids are `mine`: (wall,
+    which column, its points from the root row, model space) each. The wall's inner columns as the conversion makes
+    them (rows.buildRowTables, surfaces.surfaceData), or with one segment the line half way between its two
+    curves. info['walls'] counts the walls; rows[wall id]: the row tables' points along its two curves."""
+    from ..core import surfaces as SF
+    from .meshes import tables
+    walls = [sf for sf in P.surfaces() if sf.a in mine and sf.b in mine]
+    if not walls:
+        return
+    T = tables(root, P)
+    for sf in walls:
+        d = SF.surfaceData(P, sf, T)
+        if d is None or not d.pos:
+            continue
+        if info is not None:
+            info['walls'] += 1
+        if rows is not None:
+            rows[sf.id] = T.get(sf.a).rows, T.get(sf.b).rows
+        across = max(1, int(sf.p.get('segs') or 0)) + 1
+        count = len(d.pos) // across
+        col = lambda j: [d.pos[k * across + j] for k in range(count)]   # noqa: E731 (its first row is the root row: roots.root_rows)
+        if across == 2:
+            yield sf, 0, [a.clone().lerp(b, 0.5) for a, b in zip(col(0), col(1))]
+        for j in range(1, across - 1):
+            yield sf, j, col(j)
 
 
 def through_head(root, P, curves, head=None, deep=THROUGH_DEEP, skip=THROUGH_ROOT):
@@ -2014,10 +2222,10 @@ def through_head(root, P, curves, head=None, deep=THROUGH_DEEP, skip=THROUGH_ROO
     length, before the line has been further than THROUGH_REACH from the skin. That is as far as a longer Root
     Rise is looked for (ops_draw.RiseStroke), and such a stretch wants one (shape_tools.place_flow, place_sheet).
     'rest' holds the others, hair that hangs and then runs into the body (a tail drawn through a shoulder): no
-    rise mends those, they are for Rest On Body."""
-    from ..core import freehand, surfaces as SF
+    rise mends those, they are for Rest On Body, which takes the curves out of the body and then the walls between
+    them (1.2.117, _walls_out()), and reports the walls it could not. What 'rest' still holds once Rest On Body has
+    run on that body, Rest On Body does not mend when run again."""
     from . import pick
-    from .meshes import tables
     cs = [c for c in dict.fromkeys(curves) if edit._serviceOwner(c) is None and len(c.anchors) >= 2]
     info = {'curves': len(cs), 'walls': 0, 'through': [], 'rest': []}
     if not cs:
@@ -2031,46 +2239,22 @@ def through_head(root, P, curves, head=None, deep=THROUGH_DEEP, skip=THROUGH_ROO
     CU.rebuild_dirty(P)
 
     def judge(line, entry):
-        found = [s for s in freehand.underSkin(line, depth, THROUGH_STEP / unit, skip / unit) if s[2] * unit > deep]
-        if not found:
-            return
-        run, hangs = 0.0, None                                      # how far along the line has left the head
-        for k in range(1, len(line)):
-            run += line[k].distanceTo(line[k - 1])
-            if hangs is None and depth.gap(line[k]) > THROUGH_REACH / unit and depth(line[k]) <= 0.0:
-                hangs = run
-        up = min(THROUGH_SHARE * run, run if hangs is None else hangs)
-        for a, b, d, x in found:
-            stretch = {**entry, 'from': a * unit, 'to': b * unit, 'length': (b - a) * unit, 'deepest': d * unit,
-                       'where': tuple(world(x))}
-            info['through' if a <= up else 'rest'].append(stretch)
+        for kind, a, b, d, x in _stretches(line, depth, unit, deep, skip):
+            info[kind].append({**entry, 'from': a * unit, 'to': b * unit, 'length': (b - a) * unit, 'deepest': d * unit,
+                               'where': tuple(world(x))})
 
     mine = {c.id for c in cs}
     for c in cs:
         if c.dirty:
             CU.rebuildCurve(P, c)
         judge([x.p for x in c.samples], {'curve': c.id})
-    walls = [sf for sf in P.surfaces() if sf.a in mine and sf.b in mine]
-    if walls:
-        T = tables(root, P)
-        for sf in walls:
-            d = SF.surfaceData(P, sf, T)
-            if d is None or not d.pos:
-                continue
-            info['walls'] += 1
-            across = max(1, int(sf.p.get('segs') or 0)) + 1
-            rows = len(d.pos) // across
-            col = lambda j: [d.pos[k * across + j] for k in range(rows)]   # noqa: E731 (its first row is the root row: roots.root_rows)
-            entry = {'wall': sf.id, 'between': (sf.a, sf.b)}
-            if across == 2:
-                judge([a.clone().lerp(b, 0.5) for a, b in zip(col(0), col(1))], {**entry, 'line': 0})
-            for j in range(1, across - 1):
-                judge(col(j), {**entry, 'line': j})
+    for sf, j, line in _wall_lines(root, P, mine, info):
+        judge(line, {'wall': sf.id, 'between': (sf.a, sf.b), 'line': j})
     return info
 
 
 class HAIRMESH_OT_through_head(bpy.types.Operator):
-    """Check whether the selected curves, the curves of the selected groups, or with nothing selected every curve, and the walls between them, run through the head: a stroke rooted behind an ear can rise out through the ear, and the strands grown from it then lie on the ear. The curves found are selected. Give a stroke that lies on the head from its root a longer Root Rise; hair that hangs into a shoulder is for Rest On Body"""
+    """Check whether the selected curves, the curves of the selected groups, or with nothing selected every curve, and the walls between them, run through the head: a stroke rooted behind an ear can rise out through the ear, and the strands grown from it then lie on the ear. The curves found are selected. Give a stroke that lies on the head from its root a longer Root Rise; hair that hangs into a shoulder is for Rest On Body. A wall that Rest On Body reports as still through the body is not mended by running it again: its two curves lie either side of something thin, or too far apart"""
     bl_idname = 'hairmesh.through_head'
     bl_label = 'Check Through Head'
     bl_options = {'REGISTER', 'UNDO'}
@@ -2118,7 +2302,8 @@ class HAIRMESH_OT_through_head(bpy.types.Operator):
         msg = (f"Through the head: {some(count(found, 'curve'), 'curve')} and {some(count(found, 'wall'), 'wall')}, up to "
                f"{max(s['deepest'] for s in found) * 1000:.1f} mm deep, {sum(s['length'] for s in found) * 1000:.0f} mm in all. Selected")
         if info['rest']:
-            msg += f". Further down, {some(count(info['rest'], 'curve'), 'curve')} and {some(count(info['rest'], 'wall'), 'wall')} of them hang into it: Rest On Body"
+            msg += (f". Further down, {some(count(info['rest'], 'curve'), 'curve')} and {some(count(info['rest'], 'wall'), 'wall')} of them hang into it: "
+                    "Rest On Body brings them out, and reports the walls it can't")
         sel = Selection(items=ids)
         select.store(context.scene.hairmesh, sel)
         select.redraw(context)

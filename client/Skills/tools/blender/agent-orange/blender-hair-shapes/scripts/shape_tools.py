@@ -702,7 +702,20 @@ def rest(groups, body=None, *, clearance=0.005, stack=0.6, step=0.01, push=0.04)
     body=collision_proxy(), the bust continued to the floor. From where a curve first meets the body it gets an
     anchor every `step` (0: none added), so a curve drawn with few anchors can follow the skin. Roots, and hair
     that lies on the head from its root, stay. Convert the groups afterwards (again, if they were converted).
-    Returns a report: curves, moved, added (anchors), cut (curves the skin held, shortened), changed (ids)."""
+    Then the walls between the curves taken are brought out of `body` (1.2.117). Curves that each stand clear of
+    the skin can have the wall between them run through it: the wall is drawn straight from one curve to the other
+    (and bows by its bulge), so two curves that lie apart on skin that curves between them, or either side of a
+    corner of the body, have it between them. Where such a wall hangs and then runs under the skin, as
+    through_head(head=body) judges it, its two curves are lifted off the skin together, by how deep the wall is
+    and a fifth of the clearance, the hair either side along them bending along and each curve as long as it was.
+    No anchor is lifted further than `push` for it. A wall stays as it is when a lift would take one of its curves
+    into skin or nearer it than it may lie (two curves either side of an ear), or when `push` is not enough.
+    Returns a report: curves, moved, added (anchors), cut (curves the skin held, shortened), changed (ids), and
+    for the walls between the curves taken: walls (looked at), walls_mended (brought out), walls_left (still under
+    the skin) with walls_deepest (metres), walls_lift (how far the furthest anchor was moved for a wall, metres),
+    walls_root (walls that go into the body on their way up from the root: not moved, see place_sheet()).
+    walls_left 0 and walls_root 0: no wall between these curves runs through `body`. A wall that is left stays
+    left when rest() is run again."""
     if not clearance > 0. or not 0. <= stack <= 1. or step < 0. or push < 0.:
         raise ValueError("Use a positive clearance, a stack from 0 to 1, and a step and a push of 0 or more")
     _pkg, get = _mods()
@@ -745,7 +758,9 @@ def through_head(groups=None, head=None, *, deep=0.0003, root=0.002):
     way up from its root (the stretch begins in the first half of the line, before the line has been 3 cm from the
     skin): it wants a longer Root Rise, which place_flow() and place_sheet() give it. Rest On Body leaves hair that
     lies on the head from its root as it is. "rest": the others, hair that hangs and then runs into the body (a
-    tail drawn through a shoulder): no rise mends that, it is for rest(). A group is clear when both lists are
+    tail drawn through a shoulder): no rise mends that, it is for rest(), which takes the curves out of the body
+    and then the walls between them, and reports the walls it could not bring out (walls_left). Such a wall stays
+    in "rest" however often rest() is run: its two curves have to be changed. A group is clear when both lists are
     empty."""
     if deep < 0. or root < 0.:
         raise ValueError("Use a depth and a root length of 0 or more")
