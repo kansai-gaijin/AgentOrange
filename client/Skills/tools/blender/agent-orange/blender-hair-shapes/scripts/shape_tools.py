@@ -820,6 +820,11 @@ def through_head(groups=None, head=None, *, deep=0.0003, root=0.002):
     its curves). A stretch counts when it lies under the skin and at its deepest more than `deep` under it (hair
     lying on the skin is not through it); the first `root` of each line lies at the cap and is not judged. World
     units. head: a mesh to check against in place of the project's head.
+    Under the skin means got there through the skin, or under it from the root on, as report() counts strands
+    (1.2.126). On a mesh with an open edge (a bust cut off under the shoulders, an arm hole) a line that passes the
+    edge and hangs behind the faces there is beside the model and is not listed, however deep behind them it lies.
+    Hair that hangs under a bust's cut, where the body would be, is found only against a body under it: check
+    with head=collision_proxy() as well. A mesh with no open edge is judged as before.
     Returns {group name: {"curves": checked, "walls": checked, "through": [...], "rest": [...]}}. Each entry is
     one stretch: {"curve": id, "index": its place among the group's curves} or {"wall": id, "between": (curve id,
     curve id), "index": (their places), "line": which column}, with "from" and "to" along the line from its root,

@@ -455,11 +455,29 @@ def underSkin(pts, depth, step, start=0.0, end=math.inf):
     along the polyline, `where` its deepest point. depth(p) -> how far p lies under the skin, 0 on it and outside.
     The polyline is walked in steps of `step` at most, between `start` and `end` along it; a stretch begins and ends
     half way to the step outside it"""
-    out = []; cur = None; s = 0.0; last = 0.0
+    walk = walkLine(pts, step)
+    return stretchesOf(walk, [depth(p) if start <= at <= end else 0.0 for p, at in walk], start)
 
-    def visit(p, at):
-        nonlocal cur, last
-        d = depth(p) if start <= at <= end else 0.0
+
+def walkLine(pts, step):
+    """the points underSkin() looks at on the polyline `pts`: [(point, how far along it)], its first point and each
+    of its corners among them, no two more than `step` apart"""
+    if not pts:
+        return []
+    out = [(pts[0], 0.0)]; s = 0.0
+    for a, b in zip(pts, pts[1:]):
+        size = a.distanceTo(b)
+        n = max(1, int(math.ceil(size / step - 1e-9))) if step > 0 else 1
+        for k in range(1, n + 1):
+            out.append((b if k == n else a.clone().lerp(b, k / n), s + size * k / n))
+        s += size
+    return out
+
+
+def stretchesOf(walk, depths, start=0.0):
+    """underSkin()'s stretches of a walk (walkLine()) from how deep each of its points lies (0 not under the skin)"""
+    out = []; cur = None; last = 0.0
+    for (p, at), d in zip(walk, depths):
         if d > 0:
             if cur is None:
                 cur = [(last + at) / 2 if last >= start else at, at, d, p]; out.append(cur)
@@ -470,15 +488,6 @@ def underSkin(pts, depth, step, start=0.0, end=math.inf):
         elif cur is not None:
             cur[1] = (cur[1] + at) / 2; cur = None
         last = at
-    if not pts:
-        return out
-    visit(pts[0], 0.0)
-    for a, b in zip(pts, pts[1:]):
-        size = a.distanceTo(b)
-        n = max(1, int(math.ceil(size / step - 1e-9))) if step > 0 else 1
-        for k in range(1, n + 1):
-            visit(b if k == n else a.clone().lerp(b, k / n), s + size * k / n)
-        s += size
     return out
 
 

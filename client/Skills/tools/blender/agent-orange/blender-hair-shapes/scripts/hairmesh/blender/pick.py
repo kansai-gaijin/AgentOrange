@@ -636,6 +636,40 @@ def rim_test(faces, points):
     return near
 
 
+def came_in(tree, points, near, under, over, by_edge):
+    """The rule by which a line is under the skin of a mesh that has an open edge (1.2.122; one place for it from
+    1.2.126: hair_shapes.report() through _strand_depth(), Check Through Head and Rest On Body's walls through
+    head_depth().along(), and Keep Out Of Head's went_in(), which has the same rule in nodes). `points`: the line from
+    its root, in the space of BVH `tree`; `near`: tree.find_nearest() of each point. Returns (got in, height): for
+    each point whether the line has come in through the skin by then, and how far it lies over its nearest face
+    along that face's normal (negative behind it).
+    A point further behind its nearest face than `under` is deep. Each straight step from one point to the next is
+    looked at for the last face it goes through: through a face's front the line comes in, through its back it goes
+    out. A point is in when the line has come in more often than it has gone out, or came in through the last face
+    it met (it may have got behind the faces round an open edge before, and gone out through the skin). A deep root
+    counts as having come in, unless by_edge(its nearest point of the mesh). The step to the first deep point after
+    one that is not deep is taken from `over` over that point's nearest face when it lies lower, so a point in the
+    skin still has the skin to go through. A line that passes an open edge and hangs behind the faces there went
+    through no face: it is beside the mesh, wherever its nearest point of the mesh lies. One ray a step, and only
+    where a face is near enough for the step to meet it."""
+    height = [(p - at[0]).dot(at[1]) for p, at in zip(points, near)]
+    root = height[0] < -under and not by_edge(near[0][0])
+    tally = latest = int(root)
+    got = [root]
+    for i in range(1, len(points)):
+        start = points[i - 1]
+        if height[i] < -under and height[i - 1] >= -under:
+            start = start + near[i - 1][1] * max(0.0, over - height[i - 1])
+        back = start - points[i]
+        if near[i][3] <= back.length:                               # (else no face is near enough for the step to meet)
+            _co, normal, _index, _far = tree.ray_cast(points[i], back, back.length)
+            if normal is not None:
+                latest = 1 if normal.dot(back) > 0.0 else -1
+                tally += latest
+        got.append(tally > 0 or latest > 0)
+    return got, height
+
+
 def head_rim(P):
     """Start and end positions of open edges in model space. Cache with the head triangulation."""
     from ..core import edit
@@ -1181,7 +1215,10 @@ def head_depth(P, root=None, head=None, rim=0.0):
     `head`, given with `root`), 0.0 on it and outside; None without a head (1.2.114). Under the skin as Keep Out Of
     Head takes it: behind the nearest face and mostly behind it (hair beside a bust's cut edge is beside its nearest
     skin, not under it), and not where that face lies within `rim` of an open edge. At an edge one face can't say
-    which side p is on: behind every face that near, or not behind. depth.gap(p) -> how far p is from the skin."""
+    which side p is on: behind every face that near, or not behind. depth.gap(p) -> how far p is from the skin.
+    depth.came_in(points, under, over) -> for a line from its root, at each point whether the line got under the
+    skin there through the skin (came_in(); on a mesh with no open edge always): a point depth() finds under the
+    skin that the line reached round an open edge is beside the model, not in it (1.2.126)."""
     import bpy
     from mathutils.bvhtree import BVHTree
     from ..core import edit
@@ -1232,7 +1269,18 @@ def head_depth(P, root=None, head=None, rim=0.0):
 
     def gap(p):
         return tree.find_nearest(query(p))[3] or 0.0
+
+    def got_in(points, under, over):
+        """for each of the model-space `points` of a line from its root, whether the line got under the skin there
+        through the skin, or is under it from its root on (came_in(), 1.2.126): True for every point on a mesh with
+        no open edge, where each point is judged by itself as before. `under` and `over` in model units"""
+        if near is None:
+            return [True] * len(points)
+        xs = [query(p) for p in points]
+        by_edge = (lambda c: near(c, rim)) if rim > 0.0 else (lambda c: False)
+        return came_in(tree, xs, [tree.find_nearest(x) for x in xs], under, over, by_edge)[0]
     depth.gap = gap
+    depth.came_in = got_in
     return depth
 
 

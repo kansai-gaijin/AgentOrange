@@ -2301,6 +2301,55 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
   - What doesn't count: the first 2 mm of a line (`root=`), where the root lies at the cap; and
     a stretch that is nowhere more than 0.3 mm under the skin (`deep=`), which is hair lying on
     the skin. `deep=0` lists every stretch under the skin.
+  - **Hair that passes an open edge is beside the head, not in it** (1.2.126). Under the skin
+    means that the line got there through the skin, or is under it from its root on. This is the
+    rule `report` counts strands by (section 2, "Hair that passes an open edge"), and it is the
+    same code. On a mesh with an open edge (a bust cut off under the shoulders, an arm hole), a
+    line that passes the edge and hangs behind the faces there is not listed. That holds however
+    deep behind them it lies, and wherever its nearest point of the mesh is: on the edge or
+    centimetres in from it.
+    - Up to 1.2.125 each point was judged by itself. A point behind its nearest face counted
+      when that face's nearest point lay more than 2 mm in from the open edge. Where a shoulder
+      flares out towards the cut, hair hanging under the cut has its nearest point further in
+      than that.
+    - A mesh with no open edge is judged as before.
+    - Still listed as before: a curve through a shoulder's skin, a lock end that dips into it, a
+      wall line that crosses skin between two clear curves, and a root under the skin (`through`).
+    - A line that goes in through the skin and runs on down past the cut has not come out. It
+      is listed from where it went in to its end, however far below the cut that is. The rule
+      does not know where the body under the cut would end.
+    - **So against a cut bust the list is not the whole story.** Hair that only hangs under the
+      cut, where the arm and chest would be, is not listed against the head. Check against the
+      body under it too: `S.through_head(groups, head=proxy)` (see "A cut bust needs a body under
+      it" in section 3).
+    - Observed on one hair15 pigtail lock: a closed lock of 14 curves beside a shoulder, its
+      last centimetres below the cut. It was rebuilt in background Blender from saved anchors,
+      with the head and the body stand-in rebuilt from saved meshes. This was not run in the
+      scene.
+      - After a rest on the stand-in, 1.2.125 listed one wall against the head: 41.7 mm deep
+        over 1.9 mm. No line of the lock is under any skin of the head there. 1.2.126 lists
+        nothing, and nothing against the stand-in.
+      - As made, the lock ends in the stand-in. Against the head, 1.2.125 listed 28 stretches
+        and 1.2.126 lists none. No line crosses a face of the head. Their ends lie up to 45 mm
+        behind faces under the cut, with nearest points up to 32 mm in from the open edge.
+      - Against the stand-in, 1.2.125 and 1.2.126 list the same 28 stretches, line for line.
+    - Tested on made-up meshes (`tests/through.py`, with the meshes of `tests/inside.py`):
+      - The mesh is a bell that flares out to an open edge at its bottom. A closed lock of
+        curves hangs beside it and ends below the edge. The wall between two of its curves runs
+        15 mm behind the faces at the edge, with its nearest points 0, 3 and 8 mm in from the
+        edge.
+      - Nothing is listed, also with `deep=0`. 1.2.125 listed the wall at 3 and 8 mm.
+      - The same lock moved in through the wall above the edge: one wall listed, 15 mm deep, and
+        `report` counts a strand along it.
+      - A root 3 mm under the wall gives `through`. A curve in through the wall and on down past
+        the edge is listed to its end.
+    - Cost: 98 curves in 7 closed locks, each with its walls.
+      - Against a closed ball of 8,192 faces: 3.4 s, as on 1.2.125, with the same 196 stretches.
+      - Against hair15's head (23,860 triangles, 604 open edges): 4.0 to 4.2 s, where 1.2.125
+        took 3.4 to 3.8 s. 1.2.125 listed 297 stretches there and 1.2.126 lists 110.
+      - Rays are cast only for a line with a point deeper than `deep` behind its nearest face,
+        and only on a mesh that has an open edge.
+    - Rest On Body does not judge by this rule in 1.2.126.
   - `head=` checks against another mesh, such as a collision proxy. The default is the project's
     head. The menu entry checks the selected curves and groups, or every curve when nothing is
     selected, and selects the curves it finds.

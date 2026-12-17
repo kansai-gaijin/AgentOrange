@@ -15,6 +15,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import shape_tools as shapes
 
 CENTRE = Vector((0., 0., 1.5))
@@ -255,6 +256,87 @@ def test_draw(head, cap, ref):
     hm.draw_clear_head = True
 
 
+def from_edge(edges, c):
+    """how far mesh point c lies from the nearest of the open `edges`"""
+    out = math.inf
+    for a, b in edges:
+        t = max(0., min(1., (c - a).dot(b - a) / max((b - a).length_squared, 1e-18)))
+        out = min(out, (c - a - (b - a) * t).length)
+    return out
+
+
+def bell_lock(name, lines):
+    """a closed lock of these curves, two segments across each wall and no bulge"""
+    with shapes.batch():
+        gid = shapes.group(name)
+        ids = [shapes.curve(gid, line) for line in lines]
+        shapes.walls(ids, closed=True, segs=2, bulge=0.)
+    return ids
+
+
+def test_open_edge():
+    """Check Through Head on a mesh with an open edge (1.2.126): tests/inside.py's bell, whose wall flares out at 45
+    degrees to an open edge, as a shoulder does to where a bust is cut off. A line under the skin counts when it got
+    there through the skin, or is under it from its root on, as report() counts strands (1.2.122). A lock hangs
+    beside the bell: its middle line comes down outside and turns in under the open edge, where it lies 15 mm behind
+    the wall's faces with its nearest point of the mesh on the edge, 3 mm or 8 mm in from it. Two curves hang 11 cm
+    to either side of it and a third further out; with no bulge the wall between the first two is that middle line."""
+    import hair_shapes as hs
+    from inside import ACROSS, SIDE, bell, hanging, lock_lines, measured, strand, wall
+    from rest import open_edges
+    body = bell("Bell")
+    edges = open_edges(body)
+
+    def found(name, deep=.0003):
+        got = shapes.through_head([name], head=body, deep=deep)[name]
+        return [(kind, s.get("index"), s) for kind in ("through", "rest") for s in got[kind]]
+
+    def inside(name, line):
+        raw = strand(name, line)
+        return hs.report([raw], body)[raw.name]["inside"]
+
+    for up in (0., .003, .008):
+        mid = hanging(up)
+        h, _d, c = measured(body, mid[-1])
+        assert abs(h + .015) < 1e-6 and abs(from_edge(edges, c) - up) < 1e-5, (up, h, c)
+        # Up to 1.2.125 a point was judged by itself: behind its nearest face more than 0.3 mm and that face's
+        # nearest point more than 2 mm from the open edge counted. That listed the wall at 3 and 8 mm.
+        alone = [p for p in mid if measured(body, p)[0] < -.0003 and from_edge(edges, measured(body, p)[2]) > .002]
+        assert bool(alone) == (up > .002), up
+        name = f"Bell beside {up}"
+        bell_lock(name, lock_lines(mid))
+        assert all(measured(body, p)[0] > .005 for p in mid[:1] + lock_lines(mid)[0] + lock_lines(mid)[1])
+        assert found(name) == [] and found(name, 0.) == [], (up, found(name, 0.))
+        assert inside(name, mid) == 0                               # (report() on a strand along that line: the same rule)
+        # Moved in through the wall above the edge, 1 cm up and 1 cm in: listed, as before.
+        moved = [[p - SIDE * .01 + Vector((0., 0., .01)) for p in line] for line in lock_lines(mid)]
+        bell_lock(name + " in", moved)
+        got = found(name + " in")
+        assert [(kind, index) for kind, index, _s in got] == [("rest", (0, 1))], got
+        assert abs(got[0][2]["deepest"] - .015) < 2e-4, got
+        assert inside(name + " in", [p - SIDE * .01 + Vector((0., 0., .01)) for p in mid]) == 1
+    # A root 3 mm under the wall, along it for 3 cm and then straight out: in from its root, "through" as before.
+    rooted = [wall(.10 - .005 * k, -.003) for k in range(7)]
+    rooted += [rooted[-1] + SIDE * .005 * k for k in range(1, 6)]
+    bell_lock("Bell rooted", [rooted, [p + ACROSS * .01 for p in rooted], [p + ACROSS * .02 for p in rooted]])
+    got = [g for g in found("Bell rooted") if g[1] == 0]
+    assert [(kind, index) for kind, index, _s in got] == [("through", 0)] and .0025 < got[0][2]["deepest"] < .0035, got
+    # In through the wall above the edge and on down past the cut: it has not come out. Its stretch runs from where
+    # it goes in down into the hollow, as far as the points there lie behind their nearest face (further down they
+    # are off to the side of it), and report() counts the strand.
+    down = [wall(.06, .031) + Vector((0., 0., .01 * (5 - k))) for k in range(5)]
+    down += [wall(.06, .031).lerp(wall(.06, -.019), k / 10) for k in range(1, 11)]
+    down += [down[-1] - Vector((0., 0., .005 * k)) for k in range(1, 30)]
+    with shapes.batch():
+        shapes.curve(shapes.group("Bell down past the cut"), down)
+    got = found("Bell down past the cut")
+    assert [(kind, index) for kind, index, _s in got] == [("rest", 0)], got
+    s = got[0][2]
+    assert .075 < s["from"] < .085 and s["to"] > .17 and s["deepest"] > .07 and s["where"][2] < .1, s   # (the edge is at .1)
+    assert inside("Bell down past the cut", down) == 1
+    return body
+
+
 def test_operator(ids):
     """Check Through Head on the Hair Shapes selection, as the menu runs it: the curves found are selected."""
     get = shapes._mods()[1]
@@ -289,4 +371,5 @@ if __name__ == "__main__":
     test_strokes(head, cap, ref)
     test_sheet(head, cap, ref)
     test_draw(head, cap, ref)
+    test_open_edge()
     print("Through checks passed")

@@ -85,6 +85,28 @@ def below(inward, down):
     return EDGE - SIDE * inward - Vector((0., 0., down))
 
 
+ACROSS = Vector((-SIDE.y, SIDE.x, 0.))                                       # level, along that side of the bell
+
+
+def hanging(up, deep=.015, step=.005):
+    """the middle line of a lock that hangs beside the bell, root first, a point every `step` at most: from 8 cm out
+    and 12 cm over its open edge down to 3 cm outside the edge and 5 mm under it, then in under the edge to the point
+    whose nearest point of the wall lies `up` in from the edge and `deep` behind the wall (tests/through.py and
+    tests/rest.py: Check Through Head and Rest On Body past an open edge, 1.2.126 and 1.2.127)"""
+    corners = [EDGE + SIDE * .08 + Vector((0., 0., .12)), EDGE + SIDE * .03 - Vector((0., 0., .005)), wall(up, -deep)]
+    out = [corners[0]]
+    for a, b in zip(corners, corners[1:]):
+        count = max(1, math.ceil((b - a).length / step))
+        out += [a.lerp(b, k / count) for k in range(1, count + 1)]
+    return out
+
+
+def lock_lines(middle, width=.11, out=.04):
+    """three curves of a closed lock round its middle line: two `width` to either side of it along the bell's side
+    (with no bulge the wall between them, half way, is that middle line) and one `out` further out from the bell"""
+    return [[p + ACROSS * width for p in middle], [p - ACROSS * width for p in middle], [p + SIDE * out for p in middle]]
+
+
 def strand(name, line, head=None):
     """a hair object of one strand; with `head`, under a Keep Out Of Head modifier"""
     data = bpy.data.hair_curves.new(name)

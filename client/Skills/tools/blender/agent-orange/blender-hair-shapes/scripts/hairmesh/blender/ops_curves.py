@@ -2726,6 +2726,8 @@ THROUGH_DEEP = 0.0003                                               # hair no de
 THROUGH_ROOT = 0.002                                                # this much of a line from its root lies at the cap: not judged
 THROUGH_STEP = 0.0005                                               # a line is walked in steps of this
 THROUGH_RIM = 0.002                                                 # skin this near the head's open edge has no inside (hair_shapes.RIM_DISTANCE)
+THROUGH_ON = 1e-6                                                   # a point no further behind a face than this lies on it: the line has not gone in yet (pick.came_in())
+THROUGH_OVER = 0.0001                                               # and is taken to stand this far over it when the line goes under next (hair_shapes.OVER_SKIN)
 THROUGH_REACH = 0.03                                                # a line that has been this far from the skin has left the head: it hangs (ops_draw.RISE_REACH)
 THROUGH_SHARE = 0.5                                                 # and past this share of its length it is not on its way up from the root (freehand.RISE_LIMIT)
 
@@ -2734,15 +2736,30 @@ def _stretches(line, depth, unit, deep=THROUGH_DEEP, skip=THROUGH_ROOT):
     """the stretches of model-space `line` (a curve as sampled, a line along a wall; root first) that run through
     the head, as Check Through Head counts them: (kind, from, to, deepest, where) each, in model units. depth:
     pick.head_depth()'s answer; unit: world units to a model unit. kind 'through': the line goes in on its way up
-    from its root; 'rest': it hangs and then runs into the body (through_head())."""
+    from its root; 'rest': it hangs and then runs into the body (through_head()).
+    A point under the skin counts when the line got there through the skin, or is under it from its root on: the
+    rule report() counts strands by (pick.came_in(), 1.2.126). On a mesh with an open edge (a bust's cut, an arm
+    hole) a line that passes the edge and hangs behind the faces there went through no skin, however deep behind
+    them it lies and wherever its nearest point of the mesh is. Up to 1.2.125 each point was judged by itself, and
+    one whose nearest point of the mesh lay further in from the edge than THROUGH_RIM counted. A mesh with no open
+    edge is judged as before. The line is walked in THROUGH_STEP steps, root first, the root's own stretch
+    (`skip`) among them, so a skin it goes in through there is counted."""
     from ..core import freehand
-    found = [s for s in freehand.underSkin(line, depth, THROUGH_STEP / unit, skip / unit) if s[2] * unit > deep]
+    walk = freehand.walkLine(line, THROUGH_STEP / unit)
+    start = skip / unit
+    depths = [depth(p) if start <= at else 0.0 for p, at in walk]
+    if not any(d * unit > deep for d in depths):
+        return []
+    got = depth.came_in([p for p, _at in walk], THROUGH_ON / unit, THROUGH_OVER / unit)
+    depths = [d if g else 0.0 for d, g in zip(depths, got)]
+    found = [s for s in freehand.stretchesOf(walk, depths, start) if s[2] * unit > deep]
     if not found:
         return []
+    at = {id(p): g for (p, _at), g in zip(walk, got)}               # (each corner of the line is a point of the walk)
     run, hangs = 0.0, None                                          # how far along the line has left the head
     for k in range(1, len(line)):
         run += line[k].distanceTo(line[k - 1])
-        if hangs is None and depth.gap(line[k]) > THROUGH_REACH / unit and depth(line[k]) <= 0.0:
+        if hangs is None and depth.gap(line[k]) > THROUGH_REACH / unit and (depth(line[k]) <= 0.0 or not at[id(line[k])]):
             hangs = run
     up = min(THROUGH_SHARE * run, run if hangs is None else hangs)
     return [('through' if a <= up else 'rest', a, b, d, x) for a, b, d, x in found]
@@ -2785,6 +2802,9 @@ def through_head(root, P, curves, head=None, deep=THROUGH_DEEP, skip=THROUGH_ROO
     conversion makes them (rows.buildRowTables, surfaces.surfaceData), or with one segment the line half way
     between its two curves. A stretch of it counts when it lies under the head's skin (pick.head_depth, as Keep Out
     Of Head takes it) and at its deepest more than `deep` under it: hair that lies on the skin is not through it.
+    And the line must have got under the skin through the skin, or be under it from its root on (_stretches(),
+    1.2.126): on a mesh with an open edge (a bust's cut, an arm hole) a line that passes the edge and hangs behind
+    the faces there is beside the model, not in it, as report() counts strands.
     The first `skip` of a line from its root is not judged, the root lies at the cap. Distances in world units.
     `head`: a mesh object to check against in place of the project's own head (a body, a collision proxy).
     Returns {'curves': checked, 'walls': checked, 'through': [...], 'rest': [...]}, each entry a stretch:

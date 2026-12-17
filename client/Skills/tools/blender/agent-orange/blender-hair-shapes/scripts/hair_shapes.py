@@ -4270,7 +4270,8 @@ def _strand_depth(tree, rim, points, near=None):
     edge; `near`: what tree.find_nearest gave for each point after the root, when the caller has it.
     A point further behind its nearest face than UNDER_SKIN is deep. On a mesh with no open edge every deep point
     after the root counts, as before 1.2.122: there is nothing to go round. On a mesh with an open edge a deep point
-    counts when the strand got there through the skin, by Keep Out Of Head's rule (keep_out_group, went_in). Each
+    counts when the strand got there through the skin, by Keep Out Of Head's rule (keep_out_group, went_in), which
+    Check Through Head and Rest On Body follow too: the rule is pick.came_in() from 1.2.126. Each
     straight step from one point to the next is looked at for the last face it goes through: through a face's front
     the strand comes in, through its back it goes out. A deep point is under the skin when the strand has come in
     more often than it has gone out, or came in through the last face it met. A deep root that is not by an open edge
@@ -4286,23 +4287,9 @@ def _strand_depth(tree, rim, points, near=None):
     if rim is None:
         return max((0.0, *(-h for h in ((p - at[0]).dot(at[1]) for p, at in zip(points[1:], near)) if h < -UNDER_SKIN)))
     near = [tree.find_nearest(points[0]), *near]
-    height = [(p - at[0]).dot(at[1]) for p, at in zip(points, near)]
-    came_in = height[0] < -UNDER_SKIN and not rim(near[0][0], RIM_DISTANCE)
-    deepest, tally, latest = 0.0, int(came_in), int(came_in)
-    for i in range(1, len(points)):
-        deep = height[i] < -UNDER_SKIN
-        start = points[i - 1]
-        if deep and height[i - 1] >= -UNDER_SKIN:
-            start = start + near[i - 1][1] * max(0.0, OVER_SKIN - height[i - 1])
-        back = start - points[i]
-        if near[i][3] <= back.length:                               # (else no face is near enough for the step to meet)
-            _co, normal, _index, _far = tree.ray_cast(points[i], back, back.length)
-            if normal is not None:
-                latest = 1 if normal.dot(back) > 0.0 else -1
-                tally += latest
-        if deep and (tally > 0 or latest > 0) and -height[i] > deepest and not rim(near[i][0], RIM_DISTANCE):
-            deepest = -height[i]
-    return deepest
+    got, height = _pick().came_in(tree, points, near, UNDER_SKIN, OVER_SKIN, lambda c: rim(c, RIM_DISTANCE))
+    return max((0.0, *(-h for h, g, at in zip(height[1:], got[1:], near[1:])
+                       if h < -UNDER_SKIN and g and not rim(at[0], RIM_DISTANCE))))
 
 
 def _root_index(collection, dg):
