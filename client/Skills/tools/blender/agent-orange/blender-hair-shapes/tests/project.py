@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run with blender -b --factory-startup --python-exit-code 1 -P tests/project.py.
 
-One project for the whole head (1.2.129). The Hair tab's Project and Head are the Hair Shapes project's: New Project
-and Set Head fill them, and the Head field sets the project's head. Braid, Cards to Hair and hs.lock() put their
-sections under the project's collection, where the Hair Shapes tools must leave them alone: their outliner, their
-collection tree (sync_collections) and a save and reload. The hair of every section still grows after the reload."""
+One project for the whole head (1.2.129), and the Hair tab's section tools by the section's kind (1.2.130).
+
+The Hair tab's Project and Head are the Hair Shapes project's: New Project and Set Head fill them, and the Head field
+sets the project's head. Braid, Cards to Hair and hs.lock() put their sections under the project's collection,
+where the Hair Shapes tools must leave them alone: their outliner, their collection tree (sync_collections) and a
+save and reload. The hair of every section still grows after the reload.
+
+A drawn section (a Hair Shapes group) is the project's: Delete Section takes it out of the project, so it does not
+come back after a reload; Stack, Tubes and Hide leave it as it is; Convert Section refuses it."""
 import importlib
 import math
 import os
@@ -158,7 +163,83 @@ def build():
     assert "Bangs" in names and not names & {"Braid", "Cards Card", hs.SHAPES, "Hair Braid"}, names
     assert {it.name for it in P.items.values() if it.type == "group"} == {"Bangs", "Side"}
     assert strands("Hair Braid") > 0 and strands("Hair Cards Card") > 0 and strands("Hair Bangs") > 0
+    section_tools(root)
     return gid, braid_objects
+
+
+def refused(op, why, **kw):
+    """the operator cancels, saying why (in background an error report raises)"""
+    try:
+        r = op(**kw)
+    except RuntimeError as e:
+        assert why in str(e), e
+        return
+    raise AssertionError(f"{op} did not refuse: {r}")
+
+
+def coords(ob):
+    return [tuple(round(c, 7) for c in v.co) for v in ob.data.vertices]
+
+
+def curve_points(coll):
+    return {o.name: [tuple(p.co) for sp in o.data.splines for p in sp.points]
+            for o in bpy.data.collections[coll].all_objects if o.type == "CURVE"}
+
+
+def section_tools(root):
+    """1.2.130: Stack, Hide, Tubes, Convert Section and Delete Section on a project with both kinds of section."""
+    sc = bpy.context.scene
+    text = bpy.data.texts[root["hairmesh_text"]]
+    saved = text.as_string()
+    bangs = {o.name: coords(o) for o in bpy.data.collections["Bangs"].all_objects if o.type == "MESH"}
+    assert len(bangs) == 2, bangs                                   # its live walls and its converted mesh
+    looks = {o.name: o.display_type for o in bpy.data.collections["Bangs"].all_objects}
+    # a lock section lying in the bangs' walls, after them in the Outliner: Stack lifts it over them
+    over = hs.lock("Over", [at(HEAD + .004, math.radians(60 - 5 * k), .05) for k in range(9)], radii=.004,
+                   collection="Over")
+    coll = bpy.data.collections["Over"]
+    sc.collection.children.unlink(coll)
+    project_collection().children.link(coll)
+    before = [tuple(p.co) for p in over.data.splines[0].points]
+    braid = curve_points("Braid")
+    assert bpy.ops.hair_shapes.stack() == {"FINISHED"}
+    assert [tuple(p.co) for p in over.data.splines[0].points] != before, "Over was not lifted over the bangs"
+    assert {o.name: coords(o) for o in bpy.data.collections["Bangs"].all_objects if o.type == "MESH"} == bangs
+    assert text.as_string() == saved                                # the project's saved data is untouched
+    assert curve_points("Braid") == braid                           # nothing under it
+    # Hide: the lock sections, never the project's collection (the tool's curves would go too) or a drawn one
+    assert bpy.ops.hair_shapes.hide_shapes() == {"FINISHED"}
+    top = bpy.context.view_layer.layer_collection.children[project_collection().name]
+    assert not top.hide_viewport and top.children["Braid"].hide_viewport and top.children["Over"].hide_viewport
+    assert not top.children["Bangs"].hide_viewport and not top.children["Side"].hide_viewport
+    # Tubes: on the lock sections; a drawn section's meshes are drawn as they were
+    assert bpy.ops.hair_shapes.tubes(on=True) == {"FINISHED"}
+    assert over.modifiers.get("Lock Tube") is not None and not top.children["Over"].hide_viewport
+    assert {o.name: o.display_type for o in bpy.data.collections["Bangs"].all_objects} == looks
+    assert bpy.ops.hair_shapes.tubes(on=False) == {"FINISHED"}
+    # Convert Section: the section asked for, not the Outliner's active collection; never a drawn one
+    bpy.context.view_layer.active_layer_collection = top.children["Braid"]
+    refused(bpy.ops.hair_shapes.convert, "drawn with Hair Shapes", section="Bangs")
+    refused(bpy.ops.hair_shapes.convert, "a whole Hair Shapes project", section=project_collection().name)
+    assert bpy.ops.hair_shapes.convert(section="Over", guides=3, children=2, strays=False) == {"FINISHED"}
+    assert strands("Hair Over") > 0 and bpy.data.objects.get("Hair Braid") is not None
+    assert text.as_string() == saved
+    # Delete Section on a drawn section: the group leaves the project with its meshes and hair
+    activate(root)
+    drawn("Fringe", 2.4)
+    assert strands("Hair Fringe") > 0
+    assert bpy.ops.hair_shapes.delete_section(section="Fringe") == {"FINISHED"}
+    gone()
+
+
+def gone():
+    """the drawn section Fringe is gone, with its group, collection, meshes and hair"""
+    root = bpy.data.objects["Hair Shapes hair"]
+    P = session.get_project(root)
+    assert "Fringe" not in {it.name for it in P.items.values() if it.type == "group"}
+    assert bpy.data.collections.get("Fringe") is None and bpy.data.objects.get("Hair Fringe") is None
+    left = [o.name for o in bpy.data.objects if o.get("hairmesh_group") == "Fringe" or o.name.startswith("Fringe")]
+    assert not left, left
 
 
 def after_reload(braid_objects):
@@ -172,9 +253,11 @@ def after_reload(braid_objects):
     for name in ("Hair Braid", "Hair Cards Card", "Hair Bangs"):
         assert strands(name) > 0, name
     # a Hair Shapes edit after the reload: the braid stays, and its hair still grows
+    gone()
     activate(root)
     drawn("Back", math.pi)
     assert braid.name in project_collection().children and strands("Hair Braid") > 0 and strands("Hair Back") > 0
+    gone()                                                          # a change to the project does not bring it back
     # the Head field still sets the project's head both ways after a reload
     other = bpy.data.objects["Other head"]
     sc.hs_surface = other

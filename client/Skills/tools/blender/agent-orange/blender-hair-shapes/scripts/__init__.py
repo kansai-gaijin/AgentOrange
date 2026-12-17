@@ -191,6 +191,18 @@ def _project_label(context):
     return f"{hs.SHAPES} (lock sections)" if loose is not None else "No project"
 
 
+def _drawn(coll):
+    """A drawn section: a Hair Shapes group's collection (tagged by the shape tools). The project builds what is in it
+    from its curves and walls, so the Hair tab's section tools leave it to the Hair Shapes tools."""
+    return coll is not None and coll.get("hairmesh_id") is not None
+
+
+def _lock_sections(shapes):
+    """(the lock sections under the shapes collection, the drawn ones), each in the Outliner's order."""
+    kids = list(shapes.children) if shapes is not None else []
+    return [c for c in kids if not _drawn(c)], [c for c in kids if _drawn(c)]
+
+
 class HS_OT_use_project(bpy.types.Operator):
     """Work on this project in the Hair tab: its collection holds the sections (braids, buns and cards go in it) and
     its head becomes the Head. The Hair Shapes tool works on it too"""
@@ -273,9 +285,20 @@ class HS_OT_tubes(bpy.types.Operator):
         if coll is None:
             self.report({"ERROR"}, "No shapes collection")
             return {"CANCELLED"}
-        for c in [coll, *coll.children_recursive]:
+        if _project_root(coll) is None:
+            for c in [coll, *coll.children_recursive]:
+                hs.preview(c.name, on=self.on)
+            _shapes_visible(context, coll, True)  # either way the person wants to see the shapes
+            return {"FINISHED"}
+        # a Hair Shapes project: its lock sections only (a drawn section's walls and meshes are the project's)
+        locks, drawn = _lock_sections(coll)
+        for c in locks:
             hs.preview(c.name, on=self.on)
-        _shapes_visible(context, coll, True)  # either way the person wants to see the shapes
+            _shapes_visible(context, c, True)
+        _shapes_visible(context, coll, True)
+        self.report({"INFO"}, f"Tubes {'on' if self.on else 'off'}: {', '.join(c.name for c in locks) or 'no lock sections'}"
+                              + (f"; tubes do not apply to drawn sections ({', '.join(c.name for c in drawn)}): the "
+                                 "Hair Shapes tool builds them" if drawn else ""))
         return {"FINISHED"}
 
 
@@ -309,13 +332,24 @@ class HS_OT_hide_shapes(bpy.types.Operator):
         if coll is None:
             self.report({"ERROR"}, "No shapes collection")
             return {"CANCELLED"}
-        _shapes_visible(context, coll, False)
+        if _project_root(coll) is None:
+            _shapes_visible(context, coll, False)
+            return {"FINISHED"}
+        # a Hair Shapes project: hiding its collection would hide the tool's curves too; its lock sections go
+        locks, drawn = _lock_sections(coll)
+        for c in locks:
+            _shapes_visible(context, c, False)
+        self.report({"INFO"}, f"Hidden: {', '.join(c.name for c in locks) or 'no lock sections'}"
+                              + (f"; Hide does not apply to drawn sections ({', '.join(c.name for c in drawn)}): "
+                                 "turn their eye off in the Hair Shapes Outliner" if drawn else ""))
         return {"FINISHED"}
 
 
 class HS_OT_stack(bpy.types.Operator):
     """Layer the sections like shingles: each child collection of the shapes collection is lifted over the
-    ones listed before it (the first is nearest the scalp). Deep crossings are listed in the info log"""
+    ones listed before it (the first is nearest the scalp). Deep crossings are listed in the info log. Drawn
+    sections (Hair Shapes groups) are never lifted: the project builds them from their curves, so the lock
+    sections after them are lifted over them instead"""
     bl_idname = "hair_shapes.stack"
     bl_label = "Stack Sections"
     bl_options = {"REGISTER", "UNDO"}
@@ -327,8 +361,16 @@ class HS_OT_stack(bpy.types.Operator):
             self.report({"ERROR"}, "Set the shapes collection and the head (surface) first")
             return {"CANCELLED"}
         order = [c.name for c in coll.children]
-        res = hs.stack(order, surf)
-        self.report({"INFO"}, "; ".join(f"{k}: {v[0]} points, up to {v[1] * 1000:.0f} mm" for k, v in res.items()))
+        locks, drawn = _lock_sections(coll)
+        if drawn and not locks:
+            self.report({"ERROR"}, "Stack lifts lock sections (braids, buns, cards, tube locks); drawn sections are "
+                                   "built from their curves: edit those in the Hair Shapes tool")
+            return {"CANCELLED"}
+        res = hs.stack(order, surf, keep=[c.name for c in drawn])
+        self.report({"INFO"}, "; ".join(f"{k}: {v[0]} points, up to {v[1] * 1000:.0f} mm" for k, v in res.items()
+                                        if k not in {c.name for c in drawn})
+                    + (f"; drawn sections ({', '.join(c.name for c in drawn)}) are not moved (the Hair Shapes tool "
+                       "builds them): the sections after them are lifted over them" if drawn else ""))
         return {"FINISHED"}
 
 
@@ -338,7 +380,9 @@ _SECTION_ITEMS = []  # as _GROUP_ITEMS: the strings must outlive the callback
 def _section_choices(_self, context):
     """Delete Section's choices: the sections under the shapes collection, in the Outliner's order."""
     shapes = _shapes(context)
-    _SECTION_ITEMS[:] = [(c.name, c.name, f"{c.name}: its shapes and the hair that grows from them")
+    _SECTION_ITEMS[:] = [(c.name, f"{c.name} (drawn)", f"{c.name}: a Hair Shapes group, with its curves, walls, "
+                          "meshes and the hair that grows from them") if _drawn(c) else
+                         (c.name, c.name, f"{c.name}: its shapes and the hair that grows from them")
                          for c in (shapes.children if shapes is not None else ())] or [
         ("NONE", "No sections", "Nothing under the shapes collection")]
     return _SECTION_ITEMS
@@ -346,8 +390,9 @@ def _section_choices(_self, context):
 
 class HS_OT_delete_section(bpy.types.Operator):
     """Delete a section with its shapes and the hair that grows from it (Hair and Strays): a bun or a braid to make
-    again, without finding its collection and its hair in the Outliner. A bake of its hair stays. A group's strands
-    go with the group instead (the Hair Shapes Outliner, then D > Delete)"""
+    again, without finding its collection and its hair in the Outliner. A bake of its hair stays. A drawn section
+    (a Hair Shapes group) goes as Delete Group does: its curves and walls leave the project too, so it does not
+    come back"""
     bl_idname = "hair_shapes.delete_section"
     bl_label = "Delete Section"
     bl_options = {"UNDO"}  # no redo panel: its Section list would offer the sections left
@@ -365,6 +410,14 @@ class HS_OT_delete_section(bpy.types.Operator):
         coll = self._section(context)
         if coll is None:
             return {"CANCELLED"}
+        if _drawn(coll):
+            from .hairmesh.blender import roots
+            root = _project_root(_shapes(context))
+            gids = [c["hairmesh_id"] for c in (coll, *coll.children_recursive) if _drawn(c)]
+            hair = [o.name for o in roots.strands_of(root, gids)] if root is not None else []
+            return context.window_manager.invoke_confirm(
+                self, event, title=f'Delete the drawn section "{coll.name}"?', confirm_text="Delete", icon="WARNING",
+                message="Its curves, walls and meshes" + (f" and {', '.join(hair)}" if hair else "") + " go too")
         n = len(coll.all_objects)
         hair = [o.name for c in (coll, *coll.children_recursive) for o in hs.grown_from(c)]
         return context.window_manager.invoke_confirm(
@@ -376,6 +429,8 @@ class HS_OT_delete_section(bpy.types.Operator):
         if coll is None:
             return {"CANCELLED"}
         name = coll.name
+        if _drawn(coll):
+            return self._delete_group(context, coll)
         colls = [coll, *coll.children_recursive]
         hair = list(dict.fromkeys(o for c in colls for o in hs.grown_from(c)))
         own = [o for o in coll.all_objects if all(u in colls for u in o.users_collection)]  # not linked elsewhere
@@ -387,13 +442,37 @@ class HS_OT_delete_section(bpy.types.Operator):
         self.report({"INFO"}, f"{name} deleted" + (f", with {', '.join(gone)}" if gone else ""))
         return {"FINISHED"}
 
+    def _delete_group(self, context, coll):
+        """A drawn section: its group leaves the project (shape_tools.delete), which takes its collection, meshes,
+        strands section and hair along. Removing only the collection would leave the group in the project's saved
+        data, and the next change would build it again."""
+        from . import shape_tools
+        from .hairmesh.blender import roots, session
+        name, gid = coll.name, coll["hairmesh_id"]
+        root = _project_root(_shapes(context))
+        if root is None or not _tools_on:
+            self.report({"ERROR"}, f"{name} is a Hair Shapes group, and its project is not here: delete it in the "
+                                   "Hair Shapes Outliner")
+            return {"CANCELLED"}
+        P = session.get_project(root)
+        if gid not in P.items or P.items[gid].type != "group":
+            self.report({"ERROR"}, f"{name}: no such group in the project")
+            return {"CANCELLED"}
+        gids = [c["hairmesh_id"] for c in (coll, *coll.children_recursive) if _drawn(c)]
+        gone = [o.name for o in roots.strands_of(root, gids)]
+        shape_tools._delete(root, P, [gid])
+        self.report({"INFO"}, f"{name} deleted from the project" + (f", with {', '.join(gone)}" if gone else ""))
+        return {"FINISHED"}
+
 
 class HS_OT_convert(bpy.types.Operator):
-    """Turn the active section collection (pick it in the Outliner) into live strand hair. Edit the locks
-    afterwards and the hair follows; tune it in the redo panel or on its modifiers"""
+    """Turn a section into live strand hair: the one picked from the menu (without one, the Outliner's active
+    collection). Edit the locks afterwards and the hair follows; tune it in the redo panel or on its modifiers"""
     bl_idname = "hair_shapes.convert"
     bl_label = "Convert Section"
     bl_options = {"REGISTER", "UNDO"}
+    section: StringProperty(name="Section", default="", options={"HIDDEN"},
+                            description="The section's collection; empty: the Outliner's active collection")
     guides: IntProperty(name="Guides per lock", default=10, min=1, max=64)
     smoothness: IntProperty(name="Smoothness", default=2, min=0, max=4,
                             description="Mesh shapes: smoothing levels before the guides (a low-poly shape turns round)")
@@ -435,9 +514,21 @@ class HS_OT_convert(bpy.types.Operator):
     strays: BoolProperty(name="Add strays", default=True)
 
     def execute(self, context):
-        coll = context.view_layer.active_layer_collection.collection
+        if self.section:
+            coll = bpy.data.collections.get(self.section)
+            if coll is None:
+                self.report({"ERROR"}, f"No section {self.section}")
+                return {"CANCELLED"}
+        else:
+            coll = context.view_layer.active_layer_collection.collection
+        if coll is not None and _drawn(coll):
+            self.report({"ERROR"}, f"{coll.name} is drawn with Hair Shapes: grow its hair with Strands from Hair Shapes")
+            return {"CANCELLED"}
+        if coll is not None and _project_root(coll) is not None:
+            self.report({"ERROR"}, f"{coll.name} is a whole Hair Shapes project: pick one of its sections")
+            return {"CANCELLED"}
         if coll is None or not coll.all_objects:
-            self.report({"ERROR"}, "Make the section's collection active in the Outliner first")
+            self.report({"ERROR"}, "Pick a section with shapes in it (Convert Section's menu)")
             return {"CANCELLED"}
         surf = _surface(context)
         hs.preview(coll.name, on=False)
@@ -459,6 +550,26 @@ class HS_OT_convert(bpy.types.Operator):
         coll.hide_render = True
         context.view_layer.objects.active = ob
         return {"FINISHED"}
+
+
+class HS_MT_convert_section(bpy.types.Menu):
+    """Convert Section's choices: the lock sections of the project (or of the shapes collection)."""
+    bl_idname = "HS_MT_convert_section"
+    bl_label = "Convert Section"
+
+    def draw(self, context):
+        lay, shapes = self.layout, _shapes(context)
+        locks, drawn = _lock_sections(shapes)
+        if shapes is not None and _project_root(shapes) is None and any(o.type in ("CURVE", "MESH")
+                                                                        for o in shapes.objects):
+            lay.operator("hair_shapes.convert", text=f"{shapes.name} (its own locks)").section = shapes.name
+        for c in locks:
+            lay.operator("hair_shapes.convert", text=c.name).section = c.name
+        if drawn:
+            lay.separator()
+            lay.label(text="Drawn sections: Strands from Hair Shapes", icon="INFO")
+        elif not locks and shapes is None:
+            lay.label(text="No sections yet", icon="INFO")
 
 
 class HS_OT_cards(bpy.types.Operator):
@@ -1739,7 +1850,7 @@ class HS_PT_panel(bpy.types.Panel):
         box.label(text="Sections stack in collection order, first nearest the scalp", icon="INFO")
         box = lay.box()
         box.label(text="Convert")
-        box.operator("hair_shapes.convert")
+        box.menu("HS_MT_convert_section", text="Convert Section")
         row = box.row(align=True)
         row.operator("hair_shapes.cards")
         row.operator("hair_shapes.flip_roots")
@@ -1756,7 +1867,7 @@ class HS_PT_panel(bpy.types.Panel):
         box.operator("hair_shapes.export_groom")
 
 
-CLASSES = (HS_OT_use_project, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
+CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
            HS_OT_bun, HS_OT_braid,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_panel,

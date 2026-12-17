@@ -960,8 +960,13 @@ def delete(groups):
     making a section again from scratch. Not inside batch()."""
     if _batch[0]:
         raise RuntimeError("Delete groups outside batch()")
-    _pkg, get = _mods()
     root, P = _current()
+    _delete(root, P, groups)
+
+
+def _delete(root, P, groups):
+    """delete() on this project (the Hair tab's Delete Section names the project it works on)"""
+    _pkg, get = _mods()
     edit = get("core.edit")
     if isinstance(groups, (int, str)):
         groups = [groups]

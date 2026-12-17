@@ -1109,7 +1109,7 @@ def _section(item):
     return list(item) if isinstance(item, (list, tuple)) else [item]
 
 
-def stack(order, surface, gap=0.001, ramp=0.015, reach=0.003, cap=0.008, spread=0.02):
+def stack(order, surface, gap=0.001, ramp=0.015, reach=0.003, cap=0.008, spread=0.02, keep=()):
     """Layers the sections like shingles, so no two sections' strands cross through each other.
     order: the sections (collections, or lists of locks) from the one nearest the scalp to the top
     one, e.g. ["Nape", "Around ears", "Sides", "Crown", "Bangs"]. Wherever a lock of a later section
@@ -1121,6 +1121,8 @@ def stack(order, surface, gap=0.001, ramp=0.015, reach=0.003, cap=0.008, spread=
     Crossings deeper than `cap` aren't lifted, as that would puff the hair out: they're printed with
     where they are, to fix in the blockout (usually two sections rooted on the same patch of scalp).
     Curves (lock, braid) and strips both work. Run it after the blockout, before preview and hair().
+    keep: sections (names) in `order` that are never moved, and that the ones after them are lifted over,
+    each mesh point as it is: a Hair Shapes group (1.2.130), which its project builds again from its curves.
     Returns, per section, the points lifted and the largest lift in metres."""
     from mathutils.kdtree import KDTree
     surf = bpy.data.objects[surface] if isinstance(surface, str) else surface
@@ -1159,7 +1161,7 @@ def stack(order, surface, gap=0.001, ramp=0.015, reach=0.003, cap=0.008, spread=
                             p.co = (*(mi @ q), 1.0)
                 out.append((pts, rad, w, write))
             return out
-        if ob.type == "MESH":
+        if ob.type == "MESH" and ob.data.vertices:  # (an empty mesh, a Hair Shapes group's walls before any: nothing)
             pts = [m @ v.co for v in ob.data.vertices]
             roots = set()
             cr = ob.data.attributes.get("crease_edge")
@@ -1178,10 +1180,26 @@ def stack(order, surface, gap=0.001, ramp=0.015, reach=0.003, cap=0.008, spread=
         return []
 
     feet, shell, below, result = [], [], None, {}
+    kept = {k if isinstance(k, str) else getattr(k, "name", str(k)) for k in keep}
     for item in order:
         obs = _section(item)
         locks = [s for ob in obs for s in strands(ob)]
         moved, most, clash = 0, 0.0, []
+        name = item if isinstance(item, str) else getattr(item, "name", str(item))
+        if name in kept:  # never moved: its points join the layers below as they are (a mesh's vertices are not a line)
+            for pts, rad, _w, _write in locks:
+                for p, r in zip(pts, rad):
+                    foot, _n, h = height(p)
+                    feet.append(foot)
+                    shell.append((h + r, r))
+            if feet:
+                below = KDTree(len(feet))
+                for i, foot in enumerate(feet):
+                    below.insert(foot, i)
+                below.balance()
+            result[name] = (0, 0.0)
+            print(f"STACK {name}: kept as it is")
+            continue
         if below is not None:
             # what each point needs, then one smooth blanket over the whole section (the largest need
             # nearby, falling off over `spread`), so neighbouring locks rise together: no lumps
@@ -1218,7 +1236,6 @@ def stack(order, surface, gap=0.001, ramp=0.015, reach=0.003, cap=0.008, spread=
                     most = max(most, max(lift))
                     write(new)
                     pts[:] = new
-        name = item if isinstance(item, str) else getattr(item, "name", str(item))
         result[name] = (moved, round(most, 4))
         clash.sort(key=lambda c: -c[0])
         if clash:

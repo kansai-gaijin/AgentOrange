@@ -1711,7 +1711,9 @@ Build all of this in one collection, `HairShapes`.
     From a script it goes to the 3D cursor. Turns 0 means as many as fit.
   - To place a bun again later, **Delete Section** (the Shapes box) lists the sections: pick Bun, then Bun
     mirror. Each goes with its shapes and its hair (`Hair Bun`, which sits under the head in the Outliner, not
-    in the section). A group's strands go with the group instead (Hair Shapes Outliner, then D > Delete).
+    in the section). A drawn section (a Hair Shapes group, listed as "(drawn)") goes as Delete Group does
+    (1.2.130): out of the project with its walls, meshes and strands, so it does not come back on the next
+    change or after a reload (`tests/project.py`).
 - `hs.scalp_ring(cap, centre, radius, lift, start, sweep)` and `hs.scalp_spiral(cap, centre, r0, r1,
   turns, lift)`: paths over the scalp round a centre, with distances measured along the scalp. Use
   them for a braid that wraps a crown, a bun's base or a halo.
@@ -2127,6 +2129,12 @@ hs.stack(["Nape", "Around ears", "Back", "Sides", "Crown", "Bangs"], head)   # n
   normal until it clears the earlier one. Roots stay put, and the lift is smoothed along the lock.
 - Leave braids and tails out of the list; they hang free.
 - Run it again whenever you change a section.
+- `keep=[...]` (1.2.130): sections in the list that are never moved, and that the later ones are lifted over,
+  point by point. The Hair tab's Stack Sections keeps the drawn sections (Hair Shapes groups) this way: the
+  project builds their walls and meshes from its curves, so a lift there would be undone at the next change.
+  Tested on a tube lock lying in a group's walls: the lock rose 5 mm, the group's meshes and the project's
+  saved text stayed the same. Tubes and Hide act on the lock sections only (Hide on the project's collection
+  would hide the tool's curves too: turn a group's eye off in the Hair Shapes Outliner).
 
 ## 5. Check the blockout before any strands
 **Judge the hair, not the tubes.** Coloured tubes can't tell you what the hair will look like. A
@@ -2643,8 +2651,9 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
 - **For a person, the add-on:** `scripts/` is also a Blender extension, "Hair from Shapes".
   - Build it with `blender --command extension build --source-dir <this skill>/scripts --output-dir <dir>`.
   - Install the .zip from Preferences > Get Extensions > Install from Disk.
-  - The sidebar (N) gets a Hair tab with tubes on and off, Hide (the shapes), Stack Sections, Delete Section, Convert Section (with its
-    settings in the redo panel), Bake Guides, Bake Strands, Unbake, Follow Head and Export Groom.
+  - The sidebar (N) gets a Hair tab with tubes on and off, Hide (the shapes), Stack Sections, Delete Section, Convert Section (a menu of the
+    lock sections since 1.2.130, no longer the Outliner's active collection; a drawn section grows its hair
+    with Strands from Hair Shapes; its settings in the redo panel), Bake Guides, Bake Strands, Unbake, Follow Head and Export Groom.
   - Its **Hair Material** panel edits the active hair's material (with no hair active, the one new hair gets):
     the strand colours (a colour ramp: each strand picks a stop, the gap after a stop is its share), Streaks,
     Clumps, Brightness, Seed, the Root to tip ramp (a stop's alpha is how much it covers) with Gradient length,
