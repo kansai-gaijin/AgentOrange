@@ -615,6 +615,96 @@ def test_flick(head, tie):
     assert info["tie_turned"] == 0 and info["tie_unsure"] == 0
 
 
+def off_line(p, line):
+    """how far point p lies from the polyline"""
+    best = math.inf
+    for a, b in zip(line, line[1:]):
+        d = b - a
+        t = max(0., min(1., (p - a).dot(d) / max(d.length_squared, 1e-18)))
+        best = min(best, (a + d * t - p).length)
+    return best
+
+
+def test_follow(head, tie):
+    """A line that begins part-way down its lock goes down the lock from the tie, not straight across to it."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    axis = Vector((1., 0., 0.))
+    turn = 2 * OPENING
+    # A tail that hangs from beside the tie and hooks round: 8 lines round an arc of radius 12 cm, through 150
+    # degrees. A piece begins on the tail's middle line 110 degrees round, 4 mm off it, and runs to its end.
+    top, bend = TIE_CENTRE + Vector((.04, 0., -.03)), .12
+
+    def at(angle, across=0., out=0.):
+        a = math.radians(angle)
+        radial = Vector((0., -math.cos(a), -math.sin(a)))
+        return top + Vector((0., bend, 0.)) + radial * (bend + out) + Vector((across, 0., 0.))
+
+    tail = [[at(t, .012 * math.cos(math.tau * i / 8), .012 * math.sin(math.tau * i / 8)) for t in range(0, 151, 5)]
+            for i in range(8)]
+    piece = [at(t, .004) for t in range(110, 151, 5)]
+    lines = tail + [piece]
+    guides, order = oc._tie_guides(lines, TIE_CENTRE, turn)
+    assert list(guides) == [8] and order.index(guides[8][0]) < order.index(8)
+    guide = guides[8][0]
+    out = shapes.through_tie(lines, tie, head)
+    assert all(new[-len(old):] == old and on_head(head, new[0]) for new, old in zip(out, lines))
+    k = next(i for i, p in enumerate(out[8]) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
+    way = out[8][k:len(out[8]) - len(piece) + 1]
+    # The straight span from the opening to the piece's beginning crosses the inside of the hook, 4 cm and more
+    # from every line of the tail. The way lies along its guide instead, no further from it than the piece is in
+    # the opening or at its beginning, and is as long as the tail is to there.
+    chord = [way[0].lerp(piece[0], i / 20) for i in range(21)]
+    assert max(min(off_line(p, l) for l in tail) for p in chord) > .04
+    opening = next(p for p in out[guide] if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
+    reach = max((way[0] - opening).length, off_line(piece[0], tail[guide]))
+    assert reach < .013 and max(off_line(p, out[guide]) for p in way) < reach + 1e-6
+    length = sum((q - p).length for p, q in zip(way, way[1:]))
+    assert .9 * bend * math.radians(110) < length - .05 < 1.1 * bend * math.radians(110), length
+    assert (way[1] - way[0]).normalized().dot(axis) > .97           # out of the opening along its hole
+    assert sum(abs((p - TIE_CENTRE).dot(axis)) < 1e-6 for p in out[8]) == 1
+    steps = [(q - p).length for p, q in zip(out[8], out[8][1:])]
+    assert max(steps) < .012 and min(steps) > 1e-4
+    # Every line has its own root and its own place in the opening: the piece is on no other line's.
+    roots = [new[0] for new in out]
+    assert min((p - q).length for i, p in enumerate(roots) for q in roots[:i]) > .001
+    places = [next(p for p in new if abs((p - TIE_CENTRE).dot(axis)) < 1e-6) for new in out]
+    assert min((p - q).length for i, p in enumerate(places) for q in places[:i]) > .001
+    # Leave Out Stubs measures the curve: the piece's is the tail's length to its end, within a centimetre.
+    curve = oc.tie_lengths(lines, tie, head, head)
+    assert abs(curve[8] - curve[guide]) < .01 and oc.judge_ends(lines, .8, curve) == [''] * 9
+    # Lines that begin together follow nobody, whatever their order; nor does a line that begins within the
+    # turn out of the tie.
+    assert oc._tie_guides(tail, TIE_CENTRE, turn)[0] == {} and oc._tie_guides(tail[::-1], TIE_CENTRE, turn)[0] == {}
+    early = [at(t, .004) for t in range(5, 151, 5)]
+    assert oc._tie_guides(tail + [early], TIE_CENTRE, turn)[0] == {}
+    # A guide can follow a line itself: three lines one after the other down a straight lock.
+    chain = hanging([.1, .12, .1], radius=.005, below=[.03, .1, .2])
+    guides, order = oc._tie_guides(chain, TIE_CENTRE, turn)
+    assert {i: g[0] for i, g in guides.items()} == {1: 0, 2: 1} and order == [0, 1, 2]
+    out = shapes.through_tie(chain, tie, head)
+    for i, (new, old) in enumerate(zip(out, chain)):
+        assert new[-len(old):] == old and on_head(head, new[0])
+        steps = [(q - p).length for p, q in zip(new, new[1:])]
+        assert max(steps) < .0101 and min(steps) > 1e-4
+    # Round the head: a piece that begins 4 cm down a lock under the head, on its middle. Its guide's way is
+    # drawn round the head, and the piece's stays as far off the skin.
+    start = Vector((0., 0., 1.39))
+    under = ring(start, (0., 0., -1.), radius=.008, start=0., end=.08)
+    low = [start - Vector((0., 0., .04 + .01 * i)) for i in range(5)]
+    skin = .09 * math.cos(math.pi / 48) ** 2
+    assert list(oc._tie_guides(under + [low], TIE_CENTRE, turn)[0]) == [8]
+    for clearance in (.005, .012):
+        out = oc.through_tie(under + [low], tie, head, head=head, clearance=clearance)
+        new = out[8]
+        assert new[-len(low):] == low and on_head(head, new[0])
+        k = next(i for i, p in enumerate(new) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
+        way = new[k:len(new) - len(low) + 1]
+        assert (way[1] - way[0]).normalized().dot(axis) > .9
+        assert min((p - HEAD_CENTRE).length for p in way[:-1]) > skin + clearance - 3e-4
+        steps = [(q - p).length for p, q in zip(new, new[1:])]
+        assert max(steps) < .012 and min(steps) > 1e-4
+
+
 if __name__ == "__main__":
     head_object, tie_object = scene()
     test_frame(head_object, tie_object)
@@ -630,4 +720,5 @@ if __name__ == "__main__":
     test_stubs()
     test_stubs_from_tie(head_object, tie_object)
     test_flick(head_object, tie_object)
+    test_follow(head_object, tie_object)
     print("Tie checks passed")

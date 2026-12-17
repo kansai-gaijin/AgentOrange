@@ -1099,6 +1099,46 @@ def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR, tangent=None):
     return out + [q]
 
 
+def _tie_guides(lines, c, turn):
+    """for hair that hangs from a tie at `c`, the lines that begin part-way down their lock, beside a line that
+    began before them (1.2.116): {line: (guide, segment, share)}, the guide's point nearest the line's beginning
+    lying that share along that segment of the guide; and the lines in the order they begin, nearest the tie
+    first, so a guide comes before the lines that follow it. `lines` are root first.
+    A line follows a guide when the guide begins nearer the tie and has run further by its point nearest the
+    line's beginning than that point lies from the beginning, and further than `turn` (the length a line takes
+    to turn out of the tie, where there is no lock to follow yet): the lock is under way there and the line
+    begins inside it. Of such lines the guide is the one that passes nearest. Lines that begin together (each
+    less far along the next than they lie apart) follow nobody, so a lock whose lines all begin at the tie is as
+    it was, and a guide can itself follow a line that began before it."""
+    n = len(lines)
+    P = [np.array([tuple(p) for p in l], float).reshape(-1, 3) for l in lines]
+    first = np.stack([p[0] for p in P])
+    order = np.argsort(np.linalg.norm(first - np.array(tuple(c), float), axis=1), kind='stable')
+    rank = np.empty(n, int)
+    rank[order] = np.arange(n)
+    rows = np.arange(n)
+    gap, seg_k, seg_t = np.full((n, n), np.inf), np.zeros((n, n), int), np.zeros((n, n))
+    for j, p in enumerate(P):
+        if len(p) < 2:
+            continue
+        a, d = p[:-1], np.diff(p, axis=0)
+        dd = (d * d).sum(1)
+        seg = np.sqrt(dd)
+        at = np.concatenate(([0.0], np.cumsum(seg)[:-1]))
+        t = np.clip(((first[:, None] - a[None]) * d[None]).sum(2) / np.maximum(dd, 1e-18), 0.0, 1.0)
+        off = np.linalg.norm(a[None] + t[..., None] * d[None] - first[:, None], axis=2)
+        k = off.argmin(1)
+        ran = at[k] + t[rows, k] * seg[k]
+        ok = (rank[j] < rank) & (ran > np.maximum(off[rows, k], turn))
+        gap[ok, j], seg_k[:, j], seg_t[:, j] = off[rows, k][ok], k, t[rows, k]
+    guides = {}
+    for i in range(n):
+        j = int(gap[i].argmin())
+        if gap[i, j] < np.inf:
+            guides[i] = (j, int(seg_k[i, j]), float(seg_t[i, j]))
+    return guides, [int(i) for i in order]
+
+
 def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLEAR):
     """hair that hangs from a tie rooted on the scalp: each root-first line gets a root on `surface` (the hair cap,
     or the head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a
@@ -1111,7 +1151,18 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
     ones replace them. Long spans follow the line's spacing, with shorter steps through the turn at the tie.
     From the opening a line leaves along the hole and turns for its first point. With `head` (the head mesh itself, not
     its cap) that way goes round the head, `clearance` off its skin (1.2.94): a pigtail's lock that shows only below
-    the ear starts a hand's width down the side of the head, and the straight way there ran through the skull."""
+    the ear starts a hand's width down the side of the head, and the straight way there ran through the skull.
+    A line that begins part-way down its lock, beside a line that began before it (_tie_guides()), goes down the
+    lock with that line (1.2.116): its way is the guide's course from the opening to the guide's point nearest the
+    line's beginning, shifted. The shift eases from the line's own place in the opening to its own beginning, so
+    it leaves the opening as the guide does and arrives running the way the guide runs there. Before, its way was
+    one span from the opening to its beginning, through whatever lay between: across the inside of a curved tail,
+    or the air between a tail and its flick. It keeps `clearance` off `head` like any way.
+    Its root and its place in the opening are its own, measured as for every line, and no other line's way
+    changes. The cross-section is still measured where the last line of all begins, so with a piece at the end
+    of a lock that is near the lock's tip, where the lines meet, and lines that meet there get roots close
+    together. (Measured where the last of the lines that follow nobody begins, a lock traced off a sculpt had
+    more roots in one point, not fewer: its lines begin in a few points beside the tie.)"""
     c, a, r, foot = tie_frame(tie, surface)
     kept = []
     for l in lines:
@@ -1160,13 +1211,38 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
         n = max(1, int(math.ceil((q - p).length / step - 1e-6)))
         return [p.lerp(q, i / n) for i in range(1, n + 1)]
 
-    out = []
-    for l, e in zip(kept, E):
+    def off_skin(x):
+        """x, or the point `clearance` over the head's skin where x lies nearer it or under it"""
+        if head is None:
+            return x
+        s, n = _surface(head, x)
+        return x if s is None or (x - s).dot(n) >= clearance else s + n * clearance
+
+    guides, order = _tie_guides(kept, c, 2 * r)                     # (a way turns for its line within twice the opening's radius)
+    out, opening = [None] * len(kept), [0] * len(kept)             # opening[i]: which point of out[i] lies in the opening
+    for i in order:
+        l, e = kept[i], E[i]
         root, _n = _surface(surface, foot + e * scale)
         inside = c + e * scale
         seg = [(q - p).length for p, q in zip(l, l[1:])]
         step = max(float(np.median(seg)) if seg else 0.0, 0.002)
         new = [root] + span(root, inside, step)
+        opening[i] = len(new) - 1
+        if i in guides:
+            j, k, t = guides[i]
+            course = out[j][opening[j]:len(out[j]) - len(kept[j]) + k + 1]
+            beside = kept[j][k].lerp(kept[j][k + 1], t)
+            if (beside - course[-1]).length > DUP:
+                course = course + [beside]
+            ran = [0.0]
+            for p, q in zip(course, course[1:]):
+                ran.append(ran[-1] + (q - p).length)
+            first, last = inside - course[0], l[0] - beside
+            for x, at in zip(course[1:-1], ran[1:-1]):
+                f = at / max(ran[-1], 1e-12)
+                new.append(off_skin(x + first.lerp(last, f * f * (3 - 2 * f))))
+            out[i] = new + l
+            continue
         if (l[0] - inside).length > DUP:
             leave = min(r, 0.5 * (l[0] - inside).length)
             # A sparse stroke can step past the whole turn or go straight through the band.
@@ -1174,7 +1250,7 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
             step = min(step, max(0.0005, leave / 3), 0.005)
             tangent = l[1] - l[0] if len(l) > 1 else None
             new += _way(inside, l[0], a, leave, step, head, clearance, tangent) or span(inside, l[0], step)
-        out.append(new + l[1:])
+        out[i] = new + l[1:]
     return out
 
 

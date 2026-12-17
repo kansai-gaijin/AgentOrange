@@ -769,6 +769,34 @@ ornaments):
       and the straight way there ran through the skull. The head is the project's, or the one in
       Hair from Shapes > Head. On hair15 all 138 lines of a pigtail found a way round. A lock whose
       first point lies under the skin is joined straight from as near as the head lets the way come.
+    - **A line that begins part-way down its lock** (1.2.116). Its way from the opening used to be
+      one span to where it begins, through whatever lay between: across the inside of a curved
+      tail, or the air between a tail and its flick. Now it goes down the lock with a line that
+      began before it. That line is its guide.
+      - A line follows a guide when the guide begins nearer the tie and has run further, by its
+        point nearest the line's beginning, than that point lies from the beginning, and further
+        than the opening's width. The nearest such line is the guide. A guide can follow another
+        line itself.
+      - The way is the guide's course from the opening, shifted. The shift eases from the line's
+        own place in the opening to its own beginning. It stays 5 mm off the head like any way.
+      - Each line keeps its own root and its own place in the opening, exactly as before. Lines
+        that begin together follow nobody and come out as before.
+      - Leave Out Stubs with a tie measures these curves, so such a line's length is now the
+        lock's length to its end.
+      - Test: a tail that hooks through 150 degrees on a 12 cm radius, and a piece that begins
+        110 degrees round it. The straight span to the piece lay over 4 cm from every line of the
+        tail. The new way lies within 13 mm of its guide.
+      - Checked on the hair15 lock of 15 lines, in background, with a sphere standing in for the
+        head. Four lines begin 25.6 to 29.9 cm from the tie. Their ways lay up to 30 to 34 mm
+        from the lock's other lines. Now they lie 2 to 9 mm from them. Their curves were 39 to
+        41 cm long and are 41 to 48 cm (the lines from the tie: 40 to 50 cm). Leave Out Stubs
+        at 0.8 kept all 15 before and after. Not run: the real head, the scene, growing the hair.
+      - Not mended: roots that meet under the tie. The lock's cross-section is taken where the
+        last line begins. With a piece near the tip that is where the lines meet, and lines
+        that meet there get roots in one spot: 14 of that lock's 105 pairs of roots lay under
+        0.5 mm apart, before this version and after. Taking the cross-section where the lines
+        from the tie begin was tried and was worse there (33 pairs): its traced lines begin in
+        a few shared points beside the tie. Count the roots that coincide before growing.
     - A closed lock left with two lines gets one wall, a ribbon (1.2.94). Before, it got no wall and
       converted to nothing.
     - **Wide point spacing at a tie** (1.2.96). On long strokes the usual distance between points
