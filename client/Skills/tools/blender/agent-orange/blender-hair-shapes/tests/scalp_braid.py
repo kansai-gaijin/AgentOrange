@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run with blender -b --factory-startup --python-exit-code 1 -P tests/scalp_braid.py.
 
-Scalp braids (1.2.144): hs.scalp_braid() and the Scalp Braid button lay a braid on the scalp along the person's curve
-and take hair in as it goes: the weave and a pick-up sheet a side.
+Scalp braids (1.2.144, 1.2.145): hs.scalp_braid() and the Scalp Braid button lay a braid on the scalp along the person's
+curve and take hair in as it goes: the weave and a pick-up sheet a side.
 
 - Cornrows: every root on the hair cap; a row running past the cap's rim at the nape leaves out the pick-ups that
   would root past it; two neighbouring rows share their parting: none roots the scalp the other does, a thin line
   (Parting) between them; the hair grows (Grow Hair).
 - The braid is drawn again when its curve changed and is out of Edit Mode, and its neighbour with it.
+- French and Dutch (1.2.145): raised (lifted 0.9 of its width, the pick-ups reaching further), the same weave mirrored
+  through the scalp (over or under); a tail where the curve leaves the scalp, no pick-ups beside the hanging part;
+  around(): a spiral round a point whose turns share their partings (no root past the half-way line).
 The head is a 9 cm sphere and its cap its skin above a hairline, open at the face and the nape. How the braids look
 was not judged here (no render against a reference). The cost of one change is printed (COST lines)."""
 import importlib
@@ -95,7 +98,8 @@ def roots_of(ob):
     strands, sheets = [], []
     for o in bb.made_for(ob):
         if o.type == "CURVE":
-            strands.append(o.matrix_world @ Vector(o.data.splines[0].points[0].co[:3]))
+            if "_strand" in o.name:  # (a tail's locks start in the braid, past the scalp)
+                strands.append(o.matrix_world @ Vector(o.data.splines[0].points[0].co[:3]))
         else:
             me = o.data
             cr = me.attributes["crease_edge"].data
@@ -115,7 +119,7 @@ def test_cornrow():
     made = bb.made_for(ob)
     kinds = sorted(o.type for o in made)
     print(f"CORNROW: {len(made)} pieces ({', '.join(kinds)}), drawn in {dt * 1000:.0f} ms")
-    assert kinds.count("CURVE") == 3 and kinds.count("MESH") == 2, kinds
+    assert kinds.count("CURVE") == 6 and kinds.count("MESH") == 2, kinds  # 3 strands, 3 locks in its tail past the nape
     strands, sheets = roots_of(ob)
     off = max(tree.find_nearest(p)[3] for p in strands + sheets)
     print(f"ROOTS: {len(strands)} strands and {len(sheets)} pick-up roots, all within {off * 1000:.2f} mm of the cap")
@@ -266,9 +270,142 @@ def test_button():
     print("RELOAD: saved and opened again, taken as it is")
 
 
+def sides_kept(ob):
+    """(left roots on its right, right roots on its left): a root on the wrong side of its nearest path point came from
+    another row or turn's sheet, past the parting"""
+    path, on, feet, wid, srf = sb.path_of(ob)
+    foot = [feet[i][0] for i in range(on)]
+    wrong = [0, 0]
+    for o in bb.made_for(ob):
+        if o.type != "MESH":
+            continue
+        sgn = 1 if o.name.endswith("left") else -1
+        me = o.data
+        cr = me.attributes["crease_edge"].data
+        for v in {v for e in me.edges if cr[e.index].value > .5 for v in e.vertices}:
+            r = o.matrix_world @ me.vertices[v].co
+            j = min(range(on), key=lambda i: (foot[i] - r).length)
+            tan = (path[min(j + 1, on - 1)] - path[max(j - 1, 0)]).normalized()
+            if (r - foot[j]).dot(tan.cross(feet[j][1])) * sgn < 0:
+                wrong[sgn < 0] += 1
+    return wrong
+
+
+def strand_points(ob):
+    return [[Vector(p.co[:3]) for p in o.data.splines[0].points]
+            for o in sorted((o for o in bb.made_for(ob) if o.type == "CURVE"), key=lambda o: o.name)]
+
+
+def test_french_dutch():
+    head, cap = scene()
+    tree = cap_tree(cap)
+    pts = over((-.3, -.6, .75), (-.3, .6, .75), 50)  # a row on the scalp from front to back, ending on it
+    ob = hs.scalp_braid("Row", pts, cap=cap)
+    lifts, strands_of = {}, {}
+    for preset in ("CORNROW", "FRENCH", "DUTCH"):
+        ob.hs_scalp.preset = preset
+        t = time.perf_counter()
+        sb.draw(ob)
+        dt = time.perf_counter() - t
+        path, on, feet, wid, srf = sb.path_of(ob)
+        assert on == len(path)
+        lifts[preset] = sum((path[i] - feet[i][0]).length / wid[i] for i in range(on)) / on
+        strands_of[preset] = strand_points(ob)
+        strands, sheets = roots_of(ob)
+        off = max(tree.find_nearest(p)[3] for p in strands + sheets)
+        far = max(min((p - f[0]).length for f in feet) for p in sheets)
+        print(f"{preset}: lifted {lifts[preset]:.2f} of its width, pick-ups reaching {far * 1000:.1f} mm, every root "
+              f"within {off * 1000:.2f} mm of the cap; drawn in {dt * 1000:.0f} ms")
+        assert off < .002 and len(strands_of[preset]) == 3 and sides_kept(ob) == [0, 0], off
+        if preset != "CORNROW":
+            assert far > .9 * .03 * 1.5, far  # raised: hair from further out, rising to it
+            assert ob.hs_scalp.under is (preset == "DUTCH")
+    assert abs(lifts["CORNROW"] - .55) < .01 and abs(lifts["FRENCH"] - .9) < .01, lifts
+    # French and Dutch: the same weave mirrored through the scalp (the side strands over the middle, or under it)
+    srf = sb.path_of(ob)[4]
+    across = along = 0.0
+    n = 0
+    for a, b in zip(strands_of["FRENCH"], strands_of["DUTCH"]):
+        for pa, pb in list(zip(a, b))[2:]:  # (past the lead from the scalp)
+            nrm = hs._onto(srf, pa)[1]
+            d = pb - pa
+            across += abs(d.dot(nrm))
+            along += (d - nrm * d.dot(nrm)).length
+            n += 1
+    print(f"OVER / UNDER: French and Dutch strands {across / n * 1000:.2f} mm apart through the scalp on average, "
+          f"{along / n * 1000:.2f} mm along it")
+    assert across / n > .0015 and along / n < .4 * across / n, (across / n, along / n)
+    # Cross under off on a Dutch braid: it is a French braid
+    ob.hs_scalp.under = False
+    sb.draw(ob)
+    worst = max((p - q).length for a, b in zip(strands_of["FRENCH"], strand_points(ob)) for p, q in zip(a, b))
+    assert worst < 1e-5, worst
+
+
+def test_tail():
+    head, cap = scene()
+    ob = hs.scalp_braid("French", over((0, -.62, .78), (0, .55, -.84), 60, via=(0, 0, 1)), cap=cap, preset="FRENCH",
+                        tail=.05, tail_locks=3)
+    path, on, feet, wid, srf = sb.path_of(ob)
+    curves = [o for o in bb.made_for(ob) if o.type == "CURVE"]
+    end = path[-1]
+    tips = [o.matrix_world @ Vector(o.data.splines[0].points[-1].co[:3]) for o in curves[:3]]
+    below = min(end.z - t.z for t in tips)
+    # pick-ups only over the scalp part: none of the sheets' points beside the hanging part
+    hang = path[on + 3:]
+    near = min((o.matrix_world @ v.co - q).length for o in bb.made_for(ob) if o.type == "MESH"
+               for v in o.data.vertices for q in hang)
+    print(f"TAIL: {len(curves)} curves (3 strands, 3 locks); the strands end {below * 1000:.0f} mm below the curve's "
+          f"end; past the cap ({len(path) - on} points) no pick-up nearer the hanging braid than {near * 1000:.1f} mm")
+    assert len(curves) == 6 and below > .02 and near > .004, (len(curves), below, near)
+    # its hair, and a change to its curve: drawn again and the hair grown again
+    assert bpy.ops.hair_shapes.cover_hair(section=ob.users_collection[0].name) == {"FINISHED"}
+    bpy.context.view_layer.update()
+    addon._cover_update(bpy.context)
+    ob.data.splines[0].points[20].co.x += .003
+    ob.data.update_tag()
+    bpy.context.view_layer.update()
+    t = time.perf_counter()
+    assert addon._cover_update(bpy.context) == [ob.name]
+    bpy.context.view_layer.update()
+    print(f"COST French braid with its tail, a change to its curve: drawn again and its hair grown again: "
+          f"{(time.perf_counter() - t) * 1000:.0f} ms")
+    ob.hs_scalp.tail = 0.0
+    sb.draw(ob)
+    assert len([o for o in bb.made_for(ob) if o.type == "CURVE"]) == 3
+
+
+def test_around():
+    head, cap = scene()
+    tree = cap_tree(cap)
+    centre = CENTRE + Vector((0, .25, 1)).normalized() * HEAD  # the crown
+    t = time.perf_counter()
+    ob = sb.around("Crown", cap, centre, radius=.05, turns=2.0, preset="DUTCH", pickup=.008)
+    dt = time.perf_counter() - t
+    path, on, feet, wid, srf = sb.path_of(ob)
+    strands, sheets = roots_of(ob)
+    off = max(tree.find_nearest(p)[3] for p in strands + sheets)
+    wrong = sides_kept(ob)
+    print(f"AROUND: a Dutch braid round the crown, 2 turns out to 5 cm, {len(path)} points ({on} on the cap), "
+          f"{len(sheets)} pick-up roots within {off * 1000:.2f} mm of the cap, {wrong} on the wrong side of their "
+          f"nearest turn; drawn in {dt * 1000:.0f} ms")
+    assert off < .002 and wrong == [0, 0], (off, wrong)
+    print(f"COST around a point (2 turns): {dt * 1000:.0f} ms to draw")
+    # the button: round the 3D cursor, French by default
+    bpy.context.scene.cursor.location = CENTRE + Vector((0, -.4, 1)).normalized() * HEAD
+    assert bpy.ops.hair_shapes.scalp_braid_around(radius=.04, turns=1.0) == {"FINISHED"}
+    ob2 = bpy.context.active_object
+    assert sb.is_scalp_braid(ob2) and ob2.hs_scalp.preset == "FRENCH" and ob2 is not ob
+    assert ob2.users_collection[0].name.startswith("Crown Braid") and len(bb.made_for(ob2)) >= 5
+    print(f"AROUND BUTTON: {ob2.name} round the 3D cursor, {len(bb.made_for(ob2))} pieces")
+
+
 if __name__ == "__main__":
     test_cornrow()
     test_rows_share_partings()
     test_redraw()
     test_button()
+    test_french_dutch()
+    test_tail()
+    test_around()
     print("scalp_braid: all passed")

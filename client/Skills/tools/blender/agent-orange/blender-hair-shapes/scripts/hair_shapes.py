@@ -11,7 +11,8 @@ Blockout (all in one collection, HairShapes by default):
   cover(shape, "BRAID" or "ROPE")    a braid or a rope wound round any bun shape (Smooth: none), as bun() round its
                                      ball; bun_braid.gather(shape): its gather point on the scalp, where its hair goes in
   scalp_braid(name, curve or points, cap, preset)  a braid lying on the scalp that takes hair in as it goes (a
-                                     cornrow): the weave and a pick-up sheet a side, roots only on the cap
+                                     cornrow, a French or Dutch braid): the weave and a pick-up sheet a side, roots
+                                     only on the cap; scalp_braids.around() winds one round a point (a crown)
   braid_live(name, curve, width, ...)  braid() kept live on your own curve (the AO Braid Weave modifier): move its
                                      points and the braid, its tail and its hair follow
   scalp_ring / scalp_spiral(cap, centre, ...)   paths round a centre over the scalp, for crown braids

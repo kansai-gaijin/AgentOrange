@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Scalp braids (1.2.144): braids that lie on the head and take in new hair as they go: cornrows (flat; French and
-Dutch braids, raised, to come), as hair_shapes.py's hs.scalp_braid().
+"""Scalp braids: braids that lie on the head and take in new hair as they go: cornrows (flat, 1.2.144), French and
+Dutch braids (raised, 1.2.145), as hair_shapes.py's hs.scalp_braid(); around() winds one round a point (a crown).
 
 The person's own curve, drawn over the head where the braid's middle runs (from its start at the hairline to where it
 leaves the scalp), is the braid's shape: it stays visible in its own section. From it, in Python, into the section's
@@ -15,8 +15,10 @@ leaves the scalp), is the braid's shape: it stays visible in its own section. Fr
     parting line lies Pick-up Width from the braid's middle, or half-way to the next scalp braid (less half of Parting:
     a thin line of scalp shows between rows; 0: they touch), so two rows never root the same scalp. Every root is on the
     hair cap: a pick-up whose root would land past the cap's rim (the face, the neck, an ear) is left out.
-Where the curve leaves the cap the pick-ups stop and the braid hangs on along the curve as it is. The add-on draws it all again when the curve was changed and is left alone (out of Edit Mode, no drag), as
-a bun's covering is (bun_braid: PENDING, SEEN, signature)."""
+    The braid's own path counts as a neighbour where it comes back beside itself (a spiral's next turn).
+Where the curve leaves the cap the pick-ups stop and the braid hangs on along the curve as it is, gathered at its end
+into a loose Tail that falls from there. The add-on draws it all again when the curve was changed and is left alone
+(out of Edit Mode, no drag), as a bun's covering is (bun_braid: PENDING, SEEN, signature)."""
 import math
 
 import bpy
@@ -30,11 +32,15 @@ except ImportError:  # imported as a plain script beside hair_shapes.py
 
 KIND = "scalp_braid"         # a scalp braid's section and curve (bun_braid.KIND)
 DRAWN = "hs_drawn"           # on a scalp braid's curve: the collection its weave and pick-ups go in
-PRESETS = (("CORNROW", "Cornrow", "Flat and thin, pressed onto the scalp, the plaits standing out on top"),)
+PRESETS = (("CORNROW", "Cornrow", "Flat and thin, pressed onto the scalp, the plaits standing out on top"),
+           ("FRENCH", "French", "Raised, the side strands crossing over the middle: the braid lies in the hair"),
+           ("DUTCH", "Dutch", "Raised, the side strands crossing under the middle: the plaits stand out on top"))
 # what a preset sets (only these: the rest stays as you set it)
-PRESET_VALUES = {"CORNROW": {"raised": 0.0, "under": True, "width_start": 0.004, "width_full": 0.008, "pickup": 0.012}}
+PRESET_VALUES = {"CORNROW": {"raised": 0.0, "under": True, "width_start": 0.004, "width_full": 0.008, "pickup": 0.012},
+                 "FRENCH": {"raised": 1.0, "under": False, "width_start": 0.008, "width_full": 0.016, "pickup": 0.03},
+                 "DUTCH": {"raised": 1.0, "under": True, "width_start": 0.008, "width_full": 0.016, "pickup": 0.03}}
 DEFAULTS = {"preset": "CORNROW", "width_start": 0.004, "width_full": 0.008, "raised": 0.0, "under": True,
-            "pickup": 0.012, "parting": 0.0015, "plait": 5.0, "seed": 0}
+            "pickup": 0.012, "parting": 0.0015, "plait": 5.0, "tail": 0.04, "tail_locks": 3, "seed": 0}
 STEP = 0.002        # the curve is read every 2 mm
 COLUMN = 0.0025     # a pick-up sheet's roots, along the parting line
 ROWS = 8            # each pick-up column: points from its root to its end inside the braid
@@ -69,7 +75,7 @@ def settings_class():
         raised: FloatProperty(name="Raised", default=0.0, min=0.0, max=1.0, subtype="FACTOR", update=_note_update,
                               description="0: a cornrow, pressed onto the scalp with its plaits half sunk; 1: a French or "
                                           "Dutch braid standing on the scalp, its pick-ups rising to it")
-        under: BoolProperty(name="Under", default=True, update=_note_update,
+        under: BoolProperty(name="Cross under", default=True, update=_note_update,
                             description="On: the side strands cross under the middle, so the plaits stand out on top "
                                         "(Dutch, cornrows). Off: over it, the braid lying in the hair (French)")
         pickup: FloatProperty(name="Pick-up width", default=0.012, min=0.002, unit="LENGTH", precision=4,
@@ -81,6 +87,11 @@ def settings_class():
                                description="The thin line of bare scalp between two rows; 0: the rows touch")
         plait: FloatProperty(name="Plait length", default=5.0, min=1.0, max=20.0, update=_note_update,
                              description="Each weave cycle (three plaits a side) along the braid, in its widths")
+        tail: FloatProperty(name="Tail", default=0.04, min=0.0, unit="LENGTH", precision=3, update=_note_update,
+                            description="Where the curve leaves the scalp: the braid is gathered at the curve's end and "
+                                        "loose hair falls this far past it; 0: none")
+        tail_locks: IntProperty(name="Tail locks", default=3, min=0, max=12, update=_note_update,
+                                description="Thin extra locks in the tail, each its own length, for an uneven tip")
         seed: IntProperty(name="Seed", default=0, min=0, update=_note_update)
     return ScalpBraidSettings
 
@@ -330,8 +341,16 @@ def _draw(hs, ob, st):
 
     def up(p):
         return hs._onto(up_tree, p)[1]
+    tail = None
+    if on < len(path) and st["tail"] > 0:  # past the scalp: gathered at the curve's end, a loose tail falling on
+        d, down = (path[-1] - path[-3]).normalized(), Vector((0.0, 0.0, -1.0))
+        tail, q = [path[-1]], path[-1]
+        for k in range(1, 9):
+            q = q + d.lerp(down, min(1.0, 0.15 * k)).normalized() * (st["tail"] / 8)
+            tail.append(q)
     made = hs.braid(f"{ob.name} weave", path, width=(w0, w1), turns=turns, strand_radius=0.40, depth=depth,
-                    resolution=max(96, int(length / 0.002)), collection=coll.name, up=up, seed=st["seed"], root=cap)
+                    tail=tail, tail_locks=st["tail_locks"] if tail else 0, resolution=max(96, int(length / 0.002)),
+                    collection=coll.name, up=up, seed=st["seed"], root=cap)
     made += _pickups(hs, ob, st, path, on, feet, wid, srf, turns, coll)
     tube = hs.tube_group()
     for o in made:
@@ -351,13 +370,17 @@ def _pickups(hs, ob, st, path, on, feet, wid, srf, turns, coll):
     if on < 4:
         return []
     th = _phase(path, wid, turns)
-    near = _near_paths(ob, path[:on], 2 * st["pickup"] + 0.01)
+    raised = st["raised"]
+    full = st["pickup"] * (1 + 0.5 * raised)
+    near = _near_paths(ob, path[:on], 2 * full + 0.01)
     others = np.concatenate([b for _o, b in near]) if near else np.zeros((0, 3))
+    own = np.array([tuple(feet[j][0]) for j in range(on)])  # its own path, where it comes back beside itself
+    sep = 3 * full
     cum = [0.0]
     for a, b in zip(path, path[1:]):
         cum.append(cum[-1] + (b - a).length)
+    own_cum = np.array(cum[:on])
     made = []
-    raised = st["raised"]
     for sgn, label in ((1, "left"), (-1, "right")):
         # where a strand reaches this side's edge: its pick-ups (every third of a weave cycle a side)
         edge = math.pi / 2 if sgn > 0 else 3 * math.pi / 2
@@ -375,9 +398,10 @@ def _pickups(hs, ob, st, path, on, feet, wid, srf, turns, coll):
             foot, nrm = feet[i]
             tan = (path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]).normalized()
             side = tan.cross(nrm).normalized() * sgn
-            reach = st["pickup"] * (1 + 0.5 * raised)
-            if len(others):  # half-way to a neighbouring row on this side
-                d = others - np.array(tuple(foot))
+            reach = full
+            beside = np.concatenate([others, own[np.abs(own_cum - cum[i]) > sep]])
+            if len(beside):  # half-way to a neighbouring row on this side (or its own next turn)
+                d = beside - np.array(tuple(foot))
                 dist = np.linalg.norm(d, axis=1)
                 facing = (d @ np.array(tuple(side))) > 0.3 * dist
                 if facing.any():
@@ -446,3 +470,19 @@ def braid_rows(cap, starts, ends, name="Cornrow", **values):
         pts = [hs._onto(srf, a.lerp(b, i / (n - 1)))[0] for i in range(n)]
         out.append(scalp_braid(f"{name}" if k == 0 else f"{name}.{k:03d}", pts, cap=cap, **values))
     return out
+
+
+def around(name, cap, centre, radius=0.06, turns=1.0, preset="FRENCH", start=0.0, clockwise=False, collection=None,
+           **values):
+    """A scalp braid wound round a point on the scalp (a crown braid, a halo): a spiral over the scalp round `centre`,
+    out to `radius` (measured over the scalp) in `turns` turns, its turns two Pick-up widths apart (1.5 x that when
+    raised), so each takes hair in up to half-way to the next. It starts no nearer the centre than one Pick-up width.
+    start, clockwise: as hs.scalp_spiral (0 towards the top of the head). Returns its curve, a scalp braid like any."""
+    hs = bb._hs()
+    preset = (preset or "FRENCH").upper()
+    vals = {**DEFAULTS, **PRESET_VALUES[preset], **values}
+    full = vals["pickup"] * (1 + 0.5 * vals["raised"])
+    r0 = max(radius - 2 * full * turns, full)
+    pts = hs.scalp_spiral(cap, centre, r0, radius, turns, start=start, clockwise=clockwise,
+                          points_per_turn=max(48, int(2 * math.pi * radius / 0.004)))
+    return scalp_braid(name, pts, cap=cap, preset=preset, collection=collection, **values)

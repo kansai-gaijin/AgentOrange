@@ -1941,6 +1941,44 @@ Build all of this in one collection, `HairShapes`.
     row's pick-ups should stop half-way; Tab into the second curve, move its points, Tab out; Ctrl+Z.
   - Not in this version: French and Dutch braids (raised), a loose tail where the curve leaves the scalp, a braid
     round a point (a crown), Make Editable.
+- **French and Dutch braids, the tail, and a braid round a point** (1.2.145): the scalp braid (1.2.144) raised and
+  crossed either way, a loose tail where it leaves the scalp, and one wound round a point.
+  - By hand: Braids and Buns > **Scalp Braid (on your curve)** > Cornrow, French or Dutch. The Scalp Braid panel has
+    **Preset** at its top (it sets Raised, Cross under, the widths and Pick-up width; change any after), **Raised** (0:
+    a cornrow, half sunk; 1: standing on the scalp, lifted 0.9 of its width, its pick-ups reaching 1.5 x as far and
+    rising to it), **Cross under** (on: the side strands cross under the middle, the plaits standing out, a Dutch
+    braid; off: over it, a French braid), and **Tail** and **Tail locks**.
+  - **The tail**: where the curve leaves the cap (the nape) the braid goes on along the curve with no pick-ups, is
+    gathered at the curve's end and falls on as loose hair, Tail long (4 cm by default; 0: none). A cornrow that runs
+    past the cap gets one too.
+  - **Scalp Braid around a Point**: put the 3D cursor on the scalp (Shift+right-click), click it: a braid (French by
+    default) wound round the cursor in a spiral out to Radius in Turns, its turns two pick-up widths apart, starting no
+    nearer the middle than one. The braid's own turns share their partings as two rows do: each takes hair in up to
+    half-way to the next. Its curve is a scalp braid like any: move its points, change it in the panel.
+  - From Python: `hs.scalp_braid(name, curve_or_points, cap, preset="FRENCH" or "DUTCH", raised=..., under=...,
+    tail=0.04, tail_locks=3)`; `hs.scalp_braids.around(name, cap, centre, radius=0.06, turns=1.0, preset="FRENCH",
+    start=0.0, clockwise=False)` (returns its curve).
+  - Tested in background Blender (`tests/scalp_braid.py`): one row as Cornrow, French and Dutch: lifted 0.55, 0.90
+    and 0.90 of its width, the raised ones' pick-ups reaching 44 mm (Pick-up width 3 cm x 1.5), every root within 1.5
+    mm of the cap; French and Dutch the same weave mirrored through the scalp (their strands 6.4 mm apart through it
+    on average, 0.7 mm along it), and a Dutch braid with Cross under off is the French one to 0.01 mm; the tail (3
+    strands and 3 locks, ending 34 mm below the curve's end; no pick-up within 12 mm of the hanging part); a Dutch
+    braid round the crown in 2 turns: every root on the cap, none on the wrong side of its own turn (without the
+    turns sharing partings, 186 of 346 were); the Around a Point button. The other tests' verdicts are unchanged.
+  - How they look was **not judged by eye**: nothing was rendered against a reference. To judge them, render (Cycles,
+    a three-quarter view and one from behind, Grow Hair on each) a French and a Dutch braid from the hairline down the
+    middle of the head to the nape with its tail, beside photos of each: does the French one lie in the hair and the
+    Dutch one stand out, do the pick-ups read as hair swept up into it, is the tail gathered at the elastic; and a
+    crown braid round the crown (Around a Point, 2 turns) from above: are its turns edge to edge with a thin parting.
+  - Cost of one change (background Blender, 4-core laptop CPU): while you move points in Edit Mode, the curve alone,
+    under 1 ms; on leaving Edit Mode a French or Dutch row drawn again in about 40 ms, a crown braid of 2 turns in
+    110-170 ms, then its hair grown again (Braided Bun's settings, Viewport 0.1): about 3.1 s in all for a 28 cm French
+    braid with its tail, about 2.1 s for a cornrow with one.
+  - Not yet tried by hand in a window: the preset menu, the panel's new rows, the tail on a real head and cap, Around
+    a Point with the 3D cursor. To check: draw a curve from the forehead over the top to below the nape; Scalp Braid >
+    French; Grow Hair; tick Cross under; set Tail to 8 cm; then Shift+right-click the crown, Scalp Braid around a Point,
+    Turns 2 in the redo panel.
+  - Not in this version: Make Editable for old buns and braids, and Grow Hair as one button.
 - `hs.scalp_ring(cap, centre, radius, lift, start, sweep)` and `hs.scalp_spiral(cap, centre, r0, r1,
   turns, lift)`: paths over the scalp round a centre, with distances measured along the scalp. Use
   them for a braid that wraps a crown, a bun's base or a halo.

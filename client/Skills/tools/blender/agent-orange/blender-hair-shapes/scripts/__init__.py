@@ -2194,6 +2194,50 @@ class HS_OT_scalp_braid(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class HS_OT_scalp_braid_around(bpy.types.Operator):
+    """A scalp braid wound round the 3D cursor, a crown braid or a halo: a spiral over the scalp out to Radius in Turns,
+    its turns two Pick-up widths apart, so each takes hair in up to the next. Put the 3D cursor on the scalp first
+    (Shift+right-click). Its curve is a scalp braid like any: move its points, change it in the Scalp Braid panel"""
+    bl_idname = "hair_shapes.scalp_braid_around"
+    bl_label = "Scalp Braid around a Point"
+    bl_options = {"REGISTER", "UNDO"}
+    preset: EnumProperty(name="Preset", default="FRENCH", items=hs.scalp_braids.PRESETS)
+    radius: FloatProperty(name="Radius", default=0.06, min=0.01, unit="LENGTH", precision=3,
+                          description="How far out over the scalp the braid ends, from the 3D cursor")
+    turns: FloatProperty(name="Turns", default=1.0, min=0.25, max=6.0,
+                         description="How many times it winds round; the turns lie two Pick-up widths apart")
+    start: FloatProperty(name="Start", default=0.0, min=-360.0, max=360.0,
+                         description="Where round the point it starts, in degrees (0: towards the top of the head)")
+    clockwise: BoolProperty(name="Clockwise", default=False, description="Wind it clockwise, seen from outside the head")
+
+    @classmethod
+    def poll(cls, context):
+        if context.scene.hs_cap is None and context.scene.hs_surface is None:
+            cls.poll_message_set("Set the Head (and make the Hair cap) first")
+            return False
+        return True
+
+    def execute(self, context):
+        if context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        cap = context.scene.hs_cap or context.scene.hs_surface
+        coll = _section_collection(context, "Crown Braid")
+        try:
+            ob = hs.scalp_braids.around(coll.name, cap, context.scene.cursor.location.copy(), radius=self.radius,
+                                        turns=self.turns, preset=self.preset, start=self.start,
+                                        clockwise=self.clockwise, collection=coll.name)
+        except ValueError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        for o in context.selected_objects:
+            o.select_set(False)
+        context.view_layer.objects.active = ob
+        ob.select_set(True)
+        self.report({"INFO"}, f"{ob.name}: a braid round the 3D cursor; move its points and it is drawn again when you "
+                              "leave Edit Mode; Grow Hair in its panel")
+        return {"FINISHED"}
+
+
 class HS_PT_scalp_braid(bpy.types.Panel):
     """The selected scalp braid's settings (kept on its curve) and its hair."""
     bl_label = "Scalp Braid"
@@ -2230,7 +2274,8 @@ class HS_PT_scalp_braid(bpy.types.Panel):
             lay.operator("hair_shapes.cover_hair", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
 
 
-SCALP_ROWS = ("width_start", "width_full", "pickup", "parting", "plait", None, "seed")
+SCALP_ROWS = ("preset", None, "raised", "under", "width_start", "width_full", "pickup", "parting", "plait", None,
+              "tail", "tail_locks", "seed")
 
 
 def _cover_rows(context, lay, ob):
@@ -2708,7 +2753,8 @@ class HS_PT_panel(bpy.types.Panel):
         box.label(text="Braids and Buns")
         box.operator_menu_enum("hair_shapes.add_bun", "shape", text="Add Bun", icon="MESH_UVSPHERE")
         box.operator("hair_shapes.braid_live", text="Live Braid along Curve", icon="CURVE_DATA")
-        box.operator("hair_shapes.scalp_braid", text="Cornrow (on your curve)", icon="CURVE_DATA")
+        box.operator_menu_enum("hair_shapes.scalp_braid", "preset", text="Scalp Braid (on your curve)", icon="CURVE_DATA")
+        box.operator("hair_shapes.scalp_braid_around", text="Scalp Braid around a Point", icon="FORCE_VORTEX")
         row = box.row(align=True)
         row.operator("hair_shapes.braid", icon="CURVE_DATA")
         row.operator("hair_shapes.bun", text="Braided Bun", icon="MESH_UVSPHERE")
@@ -2747,6 +2793,7 @@ CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_sha
            HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
            HS_OT_bun, HS_OT_braid, HS_OT_add_bun, HS_OT_bun_flip, HS_OT_bun_mark_root, HS_OT_bun_clear_root, HS_OT_braid_live,
            HS_OT_cover_redraw, HS_OT_bun_gather, HS_OT_bun_gathered, HS_OT_cover_hair, HS_OT_scalp_braid,
+           HS_OT_scalp_braid_around,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project, HS_PT_panel,
            HS_PT_settings, HS_PT_material, HS_PT_bun, HS_PT_braid, HS_PT_scalp_braid)
 
