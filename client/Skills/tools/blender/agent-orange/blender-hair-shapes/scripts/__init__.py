@@ -39,6 +39,7 @@ from bpy_extras.io_utils import ExportHelper
 
 from . import hair_shapes as hs
 from . import ref_views
+from . import studio
 
 # The ends (Convert Section, Strands from Hair Shapes): Trim cuts each strand by a random 0..Trim; Thin Tips
 # (hs.thin_tips) by a random share of its length, most of them a little, and each clump by its own share; Tip Fade
@@ -2277,6 +2278,8 @@ class HS_PT_project(bpy.types.Panel):
 
     def draw(self, context):
         sc, lay = context.scene, self.layout
+        if not studio.is_studio(context):
+            lay.operator("hair_shapes.open_studio", icon="WORKSPACE")
         col = lay.column(align=True)
         row = col.row(align=True)
         row.operator_menu_enum("hair_shapes.use_project", "project", text=_project_label(context),
@@ -2383,6 +2386,7 @@ def register():
                                                  description="While you drag a bun shape or a live braid (or its "
                                                              "points), its hair shows its guides only, then all of it "
                                                              "again: for a slow machine")
+    studio.register()
     ref_views.register()  # its panel comes second in the Hair tab (bl_order): after the project and its head
     for c in CLASSES:
         bpy.utils.register_class(c)
@@ -2442,5 +2446,6 @@ def unregister():
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
     ref_views.unregister()
+    studio.unregister()
     del bpy.types.Scene.hs_shapes, bpy.types.Scene.hs_surface, bpy.types.Scene.hs_material, bpy.types.Scene.hs_viewport
     del bpy.types.Scene.hs_cap, bpy.types.Scene.hs_bun_arrows, bpy.types.Scene.hs_light_edit

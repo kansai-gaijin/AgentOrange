@@ -2310,6 +2310,31 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   Settings and Hair Material for the selected hair. The Hair Shapes tab runs Project, Outliner,
   Selection, Build Meshes (was Conversion), Viewport, Shortcuts. Only labels and order changed: every
   operator id is the same.
+- **Hair Studio (1.2.138):** a workspace (a tab along the top of the window, like Layout or UV Editing) laid out
+  for hair. **Open Hair Studio** at the top of the Hair tab's Project panel, or in the right-click menu of the
+  workspace tabs, adds it to the open file the first time and switches to it after that (no second copy). It
+  brings no objects, and it is saved with the file like any other workspace. Blender's own + menu of new
+  workspaces can't take an add-on's entry.
+  - The screen: the main 3D view (the Hair Shapes tool on, Solid shading, the sidebar open), a narrow **reference
+    view** right of it (a 3D view that looks through a camera of its own: a local camera), Blender's Outliner and
+    Properties on the right. The status bar is the window's. Filter Add-ons stays off, so other add-ons show there
+    too. The workspace carries the custom property `hs_studio`, by which the add-on knows it.
+  - It ships as `scripts/hair_studio.blend` (158 KB), appended with `bpy.ops.workspace.append_activate`. Blender
+    can't make a workspace from Python, and splitting an editor needs a window, so `scripts/hair_studio_build.py`
+    rebuilds the template in a windowed Blender (the command is at its top). It was saved with Blender 5.3.1.
+  - Blender drops a workspace's tools and its sidebar tab when it is appended. So the add-on switches the Hair
+    Shapes tool on once the window shows the studio. The sidebar's tab can't be set from Python: if it opens on
+    another tab, click **Hair** on the sidebar's edge once, and the file keeps it.
+  - From Python: `from <add-on package> import studio; studio.open_studio(bpy.context)` returns (workspace,
+    appended); `studio.find()` is the studio in this file or None; `studio.is_studio(context)`.
+  - Tested in background (`tests/studio.py`): appended once with 4 editors (2 3D views, Outliner, Properties), the
+    reference view on its local camera, Solid shading, the tag, no objects added, a second click adds no copy, and
+    the studio is still there after save and reload. In a windowed Blender started by a script: the window
+    switches to the studio, the Hair Shapes tool comes on, a second click from Layout switches back with no copy;
+    the sidebar opened on Item (see above). **Not tried by hand.** To check it: in Layout, Hair tab > Open Hair
+    Studio; check the tool and the four editors, drag the borders between them, click Hair in the sidebar if it is
+    not open. Right-click a workspace tab > Open Hair Studio from Layout. Save, reopen, click Open Hair Studio
+    again: still one Hair Studio tab.
 - Turn off **Attach Head to Project** in New Project, or use `S.project(head, name, attach_head=False)`,
   to read a head without changing its tags or parent. Keep the project root and the head together
   yourself when moving or appending such a project.
