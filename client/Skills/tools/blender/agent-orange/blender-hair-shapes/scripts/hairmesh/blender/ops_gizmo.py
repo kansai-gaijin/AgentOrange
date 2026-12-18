@@ -733,7 +733,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         self.level_h = defaultStep(v.P)
         self.follow = MeshFollow(v.root, self.st); self.M = None   # (4.0: the converted meshes inside follow the drag)
         from .hold import RootHold
-        self.roots_keep = RootHold(context, v.root, v.P, tg.anchors) if self.mode == 'TRANSLATE' else None   # (1.2.132, 1.2.154: a root moved slides over the scalp)
+        self.roots_keep = RootHold(context, v.root, v.P, tg.anchors)   # (1.2.132, 1.2.154: a root moved slides over the scalp; 1.2.155: the rings and the boxes hold it too)
         from .snapping import Snapper
         self.snapper = Snapper.of(context, v, tg.anchors, self.follow.names) if self.mode == 'TRANSLATE' else None   # (1.2.150: Blender's snapping)
         set_drag(self.st.pos, self.st.quat, v.root)
@@ -821,11 +821,12 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             drawmod.snap_curve = slid.id if slid is not None else None
         elif st.snap is not None:
             st.snap = None; drawmod.snap_curve = None
+        if slid is None and getattr(self, 'roots_keep', None) is not None:
+            from .hold import aim_of
+            free = self.mode == 'TRANSLATE' and self.k is None
+            self.roots_keep.apply(P, aim_of(v) if free else None)   # (1.2.154: the roots back on the scalp; the view handle: under their place on screen; 1.2.155: a turn, a scale: over the nearest point)
         if self.mode == 'TRANSLATE' and slid is None:
-            if getattr(self, 'roots_keep', None) is not None:
-                from .hold import aim_of
-                self.roots_keep.apply(P, aim_of(v) if self.k is None else None)   # (1.2.154: the roots back on the scalp; the view handle: under their place on screen)
-            slide_held(v, P, st.list)                               # (an attached end slides along its curve, or comes off)
+            slide_held(v, P, st.list)                             # (an attached end slides along its curve, or comes off)
         edit.gizmoMoved(P, st)
         cand = None
         if self.mode == 'TRANSLATE' and len(st.list) == 1:          # S.weldCand (4694)

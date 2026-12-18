@@ -13,7 +13,12 @@ on it; the target marked for the viewport.
 1.2.154: the dragged anchor stays under the cursor (at the offset it was grabbed at, within a pixel) on the plane facing
 the view through where it started, from every view, over the head or not; several anchors keep their offsets; X / Y /
 Z and a typed value during the drag; Esc puts them back; a root slides over the scalp under the cursor, on its edge
-when aimed past it."""
+when aimed past it.
+
+1.2.155: a root ends on the scalp after every way of moving it: G with an axis and a typed value, R, S, the gizmo's
+ring and box, snapping, the gizmo from Python, a tool that moves anchors (Snap to Mirror Plane), a change saved from
+Python, Reverse (the new root), Apply Symmetry (the mirrored roots), Duplicate then G, with the head hidden; past the
+cap's edge on the edge; a root off the scalp in an older file stays until it is moved."""
 import math
 import sys
 from pathlib import Path
@@ -474,6 +479,241 @@ def test_drag_keys():
     print('drag keys: offsets, X, typed, Esc: ok')
 
 
+# ---------------- 1.2.155: roots firm on the scalp, whatever moves them ----------------
+
+hold = get('blender.hold')
+
+
+class Turn(ops_transform._Transform):
+    """R, as HAIRMESH_OT_rotate_anchors runs it"""
+    mode = 'rotate'
+
+    def report(self, *_a):
+        pass
+
+
+class Size(ops_transform._Transform):
+    """S, as HAIRMESH_OT_scale_anchors runs it"""
+    mode = 'scale'
+
+    def report(self, *_a):
+        pass
+
+
+def fresh(d, group='Locks'):
+    """a new curve of three anchors rooted on the hair cap in direction d from the head's middle (as drawn: just over
+    the cap), hanging down and back"""
+    d = d.normalized()
+    r = CENTRE + d * (HEAD + .0003 + .0006)
+    cid = S.curve(group, [r, r + d * .02 + Vector((0., -.03, 0.)), r + d * .03 + Vector((0., -.06, -.04))])
+    root, P = S._current()
+    return root, P, next(c for c in P.curves() if c.id == cid)
+
+
+def most_of(root, P):
+    return P.S.scale * .012 * root.matrix_world.to_scale().x
+
+
+def on_scalp(root, P, a):
+    """whether anchor a stands on the hair cap: within a drawn root's height of it"""
+    return off_cap(world(root, a.pos)) < most_of(root, P) + 1e-5
+
+
+def at_rim(root, P, a):
+    """whether anchor a stands on the cap's edge (its lowest ring, at the hairline)"""
+    return on_scalp(root, P, a) and abs(world(root, a.pos).z - (CENTRE.z + HAIRLINE)) < most_of(root, P) + .002
+
+
+def arc(c, r, a0, a1, n=24):
+    return [(c[0] + r * math.cos(a0 + (a1 - a0) * k / n), c[1] + r * math.sin(a0 + (a1 - a0) * k / n)) for k in range(n + 1)]
+
+
+def test_roots_firm():
+    """a root ends on the scalp after every way of moving it, whether the head shows or not; aimed past the cap's
+    edge it stays on the edge; a root that did not move stays where it is (an older file opens unchanged)"""
+    snap_to({'INCREMENT'}, on=False)
+    cam = Camera(25., 15.)
+    said = []
+
+    # G with an axis and a typed value: 1 m along X, far past the cap: on its edge; confirmed, still there
+    root, P, c = fresh(Vector((.2, -.1, 1.)))
+    a = c.anchors[0]
+    s = cam.screen(world(root, a.pos))
+    tr, ctx = grab(root, cam, [a.id], [s, s], keys=('X', 'ONE'))
+    tr._modal(ctx, event(*s))
+    assert at_rim(root, P, a), (world(root, a.pos), off_cap(world(root, a.pos)))
+    tr._finish(ctx)
+    root, P = S._current()
+    assert at_rim(root, P, P.anchors[a.id])
+    said.append('G X 1 m: on the edge')
+
+    # R and S of a whole curve, its root among the anchors; the gizmo's ring and box the same
+    root, P, c = fresh(Vector((-.3, .2, 1.)))
+    ids = [x.id for x in c.anchors]; a = c.anchors[0]; start = a.pos.clone()
+    piv = cam.screen(world(root, c.anchors[1].pos))
+    for how in ('R', 'S', 'gizmo ring', 'gizmo box'):
+        if how in ('R', 'S'):
+            view = FakeView(root, cam); use_view(view, cam); choose(ids)
+            op = (Turn if how == 'R' else Size)(); ctx = context(view)
+            path = arc(piv, 80, 0., 1.6) if how == 'R' else line((piv[0] + 40, piv[1]), (piv[0] + 120, piv[1]), 20)
+            op.invoke(ctx, event(*path[0]))
+            for x, y in path[1:]:
+                op._modal(ctx, event(x, y))
+        else:
+            view = FakeView(root, cam); use_view(view, cam); choose(ids)
+            op = Gizmo(); op.mode = 'ROTATE' if how == 'gizmo ring' else 'SCALE'; op.axis = 'VIEW'; ctx = context(view)
+            g0 = cam.screen(edit_pivot(root, ids))
+            path = arc(g0, 80, 0., 1.6) if how == 'gizmo ring' else line((g0[0] + 40, g0[1]), (g0[0] + 160, g0[1] - 60), 20)
+            assert op.invoke(ctx, event(*path[0])) == {'RUNNING_MODAL'}
+            for x, y in path[1:]:
+                op._move(ctx, event(x, y))
+        assert a.pos.distanceTo(start) > .003 and on_scalp(root, P, a), (how, a.pos.distanceTo(start), off_cap(world(root, a.pos)))
+        op._cancel(ctx)
+        assert a.pos.distanceTo(start) < 1e-12, how
+    said.append('R, S, the gizmo ring and box: on the scalp')
+
+    # snapping: the root dragged onto the box's corner (Vertex) stays on the scalp, the target still shown
+    root, P, c = fresh(Vector((.6, -.3, 1.)))
+    a = c.anchors[0]; start = a.pos.clone()
+    cam0 = Camera(0.)
+    corner = BOX + Vector((-BOX_HALF, -BOX_HALF, BOX_HALF))
+    snap_to({'VERTEX'})
+    s, t = cam0.screen(world(root, a.pos)), cam0.screen(corner)
+    d, ctx = drag(root, cam0, [a.id], a.id, line(s, (t[0] + 2, t[1] + 2)))
+    assert drawmod.snap_mark is not None and (Vector(drawmod.snap_mark) - corner).length < 1e-5, drawmod.snap_mark
+    assert on_scalp(root, P, a) and a.pos.distanceTo(start) > .003, off_cap(world(root, a.pos))
+    d._drag_end(ctx, cancel=True)
+    snap_to({'INCREMENT'}, on=False)
+    said.append('snapped: on the scalp')
+
+    # the gizmo without the mouse (Python, Adjust Last Operation): a move, a turn, a scale
+    for kw in ({'mode': 'TRANSLATE', 'axis': 'X', 'delta': (.3, 0., 0.)},
+               {'mode': 'ROTATE', 'axis': 'VECTOR', 'axis_vector': (1., 0., 0.), 'angle': 1.2},
+               {'mode': 'SCALE', 'axis': 'VIEW', 'scale': (2.5, 2.5, 2.5)}):
+        root, P, c = fresh(Vector((-.1, -.5, 1.)))
+        a = c.anchors[0]; start = a.pos.clone()
+        choose([x.id for x in c.anchors] if kw['mode'] != 'TRANSLATE' else [a.id])
+        assert bpy.ops.hairmesh.gizmo_drag(**kw) == {'FINISHED'}, kw
+        root, P = S._current(); a = P.anchors[a.id]
+        assert a.pos.distanceTo(start) > .003 and on_scalp(root, P, a), (kw, off_cap(world(root, a.pos)))
+    said.append('the gizmo from Python: on the scalp')
+
+    # a tool that moves anchors and saves (Snap to Mirror Plane): a root put inside the head comes out on the scalp
+    root, P, c = fresh(Vector((-.6, .1, 1.)))
+    a = c.anchors[0]
+    choose([a.id])
+    assert bpy.ops.hairmesh.snap_mirror_plane() == {'FINISHED'}
+    root, P = S._current(); a = P.anchors[a.id]
+    assert abs(a.pos.x - P.S.center.x) < most_of(root, P) and on_scalp(root, P, a), (a.pos, off_cap(world(root, a.pos)))
+    said.append('Snap to Mirror Plane: on the scalp')
+
+    # any change saved from Python: a root moved by the model alone is held at the next save, past the edge on it
+    root, P, c = fresh(Vector((.1, .6, 1.)))
+    a = c.anchors[0]
+    a.pos.copy(V3(*coords.from_blender(*(root.matrix_world.inverted() @ (CENTRE + Vector((0., .5, -.2)))))))
+    session.save_project(root, P)
+    assert at_rim(root, P, a), (world(root, a.pos), off_cap(world(root, a.pos)))
+    said.append('moved by Python and saved: on the edge')
+
+    # an older file: a root off the scalp stays there when read and saved, until it is moved
+    root, P, c = fresh(Vector((.4, .4, 1.)))
+    a = c.anchors[0]
+    up = V3(*coords.from_blender(*(root.matrix_world.inverted().to_3x3() @ Vector((0., 0., .01)))))
+    a.pos.add(up)
+    hold.note(root, P)                                              # (as if the file had it so)
+    session.save_project(root, P)
+    off = world(root, a.pos)
+    assert off_cap(off) > .008
+    session.forget(root.name)
+    root, P = S._current(); a = P.anchors[a.id]
+    session.save_project(root, P)
+    assert (world(root, a.pos) - off).length < 1e-6                 # (read again and saved: unchanged)
+    a.pos.add(V3(.001, 0., 0.))
+    session.save_project(root, P)
+    assert on_scalp(root, P, a), off_cap(world(root, a.pos))
+    said.append('an older root: unchanged until moved')
+
+    # Reverse: the old tip, now the root, goes onto the scalp's nearest point; the old root stays
+    root, P, c = fresh(Vector((-.2, -.2, 1.)))
+    tip, old = c.anchors[-1], c.anchors[0]
+    was = old.pos.clone()
+    select.store(bpy.context.scene.hairmesh, Selection([c.id], []))
+    assert bpy.ops.hairmesh.reverse_curves() == {'FINISHED'}
+    root, P = S._current(); c = next(x for x in P.curves() if x.id == c.id)
+    assert c.anchors[0].id == tip.id and on_scalp(root, P, c.anchors[0]), off_cap(world(root, c.anchors[0].pos))
+    assert c.anchors[-1].pos.distanceTo(was) < 1e-12
+    said.append('Reverse: the new root on the scalp')
+
+    # Apply Symmetry: the mirrored root goes on the scalp; the root it copies, off it in an older file, stays
+    gid = S.group('Side')
+    root, P, c = fresh(Vector((-.5, -.2, 1.)), group='Side')
+    a = c.anchors[0]
+    a.pos.add(V3(*coords.from_blender(*(root.matrix_world.inverted().to_3x3() @ Vector((0., 0., .008))))))
+    g = P.items[gid]
+    g.sym = {'on': True, 'axis': 'x'}
+    hold.note(root, P)
+    session.save_project(root, P)
+    off = world(root, a.pos)
+    select.store(bpy.context.scene.hairmesh, Selection([g.id], []))
+    assert bpy.ops.hairmesh.apply_symmetry() == {'FINISHED'}
+    root, P = S._current()
+    mg = next(x for x in P.items.values() if getattr(x, 'name', '') == g.name + ' mirror')
+    roots = [x.anchors[0] for x in get('core.groups').curvesIn(P, mg)]
+    assert roots and all(on_scalp(root, P, x) for x in roots), [off_cap(world(root, x.pos)) for x in roots]
+    assert (world(root, P.anchors[a.id].pos) - off).length < 1e-6
+    said.append('Apply Symmetry: the mirrored root on the scalp')
+
+    # Duplicate, then G: the copy's root slides over the scalp
+    root, P, c = fresh(Vector((.3, -.4, 1.)))
+    select.store(bpy.context.scene.hairmesh, Selection([c.id], []))
+    assert bpy.ops.hairmesh.duplicate() == {'FINISHED'}
+    root, P = S._current()
+    copy = P.curves()[-1]
+    assert copy.id != c.id and on_scalp(root, P, copy.anchors[0])
+    s = cam.screen(world(root, copy.anchors[0].pos))
+    tr, ctx = grab(root, cam, [x.id for x in copy.anchors], line(s, (s[0] + 90, s[1] - 70), 15))
+    tr._finish(ctx)
+    root, P = S._current(); r = P.anchors[copy.anchors[0].id]
+    assert r.pos.distanceTo(c.anchors[0].pos) > .003 and on_scalp(root, P, r), off_cap(world(root, r.pos))
+    said.append('Duplicate and G: on the scalp')
+
+    # the head and the cap hidden: the drag of a root still holds it on the scalp
+    head, capo = bpy.data.objects['Head'], bpy.data.objects['Cap']
+    head.hide_viewport = capo.hide_viewport = True
+    root, P, c = fresh(Vector((0., -.3, 1.)))
+    a = c.anchors[0]; start = a.pos.clone()
+    s = cam.screen(world(root, a.pos))
+    d, ctx = drag(root, cam, [a.id], a.id, line(s, (s[0] + 200, s[1] + 150)), keep=True)
+    root, P = S._current(); a = P.anchors[a.id]
+    head.hide_viewport = capo.hide_viewport = False                 # (shown again to measure: off_cap reads the cap as shown)
+    assert a.pos.distanceTo(start) > .003 and on_scalp(root, P, a), off_cap(world(root, a.pos))
+    said.append('head hidden: on the scalp')
+
+    # what the save costs: the roots compared at every save, held when one moved
+    import time
+    root, P = S._current()
+    t = time.perf_counter()
+    for _ in range(20):
+        hold.hold_moved(root, P)
+    idle = (time.perf_counter() - t) / 20 * 1000
+    a = P.curves()[0].anchors[0]
+    a.pos.add(V3(.02, 0., 0.))
+    t = time.perf_counter()
+    got = hold.hold_moved(root, P)
+    busy = (time.perf_counter() - t) * 1000
+    assert got == [a]
+    session.save_project(root, P)
+    print(f'COST roots held at a save: {idle:.2f} ms with none moved, {busy:.1f} ms with one moved ({len(P.curves())} curves)')
+    print('roots firm:', '; '.join(said))
+
+
+def edit_pivot(root, ids):
+    """the gizmo's place for these anchors: their middle (world)"""
+    root, P = S._current()
+    ps = [world(root, P.anchors[i].pos) for i in ids]
+    return sum(ps, Vector()) / len(ps)
+
+
 if __name__ == '__main__':
     setup()
     test_snap()
@@ -481,4 +721,5 @@ if __name__ == '__main__':
     test_under_cursor()
     test_grab_gizmo_follow()
     test_drag_keys()
+    test_roots_firm()
     print('Move checks passed')

@@ -318,3 +318,32 @@ def holdRoots(roots, heights, ground, aim=None):
             continue
         a.pos.copy(p); out.append(a)
     return out
+
+
+ON_TOL = 1e-6                                                       # offGround: of the model's size, the play of "on it"
+
+
+def offGround(ground, p, most, tol=0.0):
+    """whether the point p stands off the ground: under it, or farther from its nearest point than `most` (the most a
+    root stands over it, rootHeights) by more than `tol`. A point past a scalp's edge is as far as its distance to
+    the edge. None when the ground has no point near"""
+    h = ground.nearest(p)
+    if h is None:
+        return None
+    d = p.clone().sub(h[0])
+    return d.dot(h[1]) < -tol or d.length() > most + tol
+
+
+def holdOff(roots, heights, ground, most, tol=0.0):
+    """(ours, Hair from Shapes 1.2.155) the roots that stand off the ground (offGround) put back over its nearest point,
+    each at its height of `heights` (rootHeights: what it had before it was moved); the others stay where they are.
+    Returns the anchors moved"""
+    out = []
+    for a, h in zip(roots, heights):
+        if not offGround(ground, a.pos, most, tol):
+            continue
+        got = onto(ground, a.pos)
+        if got is None:
+            continue
+        a.pos.copy(lifted(got, min(max(h, 0.0), most))); out.append(a)
+    return out

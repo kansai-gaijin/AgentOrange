@@ -2296,6 +2296,38 @@ only adds the root of each converted lock and the strands.
     gizmo's view handle. **Not tried by hand in a window.** To check it: drag an anchor of a curve standing off the
     head across the head (it should stay under the cursor, not drop onto the head); drag a root over the scalp and
     out past the hairline (it should stop on the hairline); start dragging, press X, type 0.01, Enter.
+- **Roots stay on the scalp** (1.2.155), whatever moves them. A root (the first anchor of a hair curve) goes on the
+  scene's Hair cap (one made for this head), else on the head, shown or hidden, at the height it had over it (at most
+  what a click lifts it, or the Distance from Head when more).
+  - While moving: the drag, G and the gizmo's view handle slide it under its place on screen (1.2.154); an axis, a
+    typed value, the gizmo's arrows, **R**, **S** and the gizmo's ring and boxes put it over the scalp's point
+    nearest to where the move takes it, at every step. A snapped root does the same after the snap. Aimed past the
+    cap's edge, it stops on the edge.
+  - After any other change: every save of the project compares the roots with where they stood when the project was
+    last read or saved; a root that moved and now stands off the scalp (under it, past its edge or higher than a
+    drawn root) goes back over the scalp's nearest point, at the height it had before. Every tool that changes the
+    project saves it this way; tested with Snap to Mirror Plane, the gizmo run from Python (as Adjust Last Operation
+    runs it) and a change made from Python then saved (`session.save_project`). The brushes, Smooth and Even Out
+    were not tested on their own (Even Out leaves the curve ends where they are).
+  - **Reverse**: the old tip becomes the root; when it is off the scalp it moves onto the scalp's nearest point (at
+    most a drawn root's height over it); the old root, now the tip, stays where it is.
+  - **Apply Symmetry**: a mirrored root off the scalp (a head that is not quite even) moves onto it. **Duplicate**:
+    the copy starts on the original (on the scalp) and G slides it over the scalp.
+  - A root that does not move stays where it is: an older file with roots off the scalp opens unchanged, and a
+    root moves onto the scalp only when it is next moved. Curves made new (drawn, or from Python's `S.curve`) are
+    left as they are made.
+  - From Python: `hold.hold_moved(root, P)` (what the save runs), `hold.hold_these(context, root, P, anchors)`,
+    `hold.scalp_ground(scene, root, P)`.
+  - Cost: 0.04 ms a save when no root moved, under 1 ms when one did (17 curves in the test).
+  - Tested in background Blender (`tests/move.py`, the ball head, its cap and the box): G along X typed 1 m (on the
+    cap's edge, also after confirming), R, S, the gizmo's ring and box on a whole curve, a root snapped to the box's
+    corner, the gizmo run from Python (a move, a turn, a scale), Snap to Mirror Plane on a side root (inside the
+    head, then on the scalp), a root moved from Python and saved (on the edge), an older root off the scalp (kept
+    when read again and saved, held once moved 1 mm), Reverse, Apply Symmetry, Duplicate then G, and a drag with the
+    head and the cap hidden. **Not tried by hand in a window.** To check it: select a whole curve and press R, then
+    S (its root should stay on the scalp); press G, X, type 1, Enter on a root (it should stop on the hairline);
+    Reverse a curve whose tip hangs below the hairline (the new root should go onto the scalp); hide the head and
+    drag a root.
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Simplify > Keep All** (1.2.68) keeps every sampled point as an anchor, including the extra
     samples at steep edges. Use it for a precise trace. Even the lowest By Tolerance setting fits a

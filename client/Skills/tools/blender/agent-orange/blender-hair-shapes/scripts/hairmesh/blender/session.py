@@ -171,6 +171,7 @@ def bind(root, proj, txt, head_txt):
     _refer(root)
     _set_conv(root, proj)
     _cache[root.name] = (txt.name, _key(txt.as_string(), root), proj)
+    _note_roots(root, proj)                                         # (1.2.155: roots as made or opened stay where they are until they move)
     _sync_rows(proj)
 
 
@@ -324,6 +325,7 @@ def save_project(root, proj, *, head=False):
             root['hairmesh_head_text'] = old.name
     _refer(root)
     _cache[root.name] = (txt.name, _key(text, root), proj)
+    _note_roots(root, proj)                                         # (1.2.155: what the next save compares the roots with)
 
 
 def get_project(root):
@@ -375,6 +377,7 @@ def _parse(root, txt, text, h):
     from ..core.crowntool import recordSym
     recordSym(proj)                                                 # (4.3: a model read again is the state after a frame: the next crownSymSync compares with it)
     _cache[root.name] = (txt.name, h, proj)
+    _note_roots(root, proj)                                         # (1.2.155: roots as read stay where they are until they move)
     return proj
 
 
@@ -392,6 +395,7 @@ def sync(root, proj):
     moved, toasts = frameSync(proj, edges)
     m, t = followFrames(proj, edges)                                # (the ribbons come last in the frame, 14823: a root that moved waits for the next frame, whose crown part runs first)
     moved = list(moved) + m; toasts = list(toasts) + t
+    moved += _hold_roots(root, proj)                                # (1.2.155: a root moved off the scalp goes back on it)
     if edges:
         from . import live
         live.touch(root, [c.id for c in edges])                     # (S.surfDirty there)
@@ -404,8 +408,26 @@ def sync(root, proj):
     return moved
 
 
+def _hold_roots(root, proj):
+    """hold.hold_moved: the roots moved since the last read or save, back on the scalp when off it; never raises"""
+    try:
+        from .hold import hold_moved
+        return hold_moved(root, proj)
+    except Exception as e:                                          # (the save goes on: the roots stay where the change put them)
+        errorlog.record('session: the roots held on the scalp')
+        print('Hair Shapes roots held:', repr(e))
+        return []
+
+
+def _note_roots(root, proj):
+    from .hold import note
+    note(root, proj)
+
+
 def forget(root_name=None):
     """Drops the cache (all of it, or one root's): tests and file reloads."""
+    from .hold import forget as forget_roots
+    forget_roots(root_name)                                         # (1.2.155: the roots noted, hold.note)
     if root_name is None:
         _cache.clear(); _state.clear(); _current.clear(); _saved.clear(); _mesh_written.clear(); _uid.clear(); _frame.clear(); _iso.clear(); _iso_tok.clear()
     else:

@@ -1365,7 +1365,7 @@ class HAIRMESH_OT_select_circle(bpy.types.Operator):
 
 
 class HAIRMESH_OT_reverse_curves(bpy.types.Operator):
-    """Reverse the direction of the selected curves: the root (diamond anchor) becomes the tip; frozen handles, guide hits and attachments stay in place"""
+    """Reverse the direction of the selected curves: the root (diamond anchor) becomes the tip, and the new root moves onto the scalp's nearest point when it is off the scalp; frozen handles, guide hits and attachments stay in place"""
     bl_idname = 'hairmesh.reverse_curves'
     bl_label = 'Reverse Hair Shapes Curves'
     bl_options = {'REGISTER', 'UNDO'}
@@ -1380,7 +1380,12 @@ class HAIRMESH_OT_reverse_curves(bpy.types.Operator):
         if not cs:
             self.report({'INFO'}, 'Select curves first')
             return {'CANCELLED'}
-        return _finish_edit(context, root, P, self.report, 'Curve direction reversed' if len(cs) == 1 else f'{len(cs)} curves reversed')
+        from .hold import hold_these
+        held = hold_these(context, root, P, [c.anchors[0] for c in cs if c.anchors])   # (1.2.155: the new root, the old tip, onto the scalp's nearest point)
+        said = 'Curve direction reversed' if len(cs) == 1 else f'{len(cs)} curves reversed'
+        if held:
+            said += f'; {"its new root" if len(held) == 1 else f"{len(held)} new roots"} moved onto the scalp'
+        return _finish_edit(context, root, P, self.report, said)
 
 
 RECALC_DONE = 'Nothing to recalculate: Recalculate acts only on a handle frozen by "Delete Anchor, Keep Shape" or on a Smoothness below 1'

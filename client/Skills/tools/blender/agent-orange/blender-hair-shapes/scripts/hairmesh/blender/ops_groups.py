@@ -1096,6 +1096,8 @@ class HAIRMESH_OT_apply_symmetry(bpy.types.Operator):
         mgs, msg = SYM.applyTogether(P, g)                          # (with the groups holding its ends that still mirror live: the confirmation of the invoke)
         if not mgs:
             return {'CANCELLED'}
+        from .hold import hold_these
+        hold_these(context, root, P, [c.anchors[0] for m in mgs for c in G.curvesIn(P, m) if c.anchors])   # (1.2.155: a mirrored root off the scalp, a head not quite even: onto it)
         session.save_project(root, P)
         live.touch(root, [c.id for c in P.curves()])                # (curves().forEach(c => c.dirty = true), 9898)
         live.update(context, root)

@@ -202,7 +202,7 @@ class _Transform:
         self.surface = None; self.surface_d0 = None                # (the head's BVH at the first Alt)
         self.on_head = False                                        # (1.2.154: Drag on Head is read no more: G moves on the view plane, the roots hold to the scalp)
         from .hold import RootHold
-        self.roots_keep = RootHold(context, v.root, v.P, tg.anchors) if self.mode == 'translate' else None   # (1.2.132, 1.2.154: a root moved slides over the scalp)
+        self.roots_keep = RootHold(context, v.root, v.P, tg.anchors)   # (1.2.132, 1.2.154: a root moved slides over the scalp; 1.2.155: R and S hold it too)
         from .snapping import Snapper
         self.snapper = Snapper.of(context, v, tg.anchors, self.follow.names) if self.mode == 'translate' else None   # (1.2.150: Blender's snapping)
         from .ops_gizmo import frame
