@@ -188,7 +188,7 @@ class HAIRMESH_OT_fill_hole(bpy.types.Operator):
 
 
 class HAIRMESH_OT_average_curve(bpy.types.Operator):
-    """Add a curve halfway between the two selected curves (as many anchors as the denser one); ends they share stay shared"""
+    """Add a curve halfway between the two selected curves (as many anchors as the denser one); ends they share stay shared. When a wall joins them, the wall now runs through the new curve (split in two), so Build Meshes passes through it"""
     bl_idname = 'hairmesh.average_curve'
     bl_label = 'Create Hair Shapes Average Curve'
     bl_options = {'REGISTER', 'UNDO'}
@@ -209,9 +209,13 @@ class HAIRMESH_OT_average_curve(bpy.types.Operator):
             return {'CANCELLED'}
         from .ops_draw import home_group, sync_made
         made = []                                                   # (1.2.151: into the curves' group, never the root level)
-        parent = cs[0].parent if cs[0].parent is not None else home_group(context, P, near=cs, made=made)
+        walls = [s for s in P.surfaces() if {s.a, s.b} == {cs[0].id, cs[1].id}]
+        parent = (walls[0].parent if walls else                     # (1.2.152: with the wall that will run through it)
+                  cs[0].parent if cs[0].parent is not None else home_group(context, P, near=cs, made=made))
         c = WL.averageCurve(P, cs[0], cs[1], parent)
-        return _finish(context, root, P, Selection([c.id], []), self.report, 'Average curve created',
+        ws = WL.averageThroughWalls(P, cs[0], cs[1], c)
+        msg = (f'Average curve created: the wall between {cs[0].name} and {cs[1].name} now runs through it' if ws else 'Average curve created')
+        return _finish(context, root, P, Selection([c.id], []), self.report, msg,
                        after_save=lambda: sync_made(context, root, P, made))
 
 

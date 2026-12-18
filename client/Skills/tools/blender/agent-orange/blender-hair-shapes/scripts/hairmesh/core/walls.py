@@ -343,6 +343,36 @@ def averageCurve(P, c1, c2, parent=-1):
     return c
 
 
+def averageThroughWalls(P, c1, c2, m):
+    """(ours, Hair from Shapes 1.2.152) the walls between c1 and c2 run through m, the average curve just made between
+    them, so the mesh built from them passes through it: each wall a-b becomes a-m and m-b, in the wall's group, where
+    it was in its group's list, with its settings (bulge, flip, offsets...), its width segments shared out between the
+    two halves (at least one each). A second surface (b2on) becomes a wall of its own from b to a, as Segments to Curves
+    makes it. The old walls are deleted. Returns the walls made: none when no wall joins c1 and c2"""
+    ids = {c1.id, c2.id}
+    made = []
+    for w in [s for s in P.surfaces() if {s.a, s.b} == ids]:
+        p = {k: v for k, v in w.p.items() if not k.startswith('b2') and v is not None}
+        p['segs'] = js_max(1, (js_max(1, to_int32(w.p.get('segs'))) + 1) // 2)
+        new = [addItem(P, 'surface', w.parent, {'a': w.a, 'b': m.id, 'dirty': True, 'p': dict(p)}),
+               addItem(P, 'surface', w.parent, {'a': m.id, 'b': w.b, 'dirty': True, 'p': dict(p)})]
+        if hasTwin(w):
+            t = twinWall(w)
+            new.append(addItem(P, 'surface', w.parent, {'a': t.a, 'b': t.b, 'dirty': True, 'p': {k: v for k, v in t.p.items() if v is not None}}))
+        arr = P.childrenOf(w.parent)
+        if w.id in arr:                                             # (the halves where the wall was)
+            for s in new:
+                arr.remove(s.id)
+            k = arr.index(w.id) + 1
+            arr[k:k] = [s.id for s in new]
+        deleteItem(P, w.id)
+        made += new
+    if made:
+        markAnchorsDirty(P, list(m.anchors) + list(c1.anchors) + list(c2.anchors))
+        P.rev += 1
+    return made
+
+
 # ---- the surface panel (8732-8822): what its controls do to the model ----
 SEG_KEYS = ('segOff', 'segSpread')
 WALL_KEYS = ('segs', 'segOff', 'segSpread', 'bulge', 'flip', 'bfade', 'jfade', 'b2segs', 'b2bulge', 'b2flip')

@@ -2560,6 +2560,23 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     "Group 1 mesh"). Draw two more curves after Alt+A, select them, Ctrl+G, then Ctrl+Z (the curves are back in no
     group). Press O, click a curve's name, Shift+click another, Ctrl+click a third, Ctrl+click a group. Select a few
     curves and click the Outliner's +. Open a .blend made before 1.2.137 and check its groups are unchanged.
+- **Average keeps the wall (1.2.152).** Select two curves joined by a wall, then **Average** (Create Average Curve in
+  the Walls menu, `hairmesh.average_curve`): the new middle curve M becomes part of the wall. The wall A-B is replaced by A-M and
+  M-B, in the wall's group and at its place in the list, with its settings (Bulge, Flip, offsets...); its Width
+  Segments are shared out between the two halves (at least one each). Build Meshes and Grow Hair then pass through M
+  (Grow Hair sees the new walls and builds the section again). A Second Surface stays whole: it becomes a wall of its
+  own from B to A, as Segments to Curves makes it. One undo step brings the single wall back.
+  - M lies halfway on the straight line between the curves, so a bulged wall now dips to it: move M out to round the
+    lock again, or set the halves' Bulge.
+  - With no wall between the two curves, Average does what it did (M goes into their group: 1.2.151).
+  - From code: `walls.averageThroughWalls(P, c1, c2, m)` after `walls.averageCurve(P, c1, c2, group)`; the old
+    `averageCurve(P, c1, c2)` still leaves the walls alone.
+  - Tested in background Blender (`tests/by_hand.py`): two curves with a wall (2 width segments, bulge 0.15) built,
+    averaged and built again. Before, the anchors of M lay up to 6.5 mm off the mesh; after, 0.04 mm. Also checked:
+    the halves' group, settings and selection, Grow Hair's plan, a Second Surface, the project text from before
+    (what Ctrl+Z puts back) with its single wall, and two curves with no wall. **Not tried by hand in a window.**
+    To check it by hand: two curves, F, D > Build Meshes > Build Meshes, Confirm; select the two curves, Average;
+    Build Meshes again (the mesh follows the middle curve: move it to see); Ctrl+Z (one wall again).
 - **Curves always in a group (1.2.151).** A curve made by hand never lands at the root level any more.
   - Why curves missed Group 1 before: a new curve went into the group of the *selection*, and only New Project's
     dialog (Start with a Group, on when its + is clicked) made Group 1. So a curve went to the root level whenever the

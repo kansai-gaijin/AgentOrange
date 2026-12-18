@@ -5,7 +5,13 @@ What a person does by hand with the Hair Shapes tool, on a made-up ball head:
 - 1.2.150, no Weld Ends or Attach Ends: a dragged anchor lights no anchor, its release opens no weld pie and attaches
   nothing; a drawn curve's ends join nothing and nothing is lit under the cursor; an end attached in an older file
   still slides along its curve; the Viewport tab has no Attach Ends or Weld Ends checkbox; the properties stay
-  registered; the Draw's scripted ends_json still joins what it names."""
+  registered; the Draw's scripted ends_json still joins what it names.
+- 1.2.151, curves always in a group: Draw (points and a Freehand stroke), Curve Through, Curve Between and Average
+  put a new curve into the selected group, else the group of the curve drawn last, and make Group 1 in a project
+  with none; never the root level. A drawing of one point leaves no group; two projects switched keep apart.
+- 1.2.152, Average keeps the wall: the wall between the two curves becomes two walls through the middle curve, the
+  built mesh passes through it, Grow Hair sees the change, a Second Surface stays whole, the text from before (what
+  Ctrl+Z restores) has the single wall."""
 import importlib
 import json
 import math
@@ -294,12 +300,93 @@ def test_switched_project():
     print("switched projects: each new curve in its own project's group")
 
 
+# ---------------- 1.2.152: Average keeps the wall ----------------
+
+def mesh_distance(obs, points):
+    """the largest of the points' distances (world) to the nearest of the meshes' surfaces"""
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+    trees = []
+    for ob in obs:
+        me = ob.evaluated_get(dg).to_mesh()
+        trees.append(BVHTree.FromPolygons([ob.matrix_world @ v.co for v in me.vertices], [tuple(p.vertices) for p in me.polygons]))
+        ob.evaluated_get(dg).to_mesh_clear()
+    return max(min(t.find_nearest(p)[3] for t in trees) for p in points)
+
+
+def test_average_keeps_wall():
+    """two curves and the wall between them; Average makes the middle curve part of the wall (A-M, M-B, in the same
+    group); Build Meshes then passes through M, and Grow Hair sees the walls changed; the project's text from before
+    (what one undo puts back) has the single wall"""
+    root = fresh()
+    gid = shapes.group("Lock")
+    with shapes.batch():
+        a = shapes.curve(gid, line(-.25))
+        b = shapes.curve(gid, line(.25))
+        shapes.walls([a, b], segs=2, bulge=.15)
+    before = shapes.convert()
+    assert len(before) == 1
+    P = project()
+    wall = next(s for s in P.surfaces() if {s.a, s.b} == {a, b})
+    text = bpy.data.texts[root["hairmesh_text"]].as_string()
+    pick([a, b])
+    assert "UNDO" in bpy.types.HAIRMESH_OT_average_curve.bl_options
+    r, saves = counting_saves(lambda: bpy.ops.hairmesh.average_curve())
+    assert r == {"FINISHED"} and saves == 1, (r, saves)
+    P = project()
+    m = newest()
+    assert m.parent == gid and m.name == "Average curve"
+    pairs = sorted((s.a, s.b) for s in P.surfaces())
+    assert pairs == sorted([(a, m.id), (m.id, b)]) or pairs == sorted([(b, m.id), (m.id, a)]), pairs
+    assert wall.id not in P.items and all(s.parent == gid for s in P.surfaces())
+    assert all(s.p["segs"] == 1 and s.p["bulge"] == .15 for s in P.surfaces()), [s.p for s in P.surfaces()]
+    assert json.loads(bpy.context.scene.hairmesh.sel_curves) == [m.id]
+    world_m = [root.matrix_world @ Vector(coords.to_blender(x.pos)) for x in m.anchors]
+    off_before = mesh_distance(before, world_m)
+    grow = importlib.import_module("scripts.grow")
+    plan = grow.build_plan(root, P, gid)
+    assert plan[0] == [gid] and plan[1] in ("new walls", "changed"), plan
+    after = shapes.convert()
+    off_after = mesh_distance(after, world_m)
+    assert off_before > .002 and off_after < .0005, (off_before, off_after)
+    print(f"average keeps the wall: M was {off_before * 1000:.1f} mm off the mesh, now {off_after * 1000:.2f} mm")
+    # one undo: Blender puts the project's text back (undo needs a window: the text is put back by hand here)
+    bpy.data.texts[root["hairmesh_text"]].from_string(text)
+    session.forget_model(root.name)
+    P = project()
+    assert [(s.a, s.b) for s in P.surfaces()] == [(wall.a, wall.b)] and m.id not in P.items
+    # a wall with a second surface: its back stays one wall from B to A, the front runs through M
+    P = project()
+    w = P.surfaces()[0]
+    w.p.update({"b2on": True, "b2bulge": .1, "b2segs": 1})
+    session.save_project(root, P)
+    pick([a, b])
+    assert bpy.ops.hairmesh.average_curve() == {"FINISHED"}
+    P = project()
+    m = newest()
+    pairs = sorted(tuple(sorted((s.a, s.b))) for s in P.surfaces())
+    assert pairs == sorted([tuple(sorted((a, m.id))), tuple(sorted((m.id, b))), tuple(sorted((a, b)))]), pairs
+    back = next(s for s in P.surfaces() if {s.a, s.b} == {a, b})
+    assert back.p["bulge"] == .1 and not back.p.get("b2on") and not any(s.p.get("b2on") for s in P.surfaces())
+    # with no wall between them, the middle curve is made as before: no wall changes
+    root = fresh("plain")
+    gid = shapes.group("Plain")
+    with shapes.batch():
+        a = shapes.curve(gid, line(-.25))
+        b = shapes.curve(gid, line(.25))
+    pick([a, b])
+    assert bpy.ops.hairmesh.average_curve() == {"FINISHED"}
+    P = project()
+    assert not P.surfaces() and newest().parent == gid
+
+
 def main():
     test_no_weld_attach()
     test_attached_before_slides()
     test_always_in_group()
     test_cancelled_and_new_project()
     test_switched_project()
+    test_average_keeps_wall()
     print("by_hand: all passed")
 
 
