@@ -96,16 +96,30 @@ def open_studio(context):
     assert len(bpy.data.objects) == objects, "the template brought objects"
     screen = studio_screen(ws)
     if screen is not None:
-        main, _ref = split_views(screen)
+        main, ref = split_views(screen)
         if main is not None:                            # (the template has them so; said again, cheaply)
             sp = main.spaces.active
             sp.shading.type = "SOLID"                   # a full head of hair in Material Preview can crash Blender
             sp.show_region_ui = True
+        if ref is not None and ref.spaces.active.camera is None:
+            aim_reference(ref, context.scene)
     if context.window is not None:
         _pending[ws.as_pointer()] = _TRIES
         if not bpy.app.timers.is_registered(_finish):
             bpy.app.timers.register(_finish, first_interval=0.1)
     return ws, True
+
+
+def aim_reference(area, scene):
+    """The new studio's reference view on the scene's reference views loaded before it (1.2.162): Front first, as
+    after Load Reference Views. Only this view changes; nothing when the scene has none."""
+    try:
+        from . import ref_views
+    except ImportError:                                 # (the tests import this file on its own)
+        import ref_views
+    cam = ref_views.first_view(scene) if scene is not None else None
+    if cam is not None:
+        ref_views.look_through(area, cam)
 
 
 # Blender brings no tools in with an appended workspace (its tool list is the tool system's, per file), and the
@@ -125,6 +139,7 @@ def _finish():
             main, ref = split_views(win.screen)
             if ref is not None:                         # (the tool's header row: Blender shows it again with the tool)
                 ref.spaces.active.show_region_tool_header = False
+                _fit_camera(win, ref)
             region = next((r for r in main.regions if r.type == "WINDOW"), None) if main is not None else None
             if region is not None:
                 try:
@@ -137,6 +152,19 @@ def _finish():
         if _pending.get(key, 0) <= 0:
             _pending.pop(key, None)
     return 0.1 if _pending else None
+
+
+def _fit_camera(win, area):
+    """Fits the camera's frame to the reference view, once a window shows it (aim_reference can't before)."""
+    sp = area.spaces.active
+    region = next((r for r in area.regions if r.type == "WINDOW"), None)
+    if region is None or sp.camera is None or sp.region_3d.view_perspective != "CAMERA":
+        return
+    try:
+        with bpy.context.temp_override(window=win, screen=win.screen, area=area, region=region):
+            bpy.ops.view3d.view_center_camera()
+    except (RuntimeError, TypeError):
+        pass
 
 
 class HS_OT_open_studio(bpy.types.Operator):

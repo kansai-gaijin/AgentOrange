@@ -155,7 +155,10 @@ class HS_OT_reference_views(bpy.types.Operator, ImportHelper):
                 coll.objects.link(cam)
                 cam[ANGLE_KEY] = a
             place(cam, centre, scene)
+            known = set(bpy.data.images)
             img = bpy.data.images.load(path, check_existing=True)
+            if img not in known:                                    # (a picture already in the file keeps its path)
+                portable(img)
             cam.data.show_background_images = True
             bg = cam.data.background_images[0] if cam.data.background_images else cam.data.background_images.new()
             bg.image, bg.frame_method = img, "FIT"
@@ -170,6 +173,27 @@ class HS_OT_reference_views(bpy.types.Operator, ImportHelper):
             msg += "; no view in the names of " + ", ".join(skipped)
         self.report({"WARNING"} if skipped else {"INFO"}, msg)
         return {"FINISHED"}
+
+
+def portable(img):
+    """A newly loaded picture's path relative to the saved .blend (//...), as Blender's own Open Image does when the
+    preference Default Relative Paths is on (1.2.162). Kept as it is in an unsaved file, on another drive, packed or
+    linked."""
+    path = img.filepath
+    if (not bpy.data.is_saved or img.library is not None or img.packed_file is not None or path.startswith("//")
+            or not path or not bpy.context.preferences.filepaths.use_relative_paths):
+        return
+    try:
+        img.filepath_raw = bpy.path.relpath(path)
+    except ValueError:                                              # (another drive: no relative path to it)
+        pass
+
+
+def first_view(scene):
+    """The camera the reference view starts on: the first of its header's buttons (Front first), else the first
+    reference camera; only cameras in this scene. None when there are none."""
+    here = [o for o in views(scene) if scene.objects.get(o.name) == o]
+    return next((ob for _label, ob in studio_buttons(scene) if ob in here), here[0] if here else None)
 
 
 # The reference view's buttons (Hair Studio, 1.2.139): each the first loaded view of these angles
@@ -210,8 +234,9 @@ def look_through(area, cam):
         try:
             with bpy.context.temp_override(area=area, region=win):
                 bpy.ops.view3d.view_center_camera()
-        except RuntimeError:
-            pass                                                    # (no window to fit it in: background mode)
+        except (RuntimeError, TypeError):
+            pass                                                    # (no window to fit it in: background mode, or a
+                                                                    # new workspace no window shows yet)
     return turned_on
 
 

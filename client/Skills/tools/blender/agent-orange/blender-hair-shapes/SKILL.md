@@ -87,7 +87,10 @@ print(hs.measure(cam))
     front to back, 17 cm under the top of the head. The angles go round her left: front 0, 45, left 90,
     back 180, right -90.
   - **Load Reference Views**: pick the pictures together in the file browser. Their names say the view
-    (front, back, left, right, 45 or a three-quarter, or degrees).
+    (front, back, left, right, 45 or a three-quarter, or degrees). In a saved file, with Blender's preference
+    Default Relative Paths on, a newly loaded picture's path is relative to the .blend (`//front.png`), as Blender's
+    own Open Image does (1.2.162). Unsaved, on another drive, packed or linked, it stays as it is; a picture already
+    in the file keeps its own path.
   - Each picture goes on its own camera, placed where it was taken. **Look Through** one (the list under the
     button) to see the picture over the view; it turns the viewport overlays on, since the picture is one.
   - Opacity and Picture in Front set how it shows. Lens and Frame move every camera, for pictures made
@@ -2943,6 +2946,11 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     without views loaded, with no error, and the sidebar's button aimed the reference view. **Not tried by hand.**
     To check it: in Hair Studio, Load Reference Views (the reference view shows Front), click 45, Side, Back in
     its header, orbit the main view meanwhile; click a camera in the sidebar's Reference Views panel.
+  - **Views loaded before the studio** (1.2.162): Load Reference Views in Layout, then Open Hair Studio for the first
+    time, and the new reference view starts on the scene's Front (else its first view), fitted once the window shows
+    it. Before, it opened on no camera. Only that view changes: no other view, nor the scene's camera or selection.
+    No reference cameras in the scene: it stays empty. A studio already in the file keeps the view it was left on.
+    Tested in `tests/studio.py` (test_reference_loaded_before), and in a windowed Blender started by a script.
 - **Check panel (1.2.140):** buttons on checks the Python API already has, in the Hair tab after Sections and Hair.
   Their results open in a pop-up under the mouse; the first line also shows in the status bar.
   - **Hair Inside Head?** is `hs.report(hair, surface=Head, shapes=the project's collection, cap=Hair cap)`:
