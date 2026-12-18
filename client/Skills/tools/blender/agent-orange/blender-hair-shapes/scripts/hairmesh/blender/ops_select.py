@@ -4,8 +4,8 @@
 (hair-modeler.clean.html:5763-6054) as modal operators of the Hair Shapes tool, plus Backspace, B and C.
 
   LMB (hairmesh.select)         on an anchor: select it (Shift adds, Ctrl toggles) and drag the selected anchors on
-                                the plane facing the camera through it (or, with the "Drag on Head" option of this
-                                port, over the head surface under the cursor); Shift while dragging one anchor
+                                the plane facing the camera through it (1.2.154: under the cursor; the roots slide
+                                over the scalp; Drag on Head is read no more); Shift while dragging one anchor
                                 slides it along the curve under the cursor (snapDragToCurve). On a curve: select it
                                 (Shift toggles). Ctrl in the empty: paint the selection of the curves the stroke
                                 crosses (a welded trunk goes together), under a blue disc that follows the cursor

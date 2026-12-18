@@ -115,7 +115,7 @@ def test_no_weld_attach():
     assert hasattr(hm, "weld_ends") and hasattr(hm, "attach_ends")
     hm.weld_ends = True; hm.attach_ends = True                      # (an older file's values: read by nothing)
     rows = json.dumps(tool.options_rows(bpy.context), default=str)
-    assert "weld_ends" not in rows and "attach_ends" not in rows and "Drag on Head" in rows, rows[:400]
+    assert "weld_ends" not in rows and "attach_ends" not in rows and "live_preview" in rows, rows[:400]   # (1.2.156: Drag on Head gone too)
     # a dragged anchor let go on another one: nothing lit, no weld pie, no attachment
     a = A.anchors[-1]
     a.pos.copy(B.anchors[-1].pos)

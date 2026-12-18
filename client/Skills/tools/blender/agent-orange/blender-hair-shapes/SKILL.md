@@ -2288,8 +2288,7 @@ only adds the root of each converted lock and the strands.
     project's units (with no axis: along X), **Enter** or the release confirms, **Esc** or the right button puts
     everything back. Ctrl snaps (1.2.152). Shift still slides one anchor along the curve under the cursor, Alt still
     slides them over the head.
-  - **Drag on Head** is read no more (it changed nothing a person wanted once roots hold to the scalp); it leaves the
-    panels in the next version.
+  - **Drag on Head** is read no more (it changed nothing a person wanted once roots hold to the scalp).
   - Tested in background Blender (`tests/move.py`): from the front, 45 degrees from above, the side, behind from
     below and 55 degrees from above, a middle anchor, a tip and a root dragged away from the head, across its middle
     and the other way, each step measured on screen; offsets of three anchors, X, a typed 0.02, Esc; G and the
@@ -2328,6 +2327,14 @@ only adds the root of each converted lock and the strands.
     S (its root should stay on the scalp); press G, X, type 1, Enter on a root (it should stop on the hairline);
     Reverse a curve whose tip hangs below the hairline (the new root should go onto the scalp); hide the head and
     drag a root.
+- **Drag on Head is gone** (1.2.156) from the Viewport tab and from the pie with nothing selected (its slot is empty).
+  Its property, `Scene.hairmesh.drag_on_head`, stays registered so older files and scripts that set it still load;
+  it does nothing since 1.2.154 (a drag moves on the plane facing the view, a root slides over the scalp). To slide
+  anchors over the head, hold Alt during the drag or G, as before.
+  - Tested in background Blender (`tests/panels.py`): the Viewport tab drawn into a stand-in layout that records the
+    properties shows Live Preview and not Drag on Head; the pie with nothing selected has no Drag on Head; the
+    property can still be set. **Not tried by hand in a window.** To check it: open the Hair tab's 3 Draw: Viewport
+    panel (no Drag on Head row) and the Shift+right-click pie with nothing selected.
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Simplify > Keep All** (1.2.68) keeps every sampled point as an anchor, including the extra
     samples at steep edges. Use it for a precise trace. Even the lowest By Tolerance setting fits a

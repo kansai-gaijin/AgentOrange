@@ -4,7 +4,8 @@
 One Hair tab in stage order (1.2.146): the Hair and Hair Shapes sidebar tabs are one Hair tab whose panels run
 1 Setup to 7 Finish, every operator, menu and pop-over a panel offered before the merge is still offered by one,
 the hidden-workspace notice is still there, the preference "Hair panels outside Hair Studio" hides the tab outside
-the studio, and the Hair Shapes panels' rows still measure the sidebar.
+the studio, and the Hair Shapes panels' rows still measure the sidebar. Removed on purpose since: Drag on Head
+(1.2.156), from the Viewport tab and the pie, its property still registered.
 
 The panels are drawn into a stand-in layout that records what they offer (Blender draws nothing in background
 mode). With -- --record it prints what the panels offer now, for OFFERED."""
@@ -137,6 +138,21 @@ class Rec:
 
     def __getattr__(self, name):
         return lambda *a, **k: Rec(self._found)
+
+
+class PropRec(Rec):
+    """Rec that also records the properties drawn, as prop:<name>"""
+    def prop(self, _data, name, *a, **k):
+        self._found.add("prop:" + name)
+        return Props()
+
+    def panel(self, *a, **k):
+        return PropRec(self._found), PropRec(self._found)
+
+    panel_prop = panel
+
+    def __getattr__(self, name):
+        return lambda *a, **k: PropRec(self._found)
 
 
 def hair_panels(categories):
@@ -297,6 +313,23 @@ def test_room():
         assert not getattr(getattr(bpy.types, name), "bl_parent_id", ""), name   # drawn with sub=False: top level
 
 
+def test_no_drag_on_head():
+    """1.2.156: Drag on Head is gone from the Viewport tab and from the pie with nothing selected; its property stays
+    registered (older files and scripts set it)"""
+    tool = importlib.import_module("scripts.hairmesh.blender.tool")
+    found = set()
+    me = type("Me", (), {})()
+    me.layout = PropRec(found)
+    bpy.types.HAIRMESH_PT_options.draw(me, bpy.context)
+    assert "prop:live_preview" in found and "prop:drag_on_head" not in found, sorted(found)
+    pie = repr(tool.pie_items(bpy.context))
+    assert "hairmesh.add_group" in pie and "drag_on_head" not in pie, pie
+    hm = bpy.context.scene.hairmesh
+    hm.drag_on_head = True
+    assert hm.drag_on_head
+    hm.drag_on_head = False
+
+
 def main():
     test_order()
     bpy.ops.object.select_all(action="SELECT")
@@ -307,6 +340,7 @@ def main():
     test_notice()
     test_preference()
     test_room()
+    test_no_drag_on_head()
     print("panels: all passed")
 
 

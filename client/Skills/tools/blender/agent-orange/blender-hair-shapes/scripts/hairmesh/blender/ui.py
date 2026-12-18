@@ -268,7 +268,7 @@ def draw_project_file(layout, context):
 
 
 class HAIRMESH_PT_options(bpy.types.Panel):
-    """The Viewport tab: the live preview, Drag on Head, the X-Ray, the guide lines' opacity."""
+    """The Viewport tab: the live preview, the X-Ray, the guide lines' opacity."""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = 'Hair'

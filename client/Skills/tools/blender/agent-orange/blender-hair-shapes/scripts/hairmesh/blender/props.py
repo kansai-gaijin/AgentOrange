@@ -705,7 +705,7 @@ class HairMeshSceneProps(PropertyGroup):
     # an addition of this port (docs/features-adicionadas.md): the original always drags on the plane facing the camera
     weld_ends: BoolProperty(name='Weld Ends', description='Not used since Hair from Shapes 1.2.150: a dragged anchor never welds. Kept so older files and scripts load', default=True)
     attach_ends: BoolProperty(name='Attach Ends', description='Not used since Hair from Shapes 1.2.150: a dragged or drawn end never attaches to a curve. Kept so older files and scripts load', default=True)
-    drag_on_head: BoolProperty(name='Drag on Head', description='Dragged anchors (a mouse drag or G) slide over the head, each keeping its own distance from it, as with Alt held; an axis or a typed value moves them freely. Shift still slides along a curve', default=False)
+    drag_on_head: BoolProperty(name='Drag on Head', description='Not used since 1.2.154: dragged anchors move on the plane facing the view and the roots stay on the scalp (hold Alt to slide anchors over the head). Kept so older files and scripts that set it still load', default=False)
     # 3.8b: the anchor gizmo (the original's tools E / R / T, W, X / Y / Z: 4404-4708); the axes named as Blender shows them
     gizmo_mode: EnumProperty(name='Gizmo', description='The gizmo on the selected anchors (Select sub-tool)', items=(
         ('NONE', 'Off', 'No gizmo on the selected anchors'), ('TRANSLATE', 'Move', 'Arrows: move the selected anchors'),

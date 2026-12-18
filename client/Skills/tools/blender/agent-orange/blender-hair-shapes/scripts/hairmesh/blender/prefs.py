@@ -85,7 +85,7 @@ class HAIRMESH_OT_selection_colors_reset(bpy.types.Operator):
 TABS = (('SELECTION', 'Selection', 'Show the properties and actions of the selection, and the settings of the sub-tool', 'PROPERTIES', 0),
         ('MODIFIERS', 'Modifiers', 'Show the modifiers: Profile, Extra and Topology, with their brushes', 'MODIFIER', 4),
         ('CONVERSION', 'Build Meshes', 'Show the ticked groups, the loop step, the sliders and Build Meshes', 'MOD_REMESH', 1),
-        ('OPTIONS', 'Viewport', 'Show what the viewport shows and how it reacts: the live preview, Drag on Head, the X-Ray, the guides', 'VIEW3D', 3),
+        ('OPTIONS', 'Viewport', 'Show what the viewport shows and how it reacts: the live preview, the X-Ray, the guides', 'VIEW3D', 3),
         ('PROJECT', 'Project', 'Show the head and the save, import and new actions', 'FILE', 2))   # Project last (1a of the manual test of the lot ux5; the numbers kept: saved preferences stay valid)
 _tabs = {}
 

@@ -544,7 +544,7 @@ def long_name(item):
 TABS = (('SELECTION', 'Selection', 'The properties and actions of the selected anchors, curve, wall or group', 'HM:selection', 0),
         ('MODIFIERS', 'Modifiers', 'The modifiers: Profile, Extra and Topology, with their brushes', 'MODIFIER', 4),   # (a tab, not a sub-tool: the owner's decision; the number is new, the others stay)
         ('CONVERSION', 'Build Meshes', 'The groups ticked for conversion, the loop step, the sliders, Build Meshes', 'MOD_REMESH', 1),
-        ('OPTIONS', 'Viewport', 'What the viewport shows and how it reacts: the live preview, Drag on Head, the X-Ray, the guides', 'VIEW3D', 3),
+        ('OPTIONS', 'Viewport', 'What the viewport shows and how it reacts: the live preview, the X-Ray, the guides', 'VIEW3D', 3),
         ('PROJECT', 'Project', 'The project of the scene: head, save / save as, import, new, migrate hair', 'FILE', 2))   # Project last (1a of the manual test of the lot ux5; the numbers kept: the saved menu_tab stays valid)
 TAB_SPLIT = TAB_UNITS / POPUP_UNITS_X                               # the icon column (the Box Helper: 0.09 of 20 units)
 MAX_ROWS = 20                                                       # (18 until lot 1.2c, item 9.4.4: the owner's call) the budget of a sheet with the blocks as they open by default (visible_rows; tests/test_blender_sheets): never the whole screen
@@ -2073,25 +2073,23 @@ def isolate_says(P):
 
 
 def options_rows(context):
-    """The Viewport tab: the live preview (and its rebuild), Drag on Head, the X-Ray of the curves, the Display of the
-    anchors and the curves (an eye and an opacity each), the guide lines' opacity. Dimmed while they have nothing to act on — no wall to preview, no head to drag on, no curve to show
-    through the head, no guide —, the reason in the "i" at the end of the row (a property has no tooltip of its own)."""
+    """The Viewport tab: the live preview (and its rebuild), the X-Ray of the curves, the Display of the
+    anchors and the curves (an eye and an opacity each), the guide lines' opacity. Dimmed while they have nothing to act on — no wall to preview, no curve to show
+    through the head, no guide —, the reason in the "i" at the end of the row (a property has no tooltip of its own).
+    (1.2.156: Drag on Head is gone from here and from the pie: a drag moves on the plane facing the view, the roots
+    stay on the scalp)"""
     from . import pick
     root, P, _sel = select.current(context)
-    walls, head_ok, curves = viewport_state(context)
+    walls, _head_ok, curves = viewport_state(context)
     guides = bool(P is not None and P.guides())
 
-    head_says = (None if head_ok else 'Drag on Head needs a head: Project > Set Head.' if P is None or P.head is None
-                 else 'The view is isolated without the head: Ctrl+H shows everything.' if P.head.visible and P.iso is not None and not P.iso.get('head')
-                 else 'The head is hidden: its eye in the Hair Shapes Outliner (O).')
     xray_says = ('No curves yet.' if not curves else
                  "In this view Blender's X-Ray (Alt+Z) shows every curve and anchor through the head; this X-Ray applies to the other views and the file." if pick.blender_xray(context) else None)
     # (G12: the switches at the width of their texts, Rebuild apart; G13: the values named outside their sliders; G15: a
     # gap between the switches and the values; the "i" of every row at its end, its place kept when there is none)
-    # (rule 7 of lot 1.2b: Live Preview and Drag on Head as checkboxes; the pie keeps its buttons)
+    # (rule 7 of lot 1.2b: Live Preview as a checkbox; the pie keeps its button)
     return align_fields([[with_why(buttons(context, ('prop', 'live_preview', 'Live Preview', *dim(walls)), dim_op(act('rebuild', short=True), walls)),
                                    None if walls else 'No walls yet: the live preview shows them as they are made.')],
-                         [with_why(buttons(context, ('prop', 'drag_on_head', 'Drag on Head', *dim(head_ok))), head_says)],
                          [GAP],
                          [field('X-Ray', ('prop', 'settings_xray', '', *dim(curves)), (1.0, [why_or_slot(xray_says)]))],
                          *[[field(label, ('prop', op, '', *dim(curves and shown)), (1.0, [('toggle', flag, '', 'HIDE_OFF' if shown else 'HIDE_ON')]),
@@ -2364,7 +2362,7 @@ def pie_items(context):
         return [act('import'), act('new_project'), ('empty',), ('empty',), ('empty',), menu, ('empty',), ('empty',)]
     # nothing selected, a project (Group, Set Head and the sub-tools are in the HairMesh Menu and in the Q pie); while a
     # conversion is pending its Cancel and Confirm take W and E, as in the pending mesh's pie
-    walls, head_ok, _curves = viewport_state(context)
+    walls, _head_ok, _curves = viewport_state(context)
     c = convert_items(P) if P is not None else None
     if c is None:
         return [('empty',), ('empty',), act('new_group'), ('empty',), ('empty',), menu, ('empty',), OUTLINER_OP]
@@ -2375,7 +2373,7 @@ def pie_items(context):
     if e[0] == 'empty':                                             # (1.1f: E free — Detect Fill Outline Here, where the pie opened over a 3D View)
         from .ops_fill import detect_item
         e = pie_slot(detect_item(context))
-    return [w, e, act('new_group'), pie_slot(c['convert']), pie_slot(('toggle', 'drag_on_head', 'Drag on Head', 'SNAP_FACE', *dim(head_ok))), menu,
+    return [w, e, act('new_group'), pie_slot(c['convert']), ('empty',), menu,
             pie_slot(dim_op(act('save'), save_acts(root))), OUTLINER_OP]
 
 
