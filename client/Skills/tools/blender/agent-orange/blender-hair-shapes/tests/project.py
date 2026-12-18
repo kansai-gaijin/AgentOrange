@@ -285,7 +285,8 @@ def test_panels():
                  and c.bl_region_type == "UI" and not getattr(c, "bl_parent_id", "") and c.__name__ != "HAIRMESH_PT_hidden"
                  and getattr(bpy.types, c.__name__, None) is c]
         return [c.bl_label for c in sorted(found, key=lambda c: getattr(c, "bl_order", 0))]
-    assert order("Hair") == ["Project", "Reference Views", "Sections and Hair", "Hair Settings", "Hair Material"], \
+    assert order("Hair") == ["Project", "Reference Views", "Sections and Hair", "Check", "Hair Settings",
+                             "Hair Material"], \
         order("Hair")
     assert order("Hair Shapes") == ["Project", "Outliner", "Selection", "Build Meshes", "Viewport", "Shortcuts"], \
         order("Hair Shapes")

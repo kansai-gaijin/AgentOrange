@@ -40,6 +40,7 @@ from bpy_extras.io_utils import ExportHelper
 from . import hair_shapes as hs
 from . import ref_views
 from . import studio
+from . import check
 
 # The ends (Convert Section, Strands from Hair Shapes): Trim cuts each strand by a random 0..Trim; Thin Tips
 # (hs.thin_tips) by a random share of its length, most of them a little, and each clump by its own share; Tip Fade
@@ -723,6 +724,8 @@ class HS_OT_strand_counts(bpy.types.Operator):
 
     def execute(self, context):
         r = hs.strand_counts(_hair_selected(context))
+        check.LAST["counts"] = r
+        check.popup(context, "Count Strands", check.count_lines(r), icon="LINENUMBERS_ON")
         left = f"; {len(r['uncounted'])} object(s) not counted (see the console)" if r["uncounted"] else ""
         self.report({"INFO"}, f"{r['strands']:,} strands render, viewports show {r['shown']:,} of them{left}")
         return {"FINISHED"}
@@ -738,6 +741,7 @@ class HS_OT_game_budget(_Bake, bpy.types.Operator):
 
     def execute(self, context):
         before, after = hs.game_budget(_hair_selected(context), self.strands, self.widen)
+        check.LAST["budget"] = (before, after)
         self.report({"INFO"}, f"{before} strands -> {after}")
         return {"FINISHED"}
 
@@ -2078,7 +2082,7 @@ class HS_PT_material(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
-    bl_order = 4
+    bl_order = 5
 
     def draw(self, context):
         lay = self.layout
@@ -2235,7 +2239,7 @@ class HS_PT_settings(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
-    bl_order = 3
+    bl_order = 4
 
     @classmethod
     def poll(cls, context):
@@ -2350,9 +2354,8 @@ class HS_PT_panel(bpy.types.Panel):
         box = lay.box()
         box.label(text="Use")
         box.operator("hair_shapes.follow")
-        box.operator("hair_shapes.strand_counts")
-        box.operator("hair_shapes.game_budget")
         box.operator("hair_shapes.export_groom")
+        box.label(text="Count Strands, Game Budget: the Check panel", icon="INFO")
 
 
 CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
@@ -2387,6 +2390,7 @@ def register():
                                                              "points), its hair shows its guides only, then all of it "
                                                              "again: for a slow machine")
     studio.register()
+    check.register()
     ref_views.register()  # its panel comes second in the Hair tab (bl_order): after the project and its head
     for c in CLASSES:
         bpy.utils.register_class(c)
@@ -2446,6 +2450,7 @@ def unregister():
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
     ref_views.unregister()
+    check.unregister()
     studio.unregister()
     del bpy.types.Scene.hs_shapes, bpy.types.Scene.hs_surface, bpy.types.Scene.hs_material, bpy.types.Scene.hs_viewport
     del bpy.types.Scene.hs_cap, bpy.types.Scene.hs_bun_arrows, bpy.types.Scene.hs_light_edit

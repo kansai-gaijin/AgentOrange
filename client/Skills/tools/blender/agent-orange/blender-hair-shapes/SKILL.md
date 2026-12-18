@@ -2351,6 +2351,32 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     without views loaded, with no error, and the sidebar's button aimed the reference view. **Not tried by hand.**
     To check it: in Hair Studio, Load Reference Views (the reference view shows Front), click 45, Side, Back in
     its header, orbit the main view meanwhile; click a camera in the sidebar's Reference Views panel.
+- **Check panel (1.2.140):** buttons on checks the Python API already has, in the Hair tab after Sections and Hair.
+  Their results open in a pop-up under the mouse; the first line also shows in the status bar.
+  - **Hair Inside Head?** is `hs.report(hair, surface=Head, shapes=the project's collection, cap=Hair cap)`:
+    strands that go into the head (and how deep), roots more than 1 mm off the cap, strands that run backwards.
+  - **Bare Scalp** is `hs.coverage(Hair cap or Head, hair=hair)`: the share of the scalp no hair covers and each
+    bare patch over 1 cm2 and where it is. It shows the cap (if hidden) with the bare scalp in red, and turns the
+    3D views of the screen that are in Solid to Color: Attribute. **Clear Bare Scalp** (the X beside it) removes
+    the `hs_bare` attribute and puts the views' colour and the cap's visibility back. Before any hair, it measures
+    the sections (the blockout).
+  - Both check the selected hair, else every hair object in the scene, and read the hair as the viewport shows
+    it, at the Project panel's Viewport share (their tooltips say so). They need the Head (and Bare Scalp the Hair
+    cap or the Head) set in the Project panel, and say so if not.
+  - **Check Through Head** (the Hair Shapes curves and walls, unchanged), **Count Strands** (its per-object table
+    now also in a pop-up; the status bar line is the same) and **Game Budget** (`hs.game_budget`, unchanged) moved
+    here from the Use box of Sections and Hair, which now says where they are.
+  - From Python: `from <add-on package> import check`; `check.LAST` holds the last numbers each button showed
+    ("inside", "bare", "counts", "budget"); `check.inside(context)`, `check.bare(context)`,
+    `check.clear_bare(context)`.
+  - Tested in background (`tests/check.py`, a ball head, a cap and two locks, one diving into the head): each
+    button gives the same numbers as the call (report, coverage, strand_counts; Game Budget's result is where a
+    second call starts), Bare Scalp shows the hidden cap with the attribute and Clear Bare Scalp hides it again
+    and removes it. `tests/project.py`'s panel order now lists Check. In a windowed Blender started by a script:
+    the four buttons ran and opened their pop-ups with no error; the view went to Attribute and back to
+    Material. **Not tried by hand.** To check it: grow hair, open the Check panel, click Hair Inside Head?, read
+    the pop-up; click Bare Scalp (red on the cap where no hair is), then the X; select one hair object and click
+    Count Strands.
 - Turn off **Attach Head to Project** in New Project, or use `S.project(head, name, attach_head=False)`,
   to read a head without changing its tags or parent. Keep the project root and the head together
   yourself when moving or appending such a project.
