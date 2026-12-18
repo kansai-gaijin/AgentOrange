@@ -87,7 +87,6 @@ FREEHAND_HELP = '\n'.join(('LMB drag: draw a stroke; each stroke is a curve.',
                            'Reference on a mesh of the hairstyle (Depth under its surface).',
                            'Off the head a stroke hangs round the head, the same from every view.',
                            'Hold Alt while drawing: it hangs on the plane facing the view instead, and lands on nothing (a lock past the jaw).',
-                           'Ctrl while drawing: its ends join no other curve.',
                            'Esc during a stroke: cancel it.',
                            'Select two strokes, then Walls in the pie: a wall between them.',
                            'Esc: back to Select.'))
@@ -123,7 +122,7 @@ def simplify_text(hm):
 
 
 class HAIRMESH_OT_draw_curve(bpy.types.Operator):
-    """Draw a hair curve: in Anchors each click places an anchor on the head (off it, hanging from the last one round the head; the first one always on the head), Enter or right click finishes, Esc finishes and goes back to Select; in Freehand drag a stroke, the release makes the curve. An end that falls on a lit anchor welds into it, on a curve's body attaches to it (Ctrl: neither)"""
+    """Draw a hair curve: in Anchors each click places an anchor on the head (off it, hanging from the last one round the head; the first one always on the head), Enter or right click finishes, Esc finishes and goes back to Select; in Freehand drag a stroke, the release makes the curve. Its ends join no other curve"""
     bl_idname = 'hairmesh.draw_curve'
     bl_label = 'Draw Hair Shapes Curve'
     bl_options = {'REGISTER', 'UNDO'}
@@ -620,8 +619,10 @@ def end_pick(context, P, a, curve_id, ctrl, choose=True, at=None):
     release's choice of phase 2 (ops_gizmo.end_choice) —, (None, why) when a curve under it may not hold it (the
     release's refusals: a service curve, the live mirror...), (None, None) on nothing, with Ctrl held, or outside a 3D View.
     `choose` False: the refusal only. `at`: the model point under the cursor (on its ray), which decides — the anchor
-    placed there is lifted off the surface and may show some pixels aside. An error is logged and joins nothing."""
-    if ctrl:
+    placed there is lifted off the surface and may show some pixels aside. An error is logged and joins nothing.
+    Since 1.2.150 (ops_gizmo.weld_by_hand, attach_by_hand) a drawn end joins nothing: (None, None) always"""
+    from .ops_gizmo import attach_by_hand, weld_by_hand
+    if ctrl or not (weld_by_hand() or attach_by_hand()):
         return (None, None)
     try:
         from ..core import model as M
@@ -658,11 +659,11 @@ def join_ends(P, c, first, last):
 
 def end_hover(context, P, p, curve_id, ctrl):
     """the highlight of where an end placed at model point p would join (end_pick, as a probe): the anchor lit, the
-    curve with its dot; Ctrl held, or nothing there: none"""
+    curve with its dot; Ctrl held, or nothing there: none; since 1.2.150 none at all (end_pick)"""
     from ..core import model as M
-    from .ops_gizmo import end_choice, end_preview, end_preview_clear
+    from .ops_gizmo import attach_by_hand, end_choice, end_preview, end_preview_clear, weld_by_hand
     from .ops_select import View
-    if p is None or ctrl:
+    if p is None or ctrl or not (weld_by_hand() or attach_by_hand()):
         end_preview_clear()
         return
     try:
@@ -690,6 +691,9 @@ class HAIRMESH_OT_draw_hover(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
+        from .ops_gizmo import attach_by_hand, weld_by_hand
+        if not (weld_by_hand() or attach_by_hand()):
+            return False                                            # (1.2.150: a drawn end joins nothing, so nothing to light; the mouse moves on untouched)
         hm = context.scene.hairmesh
         return (hm.subtool == 'DRAW' and hm.draw_mode in ('ANCHORS', 'FREEHAND') and _running[0] is None and owner.visible(context)
                 and session.find_root(context) is not None)

@@ -2411,7 +2411,8 @@ only adds the root of each converted lock and the strands.
       behind, a band of the top hair shows over the back's (hair2: 22 px tall with the strokes 3 px
       under the edge, 10 px with them on it). Before 1.2.36 a stroke pressed off the outline began in the
       air, on a plane through the view's pivot: a root 5 cm forward, over the head, and a torn wall.
-  - Hold **Ctrl** while drawing side by side: otherwise a stroke's ends weld into the curves they touch.
+  - Before 1.2.150, hold **Ctrl** while drawing side by side: otherwise a stroke's ends welded into the curves they
+    touched. Since 1.2.150 a drawn end joins nothing (see No Weld Ends or Attach Ends below).
   - Hold **Alt** from where a lock leaves the head (a side lock at the cheekbone): the rest of the
     stroke hangs in the air, on the plane facing the view through the last point on the head (without
     Alt, since 1.2.142, it hangs round the head while it stays inside the head's outline, else lies on
@@ -2528,6 +2529,26 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     "Group 1 mesh"). Draw two more curves after Alt+A, select them, Ctrl+G, then Ctrl+Z (the curves are back in no
     group). Press O, click a curve's name, Shift+click another, Ctrl+click a third, Ctrl+click a group. Select a few
     curves and click the Outliner's +. Open a .blend made before 1.2.137 and check its groups are unchanged.
+- **No Weld Ends or Attach Ends (1.2.150).** The add-on makes real hair, not stylized meshes, so anchors no longer
+  weld or attach by themselves. The Viewport tab has no Attach Ends or Weld Ends checkbox any more.
+  - Dragging an anchor (Select, G, the gizmo) never lights another anchor, never opens the weld pie on the release
+    and never attaches a curve end to a curve it is let go over.
+  - Drawing (Anchors, Freehand, Lock) never welds a new curve's end into an anchor it falls on nor attaches it to a
+    curve's body; nothing is lit under the cursor, and Ctrl no longer matters.
+  - Older files: anchors already welded stay welded, and an end already attached stays attached and still slides
+    along its curve when dragged (dragged away from it, it comes off, as before). `Scene.hairmesh.weld_ends` and
+    `attach_ends` stay registered (unread), the weld pie and `hairmesh.weld` stay registered, and the Draw's scripted
+    `ends_json` still welds or attaches the ends it names.
+  - Left alone, because they share anchors on purpose: Zip, crowns and their connectors, X-junctions, Create Curve
+    Between the Anchors (welded to both), a Lock drawn from selected anchors, Merge Anchors at Identical Places,
+    Segments to Curves and Average (ends the curves share stay shared), Apply Symmetry, Unweld, Split, Extrude.
+  - From code: `ops_gizmo.weld_by_hand()` and `attach_by_hand()` say False; nothing of `hs` or `S` changed.
+  - Tested in background Blender (`tests/by_hand.py`): the switches, the release that asks no weld pie and attaches
+    nothing, the Draw's ends and its hover, an end attached before still sliding along its curve, the Viewport tab
+    without the two checkboxes. **Not tried by hand in a window.** To check it by hand: drag an anchor onto another
+    one and let go (no pie, no magenta anchor); drag a curve's end over another curve (no green dot, nothing
+    attaches); draw a curve starting on another curve's anchor, with Anchors and with Freehand (its own new anchor,
+    not welded); open an older file with an attached end and drag it a little along its curve (it slides).
 - **One project (1.2.129):** the Hair tab's **Project** dropdown is the Hair Shapes project (a file with a
   HairShapes collection and no project lists "HairShapes (lock sections)"). New Project (either tab) and Set
   Head fill the add-on's `hs_shapes` (the project's collection, "Hair Shapes: <name>") and `hs_surface` (its

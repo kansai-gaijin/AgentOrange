@@ -239,6 +239,21 @@ def pivot_world(root, p):
 ATTACH_HINT = ((), 'Release Over an Anchor: Weld · Over a Curve: Attach')
 
 
+def weld_by_hand():
+    """Hair from Shapes 1.2.150: False. Weld Ends left the Viewport tab (the owner: the add-on makes real hair, not
+    stylized meshes): a dragged anchor lights no anchor, the weld pie never opens on a release, and a drawn curve's
+    end welds into nothing. Scene.hairmesh.weld_ends stays registered for old files and scripts, unread. Welds made
+    on purpose keep working: Zip, the crown, X-junctions, Curve Between, a Lock from selected anchors, hairmesh.weld"""
+    return False
+
+
+def attach_by_hand():
+    """Hair from Shapes 1.2.150: False. Attach Ends left the Viewport tab: a dragged or drawn end never attaches to a
+    curve's body. An end attached in an older file stays attached and still slides along its curve when dragged
+    (Ctrl + drag too); dragged off it, it comes off. Scene.hairmesh.attach_ends stays registered, unread"""
+    return False
+
+
 def drag_targets(P, anchors, view=None):
     """the curves the drag of ONE curve end may attach it to (attach.targets: a curve of any group, shown or hidden by its
     group's Auto mode; not a disc's ring, a service curve, a curve through the end nor one hanging on it); none with the
@@ -354,7 +369,7 @@ def attach_preview(view, P, anchors):
     from mathutils import Vector
     from ..core.geom import pointOnCurve
     from . import modal_keys
-    if not bpy.context.scene.hairmesh.attach_ends:                 # (Attach Ends off: no dot, no curve lit, nothing said)
+    if not attach_by_hand():                                        # (1.2.150: no dot, no curve lit, nothing said)
         drawmod.connectors_on = False; drawmod.attach_curve = None; drawmod.attach_dot = None
         modal_keys.hint(bpy.context, None)
         return
@@ -455,17 +470,14 @@ def attach_drag_end():
 def slide_held(view, P, anchors):
     """the plain drag of ONE attached end: while the end stays within the curves' pick radius of the curve that holds
     it (on screen), it slides along it — on the point of that curve nearest to where the drag puts it; farther, it
-    comes off with the notice and follows the drag (released over a curve, it attaches there)."""
+    comes off with the notice and follows the drag (since 1.2.150 a release attaches it nowhere)."""
     from ..core import attach as AT
     from ..core.geom import pointOnCurve
     from . import pick
     from .ops_select import PICK_CURVE_PX
     if len(anchors) != 1 or anchors[0].att is None:
         return False
-    if not bpy.context.scene.hairmesh.attach_ends:                 # (Attach Ends off: the end comes off and moves freely)
-        anchors[0].att = None; anchors[0].attPos = None
-        return False
-    a = anchors[0]; h = P.items.get(a.att.c)
+    a = anchors[0]; h = P.items.get(a.att.c)                       # (1.2.150: an end attached before slides along its curve, as with Attach Ends on)
     if h is None or h.type != 'curve' or len(h.samples) < 2:
         return False
     s = view.project(a.pos)
@@ -545,7 +557,7 @@ def attach_on_release(view, P, sel, anchors, report=None):
     there, in memory, before the release's save — one undo step. Returns the ids of the curves through the end (to be
     touched), or None when it did not attach."""
     from ..core import attach as AT
-    if len(anchors) != 1 or not bpy.context.scene.hairmesh.attach_ends:
+    if len(anchors) != 1 or not attach_by_hand():                   # (1.2.150: a release never attaches)
         return None
     a = anchors[0]
     ch = drop_choice(view, P, sel, a)
@@ -604,8 +616,8 @@ ATTACH_TO = 'The curve the release attached the end to (Adjust Last Operation at
 
 def find_weld(view, P, a, pool):
     """the weld candidate of the dragged anchor `a` among `pool` (findWeldCandidate), within WELD_PX at the interface's
-    Resolution Scale (as picking an anchor or a curve, View.px); none with Weld Ends off"""
-    if not bpy.context.scene.hairmesh.weld_ends:
+    Resolution Scale (as picking an anchor or a curve, View.px); none since 1.2.150 (weld_by_hand)"""
+    if not weld_by_hand():
         return None
     return W.findWeldCandidate(P, a, pool, view.project, view.px(W.WELD_PX))
 
@@ -615,7 +627,7 @@ def check_weld(view, P, sel, a):
     is close — one of the curve under it too (drop_choice); released over the body of a curve, the end was attached
     already (attach_on_release, before the save). Returns whether the pie was asked for."""
     from . import ops_weld
-    if not bpy.context.scene.hairmesh.weld_ends:                   # (Weld Ends off: released where it is, nothing asked)
+    if not weld_by_hand():                                          # (1.2.150: released where it is, nothing asked)
         ops_weld.pending = None
         return False
     if a.att is None:
