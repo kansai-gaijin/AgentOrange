@@ -41,6 +41,11 @@ def ring(tie_centre, way, radius=.02, count=8, start=.02, end=.2):
     return lines
 
 
+def way_report(report):
+    """what through_tie() reports of the ways (its report also says where the cross-section was taken, 1.2.159)"""
+    return {k: report[k] for k in ("kinks", "straight", "hooks")}
+
+
 def on_head(head, p):
     ok, q, _n, _i = head.closest_point_on_mesh(head.matrix_world.inverted() @ p)
     return ok and (head.matrix_world @ q - p).length < 1e-6
@@ -806,7 +811,7 @@ def test_open_edge(head, tie):
     assert sorted(oc._tie_guides(lines, TIE_CENTRE, 2 * OPENING)[0]) == [8, 9]
     report = {}
     out = oc.through_tie(lines, tie, shoulders, head=shoulders, report=report)
-    assert report == {"kinks": [], "straight": [], "hooks": []}, report
+    assert way_report(report) == {"kinks": [], "straight": [], "hooks": []}, report
     lift = oc._in_the_way(shoulders, .005)
     for new, old in zip(out, lines):
         assert new[-len(old):] == old
@@ -847,7 +852,7 @@ def test_open_edge(head, tie):
     sunk = [arc(.086, t, 0.) for t in range(35, 61, 4)]
     report = {}
     out = oc.through_tie(side + [sunk], tie, head, head=head, report=report)
-    assert report == {"kinks": [], "straight": [], "hooks": []} and list(oc._tie_guides(side + [sunk], TIE_CENTRE, 2 * OPENING)[0]) == [6]
+    assert way_report(report) == {"kinks": [], "straight": [], "hooks": []} and list(oc._tie_guides(side + [sunk], TIE_CENTRE, 2 * OPENING)[0]) == [6]
     new = out[6]
     assert new[-len(sunk):] == sunk
     k = next(i for i, p in enumerate(new) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
@@ -877,7 +882,7 @@ def test_open_edge(head, tie):
     report = {}
     out = oc.through_tie(hook + [across], tie, head, head=head, report=report)
     assert list(oc._tie_guides(hook + [across], TIE_CENTRE, 2 * OPENING)[0]) == [8]
-    assert report == {"kinks": [], "straight": [8], "hooks": []}, report
+    assert way_report(report) == {"kinks": [], "straight": [8], "hooks": []}, report
     new = out[8]
     k = next(i for i, p in enumerate(new) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
     length = lambda l: sum((q - p).length for p, q in zip(l, l[1:]))
@@ -978,7 +983,7 @@ def test_join_bends(head, tie):
     assert sorted(guides) == [1, 2, 3, 4, 5, 6] and all(g[0] == 0 for g in (guides[1], guides[2]))
     report = {}
     out = oc.through_tie(kept, tie, head, head=head, report=report)
-    assert report == {"kinks": [], "straight": [], "hooks": [0]}, report
+    assert way_report(report) == {"kinks": [], "straight": [], "hooks": [0]}, report
     # The hooked line's course past the hook is its own, and the curve does not swing out to the first point.
     new = out[0]
     assert new[-(len(hooked) - 1):] == hooked[1:] and hooked[0] not in new
@@ -1012,7 +1017,7 @@ def test_join_bends(head, tie):
         assert list(oc._tie_guides(lock + [piece], TIE_CENTRE, 2 * radius)[0]) == [8]
         report = {}
         out = oc.through_tie(lock + [piece], tie, head, head=head, report=report)
-        assert report == {"kinks": [], "straight": [], "hooks": hooks}, report
+        assert way_report(report) == {"kinks": [], "straight": [], "hooks": hooks}, report
         assert all(a[-len(l):] == l for a, l in zip(out[:8], lock))      # the lock's own lines are whole
         new = out[8]
         whole = 8 not in report["hooks"]
@@ -1044,7 +1049,7 @@ def test_join_bends(head, tie):
         assert all(oc._hook(l, reach) == 0 for l in curls)
         report = {}
         out = oc.through_tie(curls, tie, head, head=head, report=report)
-        assert report == {"kinks": [], "straight": straight, "hooks": []}, report
+        assert way_report(report) == {"kinks": [], "straight": straight, "hooks": []}, report
         for new, line in zip(out, curls):
             old, k = before(new, line)
             assert len(new) == len(old) and max((p - q).length for p, q in zip(new, old)) < 1e-6
@@ -1057,7 +1062,7 @@ def test_join_bends(head, tie):
     assert all(radius < (l[0] - TIE_CENTRE).length < 5 * radius and oc._hook(l, reach) == 1 for l in bent)
     report = {}
     out = oc.through_tie(bent, tie, head, head=head, report=report)
-    assert report == {"kinks": [], "straight": [], "hooks": []}, report
+    assert way_report(report) == {"kinks": [], "straight": [], "hooks": []}, report
     for new, line in zip(out, bent):
         k = opening(new)
         leave = min(radius, .5 * (line[0] - new[k]).length)
@@ -1099,6 +1104,190 @@ def test_join_bends(head, tie):
     bpy.data.objects.remove(ref)
 
 
+def tapering(count=12, radius=.015, length=.25, late=None, tip=.0005, merge=1, merge_from=.5):
+    """lines round a lock that hangs straight down beside the tie and tapers from `radius` to `tip`, in order round
+    it. late: {line: share} lines that begin that share of the way down. merge: lines in runs of this many come onto
+    one path from `merge_from` of the way down (traces that run together)"""
+    top = TIE_CENTRE + Vector((.04, 0., -.03))
+    steps = round(length / .01)
+    lines = []
+    for i in range(count):
+        own, lead = math.tau * i / count, math.tau * (i - i % merge) / count
+        pts = []
+        for k in range(steps + 1):
+            s = k / steps
+            if s < (late or {}).get(i, 0.) - 1e-9:
+                continue
+            w = min(1., max(0., (s - (merge_from - .2)) / .2))
+            a = own + (lead - own) * w * w * (3 - 2 * w)
+            rr = radius + (tip - radius) * s ** 1.5
+            pts.append(top + Vector((math.cos(a) * rr, math.sin(a) * rr, -length * s)))
+        lines.append(pts)
+    return lines
+
+
+def fanning(count=12, spread=.012, length=.2, start=0.):
+    """lines that begin together beside the tie (within `start` of one point) and fan out round a cone down the lock,
+    `spread` from its axis at their ends, in order round it (traces that stop on one corner)"""
+    top = TIE_CENTRE + Vector((.04, 0., -.03))
+    lines = []
+    for i in range(count):
+        out = Vector((math.cos(math.tau * i / count), math.sin(math.tau * i / count), 0.))
+        lines.append([top + out * (start + spread * k / 20) + Vector((0., 0., -length * k / 20)) for k in range(21)])
+    return lines
+
+
+def test_crowded_roots(head, tie):
+    """Roots through a tie stay apart where the lock tapers and where traces run together (1.2.159). The
+    cross-section was taken where the last line begins: beside a lock's point, every line passed the tie within the
+    point's width, and lines that met there had one root."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    axis = Vector((1., 0., 0.))
+    room = .7 * OPENING
+
+    def run(lines, **kw):
+        report = {}
+        out = oc.through_tie(lines, tie, head, head=head, report=report, **kw)
+        for new, old in zip(out, lines):
+            assert new[-len(old):] == old and on_head(head, new[0])      # every traced sample kept, rooted on the head
+        places = [next(p for p in new if abs((p - TIE_CENTRE).dot(axis)) < 1e-6) - TIE_CENTRE for new in out]
+        assert max(p.length for p in places) < room + 1e-6               # within the opening's share
+        return out, places, report
+
+    def round_gaps(points):
+        return [(p - q).length for p, q in zip(points, points[1:] + points[:1])]
+
+    def in_order(places):
+        angles = [math.atan2(p.z, p.y) for p in places]
+        turns = [(b - a) % math.tau for a, b in zip(angles, angles[1:] + angles[:1])]
+        return all(t < math.pi for t in turns) or all(t > math.pi for t in turns)
+
+    def converted(name, out):
+        g = shapes.group(name)
+        cs = [shapes.curve(g, l) for l in out]
+        shapes.walls(cs, closed=True, segs=2)
+        ob = next(o for o in shapes.convert([g]) if o.get("hairmesh_group") == name)
+        crease = ob.data.attributes['crease_edge'].data
+        edges = [(ob.data.vertices[e.vertices[0]].co - ob.data.vertices[e.vertices[1]].co).length
+                 for e, v in zip(ob.data.edges, crease) if v.value > .5]
+        roots = ob["hs_roots"]
+        shapes.delete(g)                                            # (takes the mesh with it)
+        return roots, len(cs) * 2, min(edges)
+
+    shapes.project(head, "Crowd test", attach_head=False)
+    # A lock that tapers to a point, with a trace that begins on the point. Before, the section was the point:
+    # every place in the opening and every root in one spot, and the converted lock had no root edge.
+    # The late trace is the point alone, where the lock has no width: it tells no place of its own, and takes one
+    # between its neighbours round the ring (in the opening's middle the walls to it folded the ring in).
+    point = tapering(tip=0., late={5: .97})
+    assert len(point[5]) == 1
+    out, places, report = run(point)
+    assert report["section"] < .8 * report["last"] and report["apart"] == [] and report["kinks"] == []
+    assert report["drawn_in"] == 1.
+    assert abs(max(p.length for p in places) - room) < 3e-4 and in_order(places)
+    assert min(round_gaps([l[0] for l in out])) > .002
+    angle = lambda p: math.atan2(p.z, p.y)
+    assert angle(places[6]) < angle(places[5]) < angle(places[4]) and places[5].length > .5 * room
+    roots, need, shortest = converted("Point", out)
+    assert roots == need and shortest > 1e-3, (roots, need, shortest)
+    # A trace that begins one step before the point keeps its own share of the narrow section there.
+    out, places, report = run(tapering(tip=0., late={5: .93}))
+    assert report["section"] < .8 * report["last"] and in_order(places) and min(round_gaps([l[0] for l in out])) > .002
+    # A lock that tapers to a narrow tip with a trace beginning by it: the section was a sixth of the lock's width.
+    out, places, report = run(tapering(late={5: .9}))
+    assert report["section"] < report["last"] and abs(max(p.length for p in places) - room) < 3e-4
+    assert in_order(places) and min(round_gaps([l[0] for l in out])) > .002
+    # Locks whose section where the last line begins is wide enough are as before, gap or none: a tapered lock
+    # whose lines all begin together, a straight one with a piece at its end and a plain ring.
+    for lines in (tapering(), tapering(radius=.015, tip=.015, late={5: .9}), ring(TIE_CENTRE, (.6, 0., -.8))):
+        out, places, report = run(lines)
+        assert report["section"] == report["last"] and report["apart"] == []
+        again, _places, report = run(lines, gap=.001, closed=True)
+        assert again == out and report["apart"] == []
+    # Traces that run together from halfway down, in pairs, and a piece that begins where they do. The section is
+    # where the lock is still half its width, and the pairs meet there: one place for two lines. With a gap they
+    # are set that far apart round the ring, in order, and places with room stay.
+    merged = tapering(merge=2, late={5: .85})
+    out, places, report = run(merged)
+    assert min(round_gaps(places)) < 1e-5
+    spread, apart, report = run(merged, gap=.001, closed=True)
+    assert min(round_gaps(apart)) > .001 * .999 and in_order(apart), round_gaps(apart)
+    assert min(round_gaps([l[0] for l in spread])) > .00085        # (roots: the scalp's nearest points under them)
+    assert report["apart"] and all(apart[i] == places[i] for i in range(len(merged)) if i not in report["apart"])
+    assert run(merged, gap=.001, closed=True)[0] == spread           # the same every time
+    roots, need, shortest = converted("Merged", spread)
+    assert roots == need and shortest > 4e-4, (roots, need, shortest)  # (two segments a wall: half a gap each)
+    # A gap the ring has no room for within the opening's share: every place is drawn in by one share, and all
+    # of them are reported as moved.
+    _out, drawn, report = run(merged, gap=.004, closed=True)
+    assert report["drawn_in"] < 1. and report["apart"] == list(range(len(merged))) and in_order(drawn)
+    assert abs(max(p.length for p in drawn) - room) < 1e-6
+    # Lines that begin in one point beside the tie (or within a hundredth of a millimetre of it) and fan out: the
+    # section where they begin has no width, and before every place was the opening's middle, every root one spot.
+    # Now it is taken on down the lock, where they have come apart: in order, as thin as the lock is there. With
+    # a gap, the thin ring is opened out about its middle and set that far apart.
+    for start in (0., 1e-5):
+        fan = fanning(start=start)
+        out, places, report = run(fan)
+        assert report["last"] < report["section"] < report["last"] + OPENING and report["apart"] == []
+        assert in_order(places) and min(round_gaps(places)) > 1e-4 and max(p.length for p in places) < .25 * room
+        roots, need, shortest = converted("Fan", out)
+        assert roots == need, (roots, need)
+        spread, apart, report = run(fan, gap=.001, closed=True)
+        assert min(round_gaps(apart)) > .001 * .999 and in_order(apart), round_gaps(apart)
+        assert report["apart"] == list(range(len(fan))) and report["drawn_in"] == 1.
+        assert min(round_gaps([l[0] for l in spread])) > .0009
+    try:
+        shapes.through_tie(merged, tie, head, gap=-.001)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted a negative gap")
+    # An open row is set apart along itself, no more than its share of the opening.
+    row = [[TIE_CENTRE + Vector((.022, .01 + .01 * i / 15, -.021 - .003 * j)) for j in range(29)] for i in range(16)]
+    _out, places, report = run(row)
+    assert max((a - b).length for a, b in zip(places, places[1:])) < .001
+    _out, wide, report = run(row, gap=.002)
+    least = min(.002, 2 * room / 15)
+    assert min((a - b).length for a, b in zip(wide, wide[1:])) > least * .99 and len(report["apart"]) > 8
+    # flow_group: the default root_gap (a quarter of the spacing, on the lock) leaves a plain lock as it was, and
+    # says where the section was taken and how near its roots lie.
+    ref = strips("Plain", hanging([.2] * 8))
+    opts = dict(walls="CLOSED", segs=2, tie=tie, hair_only=False, texture=False, spacing=.007, min_length=.03)
+    info = shapes.flow_group(ref, "Plain", **opts)
+    assert info["tie_roots_moved"] == 0 and info["tie_section"][0] == info["tie_section"][1]
+    assert info["tie_root_gap"] > .002
+    project = shapes._current()[1]
+    first = [[tuple(a.pos.toArray()) for a in project.items[c].anchors] for c in info["curves"]]
+    shapes.delete(info["group"])
+    off = shapes.flow_group(ref, "Plain", root_gap=0., **opts)
+    project = shapes._current()[1]
+    assert [[tuple(a.pos.toArray()) for a in project.items[c].anchors] for c in off["curves"]] == first
+    shapes.delete(off["group"])
+    bpy.data.objects.remove(ref)
+    # Curves to Hair Shapes > Hangs From Tie with Spread Roots sets the merged lines' roots apart too.
+    flow = shapes._mods()[1]('blender.flow')
+    coords = shapes._mods()[1]('blender.coords')
+    for gap, least in ((0., 0.), (.001, .0009)):
+        curves = flow.curve_object(merged, "Merged")
+        bpy.ops.object.select_all(action='DESELECT')
+        root, project = shapes._current()
+        curves.select_set(True)
+        root.select_set(True)
+        bpy.context.view_layer.objects.active = root
+        before = set(project.items)
+        assert bpy.ops.hairmesh.curves_to_shapes(root_end='TIE', tie=tie.name, walls='CLOSED', join=0.,
+                                                 spread_roots=gap) == {'FINISHED'}
+        project = shapes._current()[1]
+        made = [it for i, it in project.items.items() if i not in before and it.type == 'curve']
+        roots = [Vector(coords.to_blender(c.anchors[0].pos)) for c in made]
+        assert len(made) == len(merged)
+        near = min(round_gaps(roots))
+        assert near > least if gap else near < 1e-5, (gap, near)
+        shapes.delete([i for i in project.items if i not in before and project.items[i].type == 'group'])
+        bpy.data.objects.remove(curves)
+
+
 if __name__ == "__main__":
     head_object, tie_object = scene()
     test_frame(head_object, tie_object)
@@ -1118,4 +1307,5 @@ if __name__ == "__main__":
     test_follow(head_object, tie_object)
     test_open_edge(head_object, tie_object)
     test_join_bends(head_object, tie_object)
+    test_crowded_roots(head_object, tie_object)
     print("Tie checks passed")

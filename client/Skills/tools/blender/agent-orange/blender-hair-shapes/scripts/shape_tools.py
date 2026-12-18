@@ -441,7 +441,7 @@ def tie_lines(lines, tie, report=None):
     return get("blender.ops_curves").tie_lines(lines, tie, report)
 
 
-def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None):
+def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None, gap=0., closed=False):
     """Root hair that hangs from a tie on the scalp: each root-first line gets a root on the cap (or the project's
     head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a reference
     starts where it comes out of the elastic, in mid-air, and hair grows only from the cap. The lines keep their
@@ -474,12 +474,23 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None):
     another is listed only when it swings 15 degrees more than that one's curve does up to there),
     report["straight"] the lines that have a line to follow and went straight, report["hooks"] the lines whose
     first points were left out as a hook (the lines returned for them end in the rest of the line).
+    The cross-section is measured where the last line begins, or, where the lock has tapered there to under half
+    its widest (a trace that begins beside its point), back where it is still half as wide; where the lines begin
+    together and fan out after, on down the lock where they have come apart (1.2.159, ops_curves._tie_places).
+    gap (world units, default 0: off) sets places in the opening, and so the roots, that still lie nearer each
+    other than that apart along the lines' order (a ring with closed=True), the way the lines lie apart along the
+    lock: traces that run together where the section is taken. Places with room stay, unless the places set apart
+    reach past fill of the opening: then all are drawn in by one share. report["apart"] then lists the lines whose
+    places moved (set apart, or drawn in), report["drawn_in"] that share (1.0: none), report["section"] how far
+    from the tie the cross-section was taken and report["last"] how far the last line begins.
     `tie`: the elastic, its hole along its local Z (hair_shapes.tie() makes one; an Empty's display size is its
     opening). Give the lines in order across for walls, as for curve(). Returns the new lines."""
     if not 0. < fill <= 1.:
         raise ValueError("Fill must be over 0 and at most 1")
     if clearance < 0.:
         raise ValueError("Clearance must be nonnegative")
+    if gap < 0.:
+        raise ValueError("Gap must be 0 or more")
     _pkg, get = _mods()
     oc = get("blender.ops_curves")
     try:
@@ -490,7 +501,7 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None):
         cap = head
         if cap is None:
             raise ValueError("Set the project's head, or pass the cap")
-    return oc.through_tie(lines, tie, cap, fill, head=head, clearance=clearance, report=report)
+    return oc.through_tie(lines, tie, cap, fill, head=head, clearance=clearance, report=report, gap=gap, closed=closed)
 
 
 def spread_roots(lines, gap, closed=False):
@@ -536,7 +547,12 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     part-way down the lock beside another and yet went from the tie straight to its beginning, because the way
     down the lock had a kink. tie_hooks lists the curves whose traced line lost its first point or two (1.2.124,
     through_tie()): they lay off the way the line runs on, the trace's first step across the lock, and the
-    curve would have swung out to them. stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs; 0 off) leaves out lines
+    curve would have swung out to them. tie_section is (how far from the tie the lock's cross-section was taken,
+    how far its last line begins); they differ where the lock tapers before its last line begins or its lines
+    fan out from one point (1.2.159, through_tie()). tie_roots_moved counts the curves whose place in the opening,
+    and so root, was set apart (root_gap, on the lock, shrunk into the opening with the cross-section) or drawn in
+    with the rest, and tie_root_gap is the least distance between neighbouring roots in a sheet's order (round a
+    closed lock's ring). stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs; 0 off) leaves out lines
     that don't end where the lines beside them end: on a closed lock the walls from such a line to its neighbours
     stretch into a fin, and the strands on them run across the lock (why, with figures: ops_curves.leave_out_stubs).
     A line is judged by where it ends, not by how long it is (1.2.109; ops_curves.judge_ends). It goes as a stub
@@ -606,8 +622,9 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     point at the hairline or a part. In each sheet, roots nearer than root_gap are set that far apart along the
     root row, about their own place; roots that have their room stay where they are, and so do the tips. It runs
     before placement=, which puts the moved roots back at their height over the cap. The report's roots_moved says
-    how many moved. Hair through a tie is left alone (through_tie() keeps its roots apart), and so are guides=
-    unless root_gap is given.
+    how many moved. Through a tie the lines' ends are not moved: their places in the opening, and so their roots,
+    are set apart there instead (1.2.159, through_tie(gap=); tie_roots_moved). guides= are left alone unless
+    root_gap is given.
     Placement can bring roots together again (1.2.108): it takes every root to the cap's closest point, and roots
     that lie past the cap's rim land on the rim, those nearest one corner of it on that corner. After placement=
     the roots of each sheet that it left under 95 % of root_gap apart are set root_gap apart again along the
@@ -683,6 +700,7 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     flow = get("blender.flow")
     spacing = kw.get("spacing", 0.008)
     sheets = flow.runs(lines, order, spacing, bridge) if walls != "CLOSED" and not guided else [order]
+    gap_default = root_gap is None                                  # (through a tie: on the lock, shrunk into the opening)
     if root_gap is None:
         root_gap = 0. if guided else spacing / 4
     if root_gap > 0 and tie is None:
@@ -719,8 +737,14 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         if surface is None:
             raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
         ways = {}
-        lines = [oc.dedupe(l) for l in oc.through_tie(lines, tie, surface, head=skull, report=ways)]
+        lines = [oc.dedupe(l) for l in oc.through_tie(lines, tie, surface, head=skull, report=ways, gap=root_gap,
+                                                       rows=sheets, closed=walls == "CLOSED", gap_on_lock=gap_default)]
         made = [i for run in sheets for i in run]                   # the curves in the order they are made
+        info["tie_roots_moved"] = len(ways["apart"])
+        info["tie_section"] = (round(ways["section"], 4), round(ways["last"], 4))
+        near = [(lines[run[k]][0] - lines[run[(k + 1) % len(run)]][0]).length for run in sheets
+                for k in range(len(run) if walls == "CLOSED" and len(run) >= 3 else len(run) - 1)]
+        info["tie_root_gap"] = round(min(near), 5) if near else None
         info["tie_kinks"] = [n for n, i in enumerate(made) if i in ways["kinks"]]
         info["tie_straight"] = [n for n, i in enumerate(made) if i in ways["straight"]]
         info["tie_hooks"] = [n for n, i in enumerate(made) if i in ways["hooks"]]

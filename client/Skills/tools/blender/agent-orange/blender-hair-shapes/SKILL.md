@@ -348,7 +348,8 @@ ornaments):
   **Spread Roots** (1.2.107, off at 0) moves neighbouring roots nearer than the distance you give
   apart along the root row, as little as it takes. Since 1.2.113 that includes the roots to
   either side of one curve, where the row doubles back. Roots with room stay, and so do the tips. See
-  Roots that share a point under Flow Lines.
+  Roots that share a point under Flow Lines. With Root End Hangs From Tie it sets the curves' places in the
+  tie's opening apart instead, and so their roots (1.2.159; see Roots that meet under the tie).
   A hair mesh modelled on another head (a generated bust, a base mesh) doesn't sit on yours: name that
   head in **Fit From Head**. The add-on measures how far each spot of that head's skin is from yours and
   moves every point by a smooth blend of the nearby offsets (2 cm radius), so neighbouring curves move
@@ -441,8 +442,9 @@ ornaments):
     - A sheet whose roots are all one point (a fan from an apex) has no root row. Its roots
       spread across the way its lines fan out. A closed lock's roots spread round its ring.
     - It runs before `placement=`, so moved roots get their height over the cap like the rest.
-      Hair through a tie is left alone, as `through_tie` keeps its roots apart. So are `guides=`,
-      unless you pass `root_gap`.
+      Through a tie the lines' ends stay: their places in the opening, and so their roots, are set
+      apart there instead (1.2.159, Roots that meet under the tie). `guides=` are left alone unless
+      you pass `root_gap`.
     - `S.spread_roots(lines, gap, closed=False)` does it for your own root-first lines in order
       across, and returns the lines and how many roots moved. By hand: Curves to Hair Shapes >
       **Spread Roots**.
@@ -969,12 +971,12 @@ ornaments):
         from the lock's other lines. Now they lie 2 to 9 mm from them. Their curves were 39 to
         41 cm long and are 41 to 48 cm (the lines from the tie: 40 to 50 cm). Leave Out Stubs
         at 0.8 kept all 15 before and after. Not run: the real head, the scene, growing the hair.
-      - Not mended: roots that meet under the tie. The lock's cross-section is taken where the
-        last line begins. With a piece near the tip that is where the lines meet, and lines
-        that meet there get roots in one spot: 14 of that lock's 105 pairs of roots lay under
-        0.5 mm apart, before this version and after. Taking the cross-section where the lines
-        from the tie begin was tried and was worse there (33 pairs): its traced lines begin in
-        a few shared points beside the tie. Count the roots that coincide before growing.
+      - Not mended in 1.2.116: roots that meet under the tie. The lock's cross-section was taken
+        where the last line begins. With a piece near the tip that is where the lines meet, and
+        lines that meet there got roots in one spot: 14 of that lock's 105 pairs of roots lay under
+        0.5 mm apart. Taking the cross-section where the lines from the tie begin was tried and was
+        worse there (33 pairs): its traced lines begin in a few shared points beside the tie.
+        1.2.159 mends it: see "Roots that meet under the tie" below.
     - **A way is kept off the head only where the head is** (1.2.120). 1.2.116 to 1.2.119 lifted a
       point of a way whenever it lay on the inner side of the nearest face of the head. Under the
       open edge of a bust every point is on the inner side of the face at the edge, however far
@@ -1118,6 +1120,66 @@ ornaments):
       - Not run: the scene itself, `flow_group` on the sculpt (the traced lines were taken as
         recorded), growing the hair, any picture. Not tested: a hook of two points on hair15
         (none occurred), and a lock whose guide itself has a hook that its followers do not.
+    - **Roots that meet under the tie** (1.2.159). Each line's place in the opening comes from one
+      cross-section of the lock, scaled to fill 70 % of it (never enlarged), and its root is the
+      cap's nearest point under that place. The section was taken where the last line begins.
+      Three kinds of lock gave places, and so roots, in one spot:
+      - a lock that tapers to its point, with a trace that begins beside the point: every line
+        passed the tie within the point's width;
+      - lines that begin together in one point beside the tie and fan out (traces that stop on one
+        corner): the section had no width, and every place was the opening's middle;
+      - traces that run together where the section is taken (merged lines): one place each pair.
+      - **Where the section is taken now.** Where the lock there is narrower than half the widest it
+        is between its first beginning and its last, it is taken back at the furthest place where it
+        is still half as wide. A line that begins past there keeps its share of the section where it
+        begins. A trace that begins where the lock has no width at all (on the point itself) takes a
+        place between its neighbours in their order. Where the lines have yet to fan out (narrower
+        than half the widest the lock gets within one opening's radius past there, or further until
+        they come apart), it is taken on down the lock, at the nearest place that wide. A lock that
+        is thin there still passes the tie thin.
+      - **A gap.** `S.through_tie(lines, tie, cap, gap=, closed=)`, `flow_group(tie=)` (its
+        `root_gap`: by default a quarter of `spacing`, measured on the lock and shrunk into the
+        opening with the section; `root_gap=0` turns it off) and Curves to Hair Shapes > Hangs From
+        Tie with Spread Roots set places nearer than the gap that far apart, along each sheet's
+        order (round a closed lock's ring), the way the lines lie apart along the lock. Places with
+        room stay. A ring whose round is shorter than its lines × the gap is first opened out about
+        its middle, within 70 % of the opening. An open row's gap is at most its share of the
+        opening's width. When the set-apart places reach past 70 %, every place is drawn in by one
+        share.
+      - **What moved is reported.** `report["section"]` (how far from the tie the section was
+        taken) and `report["last"]` (how far the last line begins); they differ when it was taken
+        back or on down. `report["apart"]` lists every line whose place moved after the section
+        gave it: set apart, opened out with its ring or drawn in with the rest.
+        `report["drawn_in"]` is that share (1.0: none). `flow_group` gives `tie_section` (the
+        two distances), `tie_roots_moved` (how many places moved) and `tie_root_gap` (the least
+        distance between neighbouring roots in a sheet's order). Curves to Hair Shapes counts them
+        in "roots spread apart".
+      - Unchanged: a lock whose section where the last line begins is wide enough and whose places
+        have room makes the same curves, with a gap or without. Every traced line and every traced
+        point is kept (but for a hook, 1.2.124): only the way from the root to the line moves.
+      - Tested on made-up lines round a lock 3 cm across and 25 cm long, an opening 9 mm in
+        radius, a ball for the head (`tests/tie.py`, closed walls, two segments a wall). Before is
+        1.2.158; root edges are the converted mesh's against walls × segments.
+        - Tapering to a point, a trace that begins on it (the point alone): every root in one
+          spot and 0 of 24 root edges before. Now the section is taken 166 mm from the tie
+          (the last line begins 283 mm from it), the places go round the ring in order, roots
+          2.9 mm apart at least, 24 of 24.
+        - Pairs of traces that run together from half way down, and a piece that begins near the
+          tip: without a gap the pairs share a place (14 of 24 root edges). With a 1 mm gap every
+          place is 1 mm or more from its neighbours, the roots 0.85 mm or more, 24 of 24. With
+          4 mm the ring is drawn in by 0.977 and all 12 lines are listed.
+        - Twelve lines that begin in one point, or within 0.01 mm of it, and fan out: the section
+          is taken 3.8 mm further down, the places go round in order 0.36 to 0.56 mm from the
+          middle, 24 of 24 (before: every place the opening's middle). With a 1 mm gap the ring
+          opens out to 1 mm apart, all 12 listed, nothing drawn in.
+        - A plain tapering lock, a straight one with a late piece and a plain ring: the same
+          curves as before, with a 1 mm gap and without. `flow_group` on a plain lock with the
+          default `root_gap` gives the same anchors as with `root_gap=0`.
+      - What it does not do: without a gap a lock that is thin where its lines fan out keeps
+        roots that close (0.18 mm in the fan above). A trace on a point with no width is placed by
+        its order alone. Roots are the cap's nearest points under the places, so on a curved cap
+        they can lie a little nearer than the gap. Not run: the scene, real traced locks, growing
+        the hair, any picture.
     - A closed lock left with two lines gets one wall, a ribbon (1.2.94). Before, it got no wall and
       converted to nothing.
     - **Wide point spacing at a tie** (1.2.96). On long strokes the usual distance between points

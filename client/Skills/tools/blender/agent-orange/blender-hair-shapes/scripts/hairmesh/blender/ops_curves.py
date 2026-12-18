@@ -1052,6 +1052,10 @@ TIE_RUN = 2.0                                                       # the way a 
 TIE_HOOK = (TIE_KINK - TIE_SAME) / 2                                # first points that lie further off the way their line runs on than this many degrees are a hook. A curve turns into a first step that is left in and back out of it, twice its angle as an S whatever way leads up to it: with what a way may turn beside it and still run the same way (TIE_SAME), that stays under a kink
 TIE_HOOK_POINTS = 2                                                 # a hook is this many points at most: a line still off its run after them curves, and stays whole
 TIE_HOOK_SHARE = 0.3                                                # and this share of its line's length at most (and no longer than a run is read over): what is left is over two thirds of the trace
+TIE_SHRUNK = 0.5                                                    # a cross-section narrower than this share of the lock's widest is where it tapers (measured back where it is this wide), or where its lines have yet to fan out (measured on where they have, 1.2.159)
+TIE_SECTIONS = 24                                                   # the lock's width is read at this many steps between its first beginning and its last (and over a stretch past the last),
+TIE_HALVINGS = 12                                                   # and where it falls to TIE_SHRUNK found to 1/2**this of a step
+TIE_TRAIL = 16                                                      # places in the opening that crowd are set apart the way the lines lie apart over this many sections back towards the tie
 
 
 def _in_the_way(head, clearance=TIE_CLEAR):
@@ -1227,6 +1231,220 @@ def _way(p, q, a, leave, step, head=None, clearance=TIE_CLEAR, tangent=None, lif
     return out + [q]
 
 
+def _tie_at(line, c, rad):
+    """where root-first `line` is `rad` from the tie's centre `c`, as an offset from `c`: where it leaves that sphere,
+    between its samples, so neighbours sampled apart are read at one radius; its first point where it begins further
+    out, its last where it never gets that far"""
+    v = line[0] - c
+    if v.length >= rad:
+        return v
+    for point in line[1:]:
+        w = point - c
+        if w.length >= rad:
+            d = w - v
+            if d.length_squared < 1e-18:
+                return w
+            # Exit of the segment v + t*d from the sphere centred on the tie.
+            dot = v.dot(d)
+            disc = dot * dot + d.length_squared * (rad * rad - v.length_squared)
+            t = (math.sqrt(max(0., disc)) - dot) / d.length_squared
+            return v.lerp(w, min(1., max(0., t)))
+        v = w
+    return v
+
+
+def _tie_section(lines, c, a, rad, frame=None):
+    """the cross-section of a lock hanging from a tie (centre `c`, hole `a`) `rad` from the tie, of the root-first
+    lines that have begun by then: {line: offset}, each across the way the lock runs there (the mean way from the
+    tie to those points), centred, turned onto the tie's plane; and that frame (the way, the turn). With `frame`
+    the offsets are read in it, centred all the same (a section further back in the frame of another)"""
+    on = [i for i, l in enumerate(lines) if (l[0] - c).length <= rad]
+    X = [_tie_at(lines[i], c, rad) for i in on]
+    if not X:
+        return {}, frame
+    if frame is None:
+        u = sum(X, Vector())
+        u = u.normalized() if u.length > 1e-9 else a.copy()
+        frame = (u, u.rotation_difference(a))
+    u, turn = frame
+    E = [x - u * x.dot(u) for x in X]
+    mid = sum(E, Vector()) / len(E)
+    E = [turn @ (e - mid) for e in E]
+    return {i: e - a * e.dot(a) for i, e in zip(on, E)}, frame
+
+
+def _tie_fill(got, rows, closed):
+    """places for the lines of `rows` (lists of indices in order across; with `closed` a ring) that have none in
+    `got` ({line: offset}): a trace that begins where the lock has no width (on its point) tells no place of its
+    own. Each takes one between the nearest placed lines before and after it in its row, evenly along the straight
+    way between them and at their mean distance from the middle; past an open row's last placed line, on along the
+    step between the last two (at it, when it is the only one). Fills `got` in place."""
+    known = set(got)
+    for row in rows:
+        m = len(row)
+        ring = closed and m >= 3
+        at = [k for k in range(m) if row[k] in known]
+        if not at:
+            continue
+        for k in range(m):
+            if row[k] in known:
+                continue
+            before = [j for j in at if j < k] or ([j - m for j in at] if ring else [])
+            after = [j for j in at if j > k] or ([j + m for j in at] if ring else [])
+            if before and after:
+                j0, j1 = max(before), min(after)
+                p, q = got[row[j0 % m]], got[row[j1 % m]]
+                t = (k - j0) / (j1 - j0)
+                e = p.lerp(q, t)
+                size = p.length + (q.length - p.length) * t
+                got[row[k]] = e.normalized() * size if e.length > 1e-9 else e
+            else:
+                side = sorted(before, reverse=True) if before else sorted(after)
+                p = got[row[side[0]]]
+                if len(side) < 2:
+                    got[row[k]] = p.copy()
+                    continue
+                q = got[row[side[1]]]
+                got[row[k]] = p + (p - q) * ((k - side[0]) / (side[0] - side[1]))
+
+
+def _tie_places(lines, c, a, r, fill, gap=0.0, rows=None, closed=False, on_lock=False):
+    """where root-first `lines` (every point at least the opening's radius `r` from the tie's centre `c`) pass the
+    tie's plane, as offsets from `c` in it, and what was measured: a dict with 'section' (how far from the tie the
+    cross-section was taken), 'last' (how far the last line begins), 'apart' (the lines whose places moved after
+    the section gave them: set apart, or drawn in with the rest; indices) and 'drawn_in' (the share every place was
+    drawn in by to stay within `fill` of the opening; 1.0 when none was).
+    The lock's cross-section is taken where the last line begins, so every line has a place in it, scaled down to
+    fill `fill` of the opening (never enlarged). Two places there give it no shape (1.2.159):
+    - Where the lock tapers before that (a trace that begins beside its point), that section is the point's.
+      Before 1.2.159 every line passed the tie within the point's width, and lines that met there got one root.
+      Where the section there is narrower than TIE_SHRUNK of the widest the lock has between its first beginning
+      and its last (each read across the lines begun by then), it is taken back where the lock is still that wide,
+      the furthest such place. A line that begins past there keeps the place it has in the section where it
+      begins, as a share of that section's width, at this one's width; one that begins where the lock has no width
+      at all takes a place between its neighbours in its row (_tie_fill()).
+    - Where the lines begin together, in one point or nearly, and fan out after (traces that stop on one corner),
+      the section where they begin has no width: every place was the opening's middle, and every root one spot.
+      Where it is narrower than TIE_SHRUNK of the widest the lock gets within one opening's radius past there (or
+      further, doubling, until the lines come apart), it is taken on down the lock, at the nearest place where it
+      is that wide.
+    With `gap` over 0, places that still crowd (traces that run together there) are set `gap` apart in each row of
+    `rows` (lists of indices in order across; default all the lines in order; with `closed` a ring), the way the
+    lines lie apart over TIE_TRAIL sections in this frame: back towards the first beginning, or, where the section
+    was taken near it or past the last beginning, on down the lock (spread_roots()). With `on_lock` the gap is
+    measured on the lock and shrinks with the cross-section into the opening (flow_group's default, a quarter of the
+    spacing the lines were traced at). Places that have their room stay where they are. An open row's gap is no
+    more than its share of the opening's width. A ring whose round is shorter than its lines times the gap (a thin
+    lock, or lines that have only begun to fan out) is first opened out about its middle, as far as `fill` of the
+    opening allows, and its gap is then no more than the ring has room for. When the places set apart reach past
+    `fill` of the opening, every place is drawn in by the same share ('drawn_in') and listed."""
+    n = len(lines)
+    first = [(l[0] - c).length for l in lines]
+    last, low = max(first), min(first)
+    order = [list(range(n))] if rows is None else [list(w) for w in rows]
+
+    def width(rad):
+        got = _tie_section(lines, c, a, rad)[0]
+        return max(e.length for e in got.values()) if len(got) >= 2 else 0.0
+
+    def edge(wide, narrow, need):
+        """between radius `wide` (the lock at least `need` wide) and `narrow` (under it), the place where its width
+        reaches `need`, on the wide side"""
+        for _ in range(TIE_HALVINGS):
+            mid = 0.5 * (wide + narrow)
+            if width(mid) >= need:
+                wide = mid
+            else:
+                narrow = mid
+        return wide
+
+    at = last
+    got, frame = _tie_section(lines, c, a, last)
+    widest = max(e.length for e in got.values()) if len(got) >= 2 else 0.0
+    if n >= 3 and last - low > 1e-6:                                # tapered before the last beginning: back up the lock
+        radii = [low + (last - low) * k / TIE_SECTIONS for k in range(TIE_SECTIONS)]
+        widths = [width(x) for x in radii]
+        need = TIE_SHRUNK * max(widths + [widest])
+        if widest < need:
+            k = max(k for k, w in enumerate(widths) if w >= need)
+            at = edge(radii[k], radii[k + 1] if k + 1 < len(radii) else last, need)
+            got, frame = _tie_section(lines, c, a, at)
+            span = max(e.length for e in got.values()) if len(got) >= 2 else 0.0
+            for i in range(n):
+                if i in got:
+                    continue
+                own = _tie_section(lines, c, a, first[i])[0]
+                size = max(e.length for e in own.values()) if len(own) >= 2 else 0.0
+                if size > 1e-9:
+                    got[i] = own[i] * (span / size)
+            _tie_fill(got, order, closed)
+            for i in range(n):                                      # (in no row, or a row with no place: the middle)
+                got.setdefault(i, Vector())
+    if at == last and n >= 2:                                       # not fanned out yet: on down the lock
+        reach = min(max((p - c).length for p in l) for l in lines)  # (as far as every line goes)
+        stretch, widths = r, []
+        while reach - last > 1e-6:
+            end = min(last + stretch, reach)
+            radii = [last + (end - last) * k / TIE_SECTIONS for k in range(1, TIE_SECTIONS + 1)]
+            widths = [width(x) for x in radii]
+            if max(widths) > 1e-9 or end >= reach:
+                break
+            stretch *= 2
+        if widths and widest < TIE_SHRUNK * max(widths):
+            need = TIE_SHRUNK * max(widths)
+            k = next(k for k, w in enumerate(widths) if w >= need)
+            at = edge(radii[k], radii[k - 1] if k else last, need)
+            got, frame = _tie_section(lines, c, a, at)
+    widest = max(e.length for e in got.values()) if got else 0.0
+    scale = min(1.0, fill * r / widest) if widest > 1e-9 else 1.0
+    given = [got[i] * scale for i in range(n)]
+    places = list(given)
+    drawn = 1.0
+    if on_lock:
+        gap *= scale
+    if gap > 0 and n >= 2:
+        # each line's places along the lock, in this frame: lines that meet here come apart there
+        if at <= last and at - low > r:
+            trail = [at - (at - low) * k / TIE_TRAIL for k in range(1, TIE_TRAIL + 1)]
+        else:                                                       # (they begin together: on down the lock)
+            trail = [at + 10 * r * k / TIE_TRAIL for k in range(1, TIE_TRAIL + 1)]
+        trails = [[p] for p in places]
+        for rad in trail:
+            there = _tie_section(lines, c, a, rad, frame)[0]
+            for i, t in enumerate(trails):
+                t.append(there[i] * scale if i in there else t[-1])
+        room, moved = fill * r, False
+        for row in order:
+            if len(row) < 2:
+                continue
+            ring = closed and len(row) >= 3
+            g = gap if ring else min(gap, 2 * room / (len(row) - 1))
+            if ring:                                                # a ring too small for the gap: opened out about its middle first
+                mid = sum((places[i] for i in row), Vector()) / len(row)
+                perimeter = sum((places[i] - places[j]).length for i, j in zip(row, row[1:] + row[:1]))
+                far = max((places[i] - mid).length for i in row)
+                if 1e-9 < perimeter < len(row) * g and far > 1e-9:
+                    grow = min(len(row) * g / perimeter, max(1.0, (room - mid.length) / far))
+                    for i in row:
+                        trails[i] = [mid + (p - mid) * grow for p in trails[i]]
+            new = [trails[i] for i in row]
+            for _ in range(ROOT_ROUNDS):                            # (a crowded ring can take more rounds than one call has)
+                new, did = spread_roots(new, g, ring)
+                steps = zip(new, new[1:] + new[:1]) if ring else zip(new, new[1:])
+                if not did or min((p[0] - q[0]).length for p, q in steps) >= g * (1 - 1e-6):
+                    break
+            for i, l in zip(row, new):
+                if (l[0] - places[i]).length > 0:
+                    places[i] = l[0] - a * l[0].dot(a)
+                    moved = True
+        out = max(p.length for p in places)
+        if moved and out > room * (1 + 1e-6):                      # (mathutils keeps single precision)
+            drawn = room / out
+            places = [p * drawn for p in places]
+    apart = [i for i in range(n) if (places[i] - given[i]).length > 0]
+    return places, dict(section=at, last=last, apart=apart, drawn_in=drawn)
+
+
 def _tie_guides(lines, c, turn):
     """for hair that hangs from a tie at `c`, the lines that begin part-way down their lock, beside a line that
     began before them (1.2.116): {line: (guide, segment, share)}, the guide's point nearest the line's beginning
@@ -1267,7 +1485,8 @@ def _tie_guides(lines, c, turn):
     return guides, [int(i) for i in order]
 
 
-def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLEAR, report=None):
+def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLEAR, report=None, gap=0.0, rows=None,
+                closed=False, gap_on_lock=False):
     """hair that hangs from a tie rooted on the scalp: each root-first line gets a root on `surface` (the hair cap,
     or the head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a
     reference starts where its hair comes out of the elastic, in mid-air, and hair grows only from the cap; a root
@@ -1320,10 +1539,24 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
     lock's shape). 'straight': the lines that have a guide and went straight for that reason. 'hooks': the
     lines whose first points were left out as a hook; the curves returned for them end in the rest of the line.
     Its root and its place in the opening are its own, measured as for every line, and no other line's way
-    changes. The cross-section is still measured where the last line of all begins, so with a piece at the end
-    of a lock that is near the lock's tip, where the lines meet, and lines that meet there get roots close
-    together. (Measured where the last of the lines that follow nobody begins, a lock traced off a sculpt had
-    more roots in one point, not fewer: its lines begin in a few points beside the tie.)"""
+    changes.
+    The places in the opening come from _tie_places() (1.2.159). The cross-section is measured where the last
+    line of all begins, unless the lock has tapered there to under TIE_SHRUNK of its widest: then it is measured
+    back where it is still that wide, and a line that begins past there keeps its share of the section where it
+    begins (one that begins where the lock has no width takes a place between its neighbours in order). Where the
+    lines begin together and fan out after, it is measured on down the lock where they have come apart. Before, a
+    piece near a lock's tip put every line through the tie within the tip's width, and lines that began in one
+    point all passed through the opening's middle: their roots were one spot, and a closed lock converted to
+    nothing. (Measured where the last of the lines that follow nobody begins, a lock traced off a sculpt had more
+    roots in one point, not fewer: its lines begin in a few points beside the tie.) With `gap` over 0, places
+    that still crowd are set `gap` apart along each row of `rows` (lists of indices in order across; default all
+    the lines in the order given; with `closed` a ring): lines that run together there, set apart the way they
+    lie apart along the lock (with `gap_on_lock` the gap is measured on the lock and shrinks into the opening
+    with the cross-section). Places with room stay where they are, unless the places set apart reach past `fill`
+    of the opening: then every place is drawn in by one share. `report` also gets 'section' (how far from the
+    tie the cross-section was measured), 'last' (how far the last line begins), 'apart' (the lines whose places
+    moved after the section gave them: set apart, or drawn in with the rest) and 'drawn_in' (that share; 1.0
+    when nothing was drawn in)."""
     c, a, r, foot = tie_frame(tie, surface)
     kept = []
     for l in lines:
@@ -1334,38 +1567,7 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
         kept.append(l[k:])
     if not kept:
         return []
-    far = max((l[0] - c).length for l in kept)
-
-    def at_opening(line):
-        # Measure the whole cross-section at one radius. Taking the next sampled
-        # point can put two neighbours a full stroke interval apart in the tie.
-        v = line[0] - c
-        if v.length >= far:
-            return v
-        for point in line[1:]:
-            w = point - c
-            if w.length >= far:
-                d = w - v
-                if d.length_squared < 1e-18:
-                    return w
-                # Exit of the segment v + t*d from the sphere centred on the tie.
-                dot = v.dot(d)
-                disc = dot * dot + d.length_squared * (far * far - v.length_squared)
-                t = (math.sqrt(max(0., disc)) - dot) / d.length_squared
-                return v.lerp(w, min(1., max(0., t)))
-            v = w
-        return v
-
-    X = [at_opening(l) for l in kept]
-    u = sum(X, Vector())
-    u = u.normalized() if u.length > 1e-9 else a.copy()
-    E = [x - u * x.dot(u) for x in X]
-    mid = sum(E, Vector()) / len(E)
-    turn = u.rotation_difference(a)
-    E = [turn @ (e - mid) for e in E]
-    E = [e - a * e.dot(a) for e in E]
-    widest = max(e.length for e in E)
-    scale = min(1.0, fill * r / widest) if widest > 1e-9 else 0.0
+    places, measured = _tie_places(kept, c, a, r, fill, gap, rows, closed, gap_on_lock)
 
     def span(p, q, step):
         """the points after p on the straight way to q, q among them, at most `step` apart"""
@@ -1497,9 +1699,9 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
     least, kinks, straight = [0.0] * len(kept), [], []             # least[i]: the smallest step meant on line i's way
     like = [0.0] * len(kept)                                        # like[i]: how far the course line i follows swings itself
     for i in order:
-        l, e = kept[i], E[i]
-        root, _n = _surface(surface, foot + e * scale)
-        inside = c + e * scale
+        l, e = kept[i], places[i]
+        root, _n = _surface(surface, foot + e)
+        inside = c + e
         seg = [(q - p).length for p, q in zip(l, l[1:])]
         step = max(float(np.median(seg)) if seg else 0.0, 0.002)
         new = [root] + span(root, inside, step)
@@ -1561,7 +1763,7 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
                 or _swing(l, opening[i], end, TIE_EASED * r, reach) > max(TIE_KINK, like[i] + TIE_SAME)):
             kinks.append(i)
     if report is not None:
-        report.update(kinks=kinks, straight=sorted(straight), hooks=hooks)
+        report.update(kinks=kinks, straight=sorted(straight), hooks=hooks, **measured)
     return out
 
 
@@ -3101,7 +3303,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
     merge_roots: FloatProperty(name='Merge Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
                                description="Leave out interior curves whose roots are closer than this to a neighbour. Use for duplicate roots in imported loops. Zero keeps every root")
     spread_roots: FloatProperty(name='Spread Roots', default=0.0, min=0.0, max=0.01, subtype='DISTANCE', unit='LENGTH',
-                                description="Move neighbouring roots that are closer than this apart along the root row, as little as it takes; roots with room stay, and so do the tips. Hair grows between neighbouring roots, so none grows where curves share a root (a fan from one point, a whorl). The roots to either side of one curve that are closer than this are set apart too. Not for Root End Hangs From Tie, which spaces the roots itself. Zero keeps every root")
+                                description="Move neighbouring roots that are closer than this apart along the root row, as little as it takes; roots with room stay, and so do the tips. Hair grows between neighbouring roots, so none grows where curves share a root (a fan from one point, a whorl). The roots to either side of one curve that are closer than this are set apart too. With Root End Hangs From Tie, curves whose places in the tie's opening (and so their roots) are closer than this are set apart there, in their order round the lock. Zero keeps every root")
     fit_from: StringProperty(name='Fit From Head', default='',
                              description="The head the curves were made on (a hair mesh's own bust): each point moves onto the project's head at the same height over the skin. Empty: the points stay where they are")
     root_end: EnumProperty(name='Root End', default='AUTO',
@@ -3238,8 +3440,10 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             if tie is not None:
                 try:
                     ways = {}
-                    lines = through_tie(lines, tie, surface, head=skull, report=ways)
+                    lines = through_tie(lines, tie, surface, head=skull, report=ways, gap=self.spread_roots,
+                                        closed=self.walls == 'CLOSED')
                     kinks += len(ways['kinks'])
+                    spread += len(ways['apart'])                    # (with a tie, set apart in the opening, 1.2.159)
                 except ValueError as e:
                     self.report({'WARNING'}, str(e))
                     return {'CANCELLED'}
