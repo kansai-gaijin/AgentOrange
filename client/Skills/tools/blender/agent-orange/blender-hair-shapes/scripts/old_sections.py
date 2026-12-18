@@ -18,7 +18,11 @@ make_editable() turns one into today's shapes, its hair kept:
   - A bun: bun() itself fitted to the path (_bun_model(): bun_path(), its coils pressed onto the scalp and off the
     head as bun() pressed them; first guess from an ellipsoid and a spiral through the middle of the coil). It becomes
     a Ball bun shape with its covering (Braid, or a Rope of as many strands) at Set in 0, which winds bun_path() round
-    the same ball. Turns within 1.5 % of the Bun button's own (0: as many as fit) are taken as that. A bun no Ball
+    the same ball. Turns within 1.5 % of the Bun button's own (0: as many as fit) are taken as that; a bun standing
+    straight out of the scalp (the button's) and round numbers are tried, and kept when the strands fit them as well
+    (within a tenth). Where bun() pressed a coil onto the scalp it is a few tenths of a millimetre off at worst: a coil
+    point over the edge between two faces is equally near both, and which face's normal pressed it went by the last
+    bits of the numbers (a ball moved a ten-thousandth of a millimetre moved a pressed coil 0.36 mm). A bun no Ball
     covering winds (wound with another Underside than 160 degrees, or its strands moved by hand) is left as it is,
     with a message saying why.
 The section's hair is kept and reads the new strands. The gathered locks of an old bun stay as they were (fixed)."""
@@ -624,15 +628,40 @@ def fit_ball(path, tie, scalp=None, turns_if=None, need=None, head=None, tuck=No
                 q, w, sh, u = _model_fit(pts, model, np.array([*p0[:8], d]), fixed=(8,))
                 if w < worst + 0.00005:
                     p0, worst, share, use, default = q, w, sh, u, True
-        # the Bun button's settings were mostly round numbers: tried rounded, kept when the strands cannot tell
-        q = _rounded(p0, srf, turns_if if default else None)
-        try:
+        # the Bun button stood a bun straight out of the scalp (its axis the scalp's normal at the base): tried so,
+        # the rest fitted again round it, and kept when the strands cannot tell. bun() pressed the coils against the
+        # head along the normal of the scalp's nearest face, which turns 6 degrees from one face to the next on a
+        # 64-sided head, so the fit's cost jumps where a coil point changes faces: left free it stopped with the axis
+        # a tenth of a degree off and the start a degree off, the pressed coils 0.45 mm off (1.2.149 to 1.2.153).
+        q = p0
+        for _again in range(2):  # (once more if the fit moved the base onto another face)
+            try:
+                q, w, sh, u = _model_fit(pts, model, _upright(q, srf), fixed=(3, 4, 8) if default else (3, 4))
+            except _Bad:
+                break
+            if _upright(q, srf, 0.01) is None:
+                continue
             f0, f1 = _both(pts[use], pts, model(p0)), _both(pts[use], pts, model(q))
-            if f1 @ f1 <= 1.1 * (f0 @ f0):  # (as near as the fit, give or take a tenth)
-                p0 = q
-                worst = max(worst, float(np.linalg.norm(_gaps(pts[use], model(q)).reshape(-1, 3), axis=1).max()))
-        except _Bad:
-            pass
+            if f1 @ f1 <= 1.1 * (f0 @ f0) and w < worst + 0.00005 and sh >= share - 0.02:
+                p0, worst, share, use = q, w, sh, u
+            break
+        # the Bun button's settings were mostly round numbers: tried rounded, kept when the strands cannot tell (the
+        # lift rounded as it reads, or from the ball's centre; the start to the whole degree below and above: the
+        # nearest of them)
+        f0, best = _both(pts[use], pts, model(p0)), None
+        deg = math.degrees(p0[7])
+        for centre in (False, True):
+            for start in sorted({math.floor(deg), math.ceil(deg)}):
+                q = _rounded(p0, srf, turns_if if default else None, centre, start)
+                try:
+                    f1 = _both(pts[use], pts, model(q))
+                except _Bad:
+                    continue
+                if f1 @ f1 <= 1.1 * (f0 @ f0) and (best is None or f1 @ f1 < best[0]):  # (as near as the fit, give
+                    best = (f1 @ f1, q)                                                  # or take a tenth)
+        if best is not None:
+            p0 = best[1]
+            worst = max(worst, float(np.linalg.norm(_gaps(pts[use], model(p0)).reshape(-1, 3), axis=1).max()))
         worst = max(worst, float(np.linalg.norm(_gaps(_middle(model(p0)), pts).reshape(-1, 3), axis=1).max()))
         if share < 0.7:  # (most of it should be bun()'s, all but its ends)
             worst = max(worst, 1.0)
@@ -648,16 +677,34 @@ def fit_ball(path, tie, scalp=None, turns_if=None, need=None, head=None, tuck=No
             "default_turns": default}, worst
 
 
-def _rounded(q, srf, turns_if=None):
+def _rounded(q, srf, turns_if=None, centre=False, start=None):
     """settings q with the radius and lift to a tenth of a millimetre, the depth to 0.01 of the radius, the start to a
-    degree and the turns to a hundredth (or the button's own count for that ball): the base stays where it is"""
+    degree and the turns to a hundredth (or the button's own count for that ball): the base stays where it is.
+    centre: the lift rounded from the ball's centre's distance off the base less the rounded radius x depth (the
+    strands tell that distance well, how it splits into lift and depth less so: a fit 0.05 mm off in the lift, its
+    depth 0.002 off, rounded the lift to the wrong tenth). start: that many degrees, not the nearest whole one."""
     c, a = Vector(tuple(q[:3])), Vector(tuple(_axis(q[3], q[4])))
     base, lift = _base_of(c, a, q[5], q[6], srf)
     r, sq = round(float(q[5]), 4), round(float(q[6]), 2)
-    lift = round(lift, 4)
+    lift = round(lift + float(q[5] * q[6]) - r * sq if centre else lift, 4)
     c = base + a * (lift + r * sq)
     turns = turns_if(r, sq) if turns_if is not None else round(float(q[8]), 2)
-    return np.array([*c, q[3], q[4], r, sq, math.radians(round(math.degrees(q[7]))), turns])
+    return np.array([*c, q[3], q[4], r, sq, math.radians(round(math.degrees(q[7])) if start is None else start), turns])
+
+
+def _upright(q, srf, within=None):
+    """settings q with the bun standing straight out of the scalp: its axis the scalp's normal at its base (where the
+    axis from the ball's centre meets the scalp), the ball as far out along it as before. within (degrees): only
+    whether q already stands so, that near (q, or None)."""
+    c, a = Vector(tuple(q[:3])), Vector(tuple(_axis(q[3], q[4])))
+    base, lift = _base_of(c, a, q[5], q[6], srf)
+    n = _hs()._onto(srf, base)[1]
+    if within is not None:
+        return q if n.dot(a) >= math.cos(math.radians(within)) else None
+    if n.dot(a) < math.cos(math.radians(10.0)):  # (no bun standing upright: the fit's own)
+        raise _Bad()
+    c = base + n * (lift + q[5] * q[6])
+    return np.array([*c, math.acos(max(-1.0, min(1.0, n.z))), math.atan2(n.y, n.x), *q[5:]])
 
 
 def _axis(th_a, ph_a):

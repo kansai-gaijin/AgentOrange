@@ -2030,6 +2030,21 @@ Build all of this in one collection, `HairShapes`.
     made by Braid along Curve and a bun made by Braided Bun (1.2.125 or later); select the braid's hair, Make Editable,
     Tab into the curve and move a point; then the bun's hair, Make Editable, and in the Bun Shape panel change Turns
     and Start; Ctrl+Z once each to see the old ones back.
+  - **The same every run, and nearer where pressed** (1.2.157). Make Editable gives the same result on the same file
+    every time (it always did); `tests/editable.py` did not: Blender's `bmesh.ops.create_uvsphere` numbers the faces of
+    the test's head and cap differently from run to run, and a point over the edge between two faces is equally near
+    both, so which face's normal bun() pressed a coil along changed with the numbering, and so did the old bun the test
+    made. The test now builds its spheres in a fixed order: five runs in a row gave the same numbers. Make Editable now
+    also tries the bun standing straight out of the scalp (the Bun button's axis: the scalp's normal at the base), and
+    for the round numbers the lift from the ball's centre and the start to the whole degree on either side, each kept
+    only when the strands fit it as well. Braided Bun's defaults now come back as made (radius 30 mm, depth 0.75, lift
+    8.5 mm, start 0, Turns as many as fit): braided, the old coil within 0.077 mm of the new one, pressed coils
+    included (0.48 mm before); twisted, 0.025 mm away from the scalp and 0.34 mm counting the pressed coils (0.45 mm
+    before). The 0.34 mm is the edge between faces again: with the very settings it was made with, a ball moved a
+    ten-thousandth of a millimetre moves a pressed coil up to 0.36 mm, so it cannot come nearer without changing what
+    `hs.bun` and `hs.cover` make (they are unchanged). Cost: Make Editable on a bun 12.3-15.3 s (8.4-11 s before; the
+    extra fit), on a braid unchanged. Not tried by hand in a window; to check, as above, then Make Editable on the
+    same old bun twice (Ctrl+Z between) and compare the Bun Shape panel's numbers.
 - `hs.scalp_ring(cap, centre, radius, lift, start, sweep)` and `hs.scalp_spiral(cap, centre, r0, r1,
   turns, lift)`: paths over the scalp round a centre, with distances measured along the scalp. Use
   them for a braid that wraps a crown, a bun's base or a halo.

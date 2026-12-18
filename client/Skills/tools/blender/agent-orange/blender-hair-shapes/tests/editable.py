@@ -37,10 +37,13 @@ gathering = importlib.import_module("scripts.gather")
 CENTRE = Vector((0., 0., 1.5))
 HEAD = .09
 PATH_TOL = .00012  # the braids' paths: measured 0.053 and 0.109 mm (at the tail braid's elastic)
-# the buns' coils (the Braided Bun button's defaults) away from the scalp, and where bun() pressed them onto it: it
-# pressed each point along the normal of the cap's nearest face, so a few micrometres' change of the base can move a
-# point there by a few tenths of a millimetre (a face's normal turns 6 degrees from its neighbour's)
-BUN_TOL, PRESSED_TOL = .00015, .0006
+# the buns' coils (the Braided Bun button's defaults) away from the scalp, and where bun() pressed them onto it
+# (measured 1.2.157: braided 0.077 and 0.077 mm, twisted 0.025 and 0.338 mm). bun() pressed each point along the normal
+# of the cap's nearest face; a point over the edge between two faces is equally near both, and which one answers goes
+# by the last bits of the numbers: the true settings put the twisted bun's pressed coil 0.35 mm off the old one, and
+# moving its ball a ten-thousandth of a millimetre moved it up to 0.36 mm. Make Editable cannot do better there without
+# changing what bun() and cover() make.
+BUN_TOL, PRESSED_TOL = .0001, .0005
 SMALL = dict(guides=3, children=2)
 CAUGHT = []
 REAL_BRAID = hs.braid
@@ -60,12 +63,25 @@ def clear():
 
 
 def sphere(name, keep=None):
+    """the sphere, its vertices and faces in a fixed order: bmesh's create_uvsphere places the same vertices every run
+    but numbers its faces (and where each face's loop starts) differently from run to run, and so which of two faces
+    meeting at an edge a nearest-point lookup answers with, and the normal bun() pressed a coil along there. Up to
+    1.2.153 the old buns here differed from run to run by tenths of a millimetre where pressed, and so did Make
+    Editable's numbers (it gives the same on one file every time)."""
     bm = bmesh.new()
     bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=32, radius=HEAD, matrix=Matrix.Translation(CENTRE))
     if keep is not None:
         bmesh.ops.delete(bm, geom=[f for f in bm.faces if not keep(f.calc_center_median())], context="FACES")
+    verts = sorted(bm.verts, key=lambda v: tuple(v.co))
+    at = {v: i for i, v in enumerate(verts)}
+    faces = []
+    for f in bm.faces:
+        ids = [at[v] for v in f.verts]
+        k = ids.index(min(ids))
+        faces.append(tuple(ids[k:] + ids[:k]))  # (the winding kept)
     me = bpy.data.meshes.new(name)
-    bm.to_mesh(me)
+    me.from_pydata([tuple(v.co) for v in verts], [], sorted(faces))
+    me.update()
     bm.free()
     ob = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(ob)
