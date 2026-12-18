@@ -8,6 +8,8 @@ Blockout (all in one collection, HairShapes by default):
   bun_shape(name, preset or mesh, base, axis, scalp=...)  a bun as a shape you model: a preset mesh (Ball, Funnel,
                                      Donut, Chignon, Top knot) or your own, its root found live (the open edge nearest
                                      the scalp; Flip, mark_root, an Opening for a closed mesh, Swirl); hair() grows over it
+  cover(shape, "BRAID" or "ROPE")    a braid or a rope wound round any bun shape (Smooth: none), as bun() round its
+                                     ball; bun_braid.gather(shape): its gather point on the scalp, where its hair goes in
   braid_live(name, curve, width, ...)  braid() kept live on your own curve (the AO Braid Weave modifier): move its
                                      points and the braid, its tail and its hair follow
   scalp_ring / scalp_spiral(cap, centre, ...)   paths round a centre over the scalp, for crown braids
@@ -95,6 +97,7 @@ try:  # inside the add-on (a package)
     from . import bun_braid  # noqa: F401  (hs.bun_braid: buns as shapes, live braids)
     from .bun_braid import BUN_SHAPE, bun_shape, bun_shape_group, mark_root, preset_mesh  # noqa: F401
     from .bun_braid import BRAID_WEAVE, braid_live, braid_weave_group, weave_modifier  # noqa: F401
+    from .bun_braid import cover  # noqa: F401
 except ImportError:  # imported or run as a plain script
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from hair_match import compare, measure, ref_camera, sections  # noqa: E402,F401
@@ -103,6 +106,7 @@ except ImportError:  # imported or run as a plain script
     import bun_braid  # noqa: E402,F401
     from bun_braid import BUN_SHAPE, bun_shape, bun_shape_group, mark_root, preset_mesh  # noqa: E402,F401
     from bun_braid import BRAID_WEAVE, braid_live, braid_weave_group, weave_modifier  # noqa: E402,F401
+    from bun_braid import cover  # noqa: E402,F401
 
 SHAPES = "HairShapes"
 CORE = "AO Shapes to Hair"
@@ -433,6 +437,17 @@ def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave
         climb = sum(math.dist(p, q) for p, q in zip(mer, mer[1:]))
         turns = max(1.0, climb / (press * (1 + 2 * strand_radius) * (w0 + w1) / 2))
     path, c = bun_path(base, axis, radius, turns, lift, start, low, high, squash=squash, clockwise=clockwise, tuck=tuck)
+    return _wind(name, path, lambda p: (p - c).normalized(), (w0, w1), strand_radius, depth, plait, weave, rope,
+                 clockwise, collection, root, head, seed, gather, base, axis, gather_width, gather_locks)
+
+
+def _wind(name, path, out, width, strand_radius, depth, plait, weave, rope, clockwise, collection, root, head, seed,
+          gather=None, base=None, axis=None, gather_width=None, gather_locks=7):
+    """A braid (or a `rope`) wound along `path` (bun_path(), or a coil over any bun shape, bun_braid.coil()), its
+    first three points the lead from the tie: bun()'s strands from there on. out(p): the way out of the bun at p
+    (its plaits face it; the coils facing the head are pressed onto `root`, the cap, and off `head`). Returns braid()'s
+    strand objects, then the gathered locks (`gather`, a point on the scalp, running in to `base`)."""
+    w0, w1 = width
     srf = _surface(root) if root is not None else None
     if srf is not None:  # the coils against the head pressed onto it (the lead under the ball stays: it's the tie)
         need = w0 * (strand_radius + max(0.5, depth))  # how far the braid reaches off its path
@@ -440,7 +455,7 @@ def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave
             p = path[i]
             q, nrm = _onto(srf, p)
             gap = (p - q).dot(nrm) - need
-            facing = max(0.0, -(p - c).normalized().dot(nrm))
+            facing = max(0.0, -out(p).dot(nrm))
             if gap < 0:
                 path[i] = p - nrm * gap
             elif facing > 0:
@@ -459,7 +474,7 @@ def bun(name, base, axis, radius=0.030, turns=None, width=(0.022, 0.0165), weave
     if rope and clockwise:  # the mirror image twists the other way
         weave = -weave
     obs = braid(name, path, width=(w0, w1), turns=weave, strand_radius=strand_radius, depth=depth,
-                resolution=max(96, int(length / 0.002)), collection=collection, up=lambda p: (p - c).normalized(),
+                resolution=max(96, int(length / 0.002)), collection=collection, up=out,
                 seed=seed, root=root, rope=rope)
     if gather is not None and srf is not None:
         obs += _gathered(name, srf, gather, base, axis, gather_width or 2 * w0, max(2, int(gather_locks)), collection,

@@ -12,7 +12,8 @@ the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand. It
              strands on every converted group
   Braids and Buns  a three-strand braid along a drawn curve, or a braided bun where the 3D cursor is, each a
              section with live strands; Add Bun: a bun as a shape to model (a preset or your mesh), its hair by
-             Grow Hair in its Bun Shape panel; Live Braid: a braid that stays on your curve (its Braid panel),
+             Grow Hair in its Bun Shape panel (a Covering: Smooth, or a Rope or Braid wound round it; a gather
+             point on the scalp); Live Braid: a braid that stays on your curve (its Braid panel),
              Light while editing: guides only while you drag
   Shapes     tubes on or off, stack the sections (the collection's children, the first nearest the scalp)
   Convert    a lock section picked from its menu to live hair, with its settings in the redo panel;
@@ -1445,6 +1446,12 @@ class HS_OT_add_bun(_ClickPlace, bpy.types.Operator):
         ("CURSOR", "Along the cursor", "Along the 3D cursor's Z (rotate the cursor to tilt the bun)")))
     pair: BoolProperty(name="Both sides", default=False,
                        description="A mirror-image bun on the other side of the head too, as its own section")
+    covering: EnumProperty(name="Covering", default="SMOOTH", items=hs.bun_braid.STYLES,
+                           description="How the hair lies on the bun (its panel changes it later)")
+    gather_point: BoolProperty(name="Gather point", default=False,
+                               description="A small ring on the scalp under the bun where its hair goes in: a Smooth "
+                                           "bun's hair runs down a collar onto the scalp there, a rope's or braid's "
+                                           "strands start there. Move it later to move where the hair goes in")
     eye: FloatVectorProperty(name="Eye", size=3, options={"HIDDEN", "SKIP_SAVE"})
     look: FloatVectorProperty(name="Look", size=3, options={"HIDDEN", "SKIP_SAVE"})
     placed: BoolProperty(name="Placed", default=False, options={"HIDDEN", "SKIP_SAVE"})
@@ -1481,6 +1488,8 @@ class HS_OT_add_bun(_ClickPlace, bpy.types.Operator):
         lay.prop(self, "swirl")
         if self.shape == "MINE":
             lay.prop(self, "opening")
+        lay.prop(self, "covering")
+        lay.prop(self, "gather_point")
 
     def execute(self, context):
         sc = context.scene
@@ -1494,8 +1503,10 @@ class HS_OT_add_bun(_ClickPlace, bpy.types.Operator):
                 self.report({"ERROR"}, f"{ob.name} is a bun shape already")
                 return {"CANCELLED"}
             coll = _section_collection(context, "Bun")
-            hs.bun_shape(ob.name, ob, scalp=scalp, collection=coll.name, opening=self.opening, swirl=self.swirl)
+            hs.bun_shape(ob.name, ob, scalp=scalp, collection=coll.name, opening=self.opening, swirl=self.swirl,
+                         gather=self.gather_point)
             made = [ob]
+            sides = [False]
         else:
             me = hs.preset_mesh("tmp", self.shape, self.radius, self.squash, self.lift)
             top = max(v.co.z for v in me.vertices)
@@ -1509,18 +1520,29 @@ class HS_OT_add_bun(_ClickPlace, bpy.types.Operator):
             if self.pair:
                 spots.append((*self._mirror(context, at[0], at[1], out), -self.swirl))
             made = []
+            from mathutils import Vector
+            head = sc.hs_surface
+            centre = head.matrix_world @ (sum((Vector(b) for b in head.bound_box), Vector()) / 8)
+            sides = [base.x < centre.x for base, _a, _s in spots]  # left and right buns wind opposite ways (as Bun)
             for k, (base, axis, swirl) in enumerate(spots):
                 coll = _section_collection(context, "Bun" if k == 0 else made[0].users_collection[0].name + " mirror")
                 made.append(hs.bun_shape(coll.name + " shape", self.shape, base, axis, radius=self.radius,
                                          squash=self.squash, lift=self.lift, scalp=scalp, collection=coll.name,
-                                         swirl=0.0 if self.shape == "DONUT" else swirl))
+                                         swirl=0.0 if self.shape == "DONUT" else swirl, gather=self.gather_point))
+        if self.covering != "SMOOTH":
+            for ob, clockwise in zip(made, sides):
+                try:
+                    hs.cover(ob, self.covering, clockwise=clockwise)
+                except ValueError as e:
+                    self.report({"WARNING"}, str(e))
         for o in context.selected_objects:
             o.select_set(False)
         for ob in made:
             ob.select_set(True)
         context.view_layer.objects.active = made[0]
-        self.report({"INFO"}, f"{', '.join(o.name for o in made)}: edit it like any mesh; Grow Hair in its panel "
-                              "(Sections and Hair > Bun Shape)")
+        self.report({"INFO"}, f"{', '.join(o.name for o in made)}: edit it like any mesh"
+                              f"{' (its covering is drawn again when you leave Edit Mode)' if self.covering != 'SMOOTH' else ''}"
+                              "; Grow Hair in its panel (Sections and Hair > Bun Shape)")
         return {"FINISHED"}
 
 
@@ -1672,12 +1694,14 @@ class HS_PT_bun(bpy.types.Panel):
         row.operator("hair_shapes.bun_mark_root", icon="EDGESEL")
         row.operator("hair_shapes.bun_clear_root", text="", icon="X")
         lay.prop(context.scene, "hs_bun_arrows")
+        _cover_rows(context, lay, ob)
         _hair_rows(context, lay, ob)
 
 
 # the arrows root to tip on the active bun shape, drawn while it is selected (as the Hair Shapes tool's on curves)
 _ARROWS = {}
 _draw_handle = None
+_COVER_CLS = None
 
 
 @bpy.app.handlers.persistent
@@ -1864,9 +1888,13 @@ def _hair_rows(context, lay, ob):
     """A shape's hair (or Grow Hair) and Light while editing, under a bun shape's or a live braid's settings."""
     coll = _section_of(ob)
     if coll is not None:
-        hair = hs.grown_from(coll)
+        hair = hs.bun_braid.hair_of(ob) if hs.bun_braid.bun_modifier(ob) is not None else hs.grown_from(coll)
+        covered = hs.bun_braid.bun_modifier(ob) is not None and hs.bun_braid.settings(ob)["style"] != "SMOOTH"
         if hair:
-            lay.label(text=f"{', '.join(o.name for o in hair)}: follows the shape", icon="OUTLINER_OB_CURVES")
+            lay.label(text=f"{', '.join(o.name for o in hair)}: follows the "
+                           f"{'covering' if covered else 'shape'}", icon="OUTLINER_OB_CURVES")
+        elif covered:
+            lay.operator("hair_shapes.cover_hair", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
         else:
             lay.operator("hair_shapes.convert", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
     lay.prop(context.scene, "hs_light_edit")
@@ -1887,7 +1915,8 @@ def _light_update(context, dragging):
     if dragging and context.scene.hs_light_edit and ob is not None and \
             (bb.weave_modifier(ob) is not None or bb.bun_modifier(ob) is not None):
         coll = _section_of(ob)
-        want = hs.grown_from(coll) if coll is not None else []
+        want = hs.bun_braid.hair_of(ob) if bb.bun_modifier(ob) is not None else \
+            (hs.grown_from(coll) if coll is not None else [])
     back = [o for o in bpy.data.objects if bb.LIGHT in o and o not in want]
     return bb.light_while_editing(back, False) + bb.light_while_editing(want, True)
 
@@ -1898,6 +1927,245 @@ def _light_tick():
     except (AttributeError, ReferenceError, RuntimeError):  # no window or scene (loading a file)
         pass
     return 0.1
+
+
+# ---------------------------------------------------------------- coverings: redrawn when the shape is left alone (1.2.143)
+# A Rope or Braid covering (and Gathered hair) is built in Python. Rebuilt at every step of a drag it would fight
+# Blender's undo (the Hair Shapes tool froze so, hairmesh/blender/deferred.py): the depsgraph handler only notes which
+# bun shape changed, and a timer redraws it as its own operator (its own undo step) once it is out of Edit Mode and
+# nothing is being dragged. An undo, a redo or a file load takes the shapes as they are: the covering in that state is
+# the one drawn for it (so an undone redraw is not drawn again behind your back).
+_COVER = {"accept": False}
+
+
+@bpy.app.handlers.persistent
+def _cover_changed(_scene, depsgraph):
+    bb = hs.bun_braid
+    meshes = None
+    for u in depsgraph.updates:
+        idx = getattr(u.id, "original", u.id)
+        if isinstance(idx, bpy.types.Object):
+            if bb.bun_modifier(idx) is not None:
+                bb.note(idx)
+            elif idx.type == "EMPTY" and idx.get(bb.GATHER) is not None:
+                bb.note(idx.get(bb.GATHER))
+        elif isinstance(idx, bpy.types.Mesh):
+            if meshes is None:
+                meshes = {}
+                for o in bpy.data.objects:
+                    if o.type == "MESH" and bb.bun_modifier(o) is not None:
+                        meshes.setdefault(o.data.name, []).append(o)
+            for o in meshes.get(idx.name, ()):
+                bb.note(o)
+
+
+@bpy.app.handlers.persistent
+def _cover_accept(*_args):
+    _COVER["accept"] = True
+    hs.bun_braid.PENDING.clear()
+
+
+def _run_redraw(context, name):
+    wins = list(context.window_manager.windows) if context.window_manager else []
+    if wins:
+        with context.temp_override(window=wins[0]):
+            return bpy.ops.hair_shapes.cover_redraw(shape=name)
+    return bpy.ops.hair_shapes.cover_redraw(shape=name)
+
+
+def _cover_update(context, force=False):
+    """Redraw the coverings of the bun shapes that changed, each as its own undo step, when they are not in Edit Mode
+    and nothing is being dragged (Redraw while dragging: at once, without a step of their own). force: now, whatever is
+    going on. Returns the shapes redrawn."""
+    bb = hs.bun_braid
+    if _COVER["accept"]:
+        _COVER["accept"] = False
+        bb.accept()
+        return []
+    if not bb.PENDING:
+        return []
+    live = context.scene.hs_cover_live
+    busy = _dragging(context)
+    done = []
+    for name in sorted(bb.PENDING):
+        ob = bpy.data.objects.get(name)
+        if ob is None or bb.bun_modifier(ob) is None or not bb.draws(ob):
+            bb.PENDING.discard(name)
+            continue
+        held = ob.mode == "EDIT" or busy
+        if held and not (live or force):
+            continue
+        if not bb.stale(ob):
+            bb.PENDING.discard(name)
+            continue
+        if held:
+            bb.cover(ob)
+        else:
+            _run_redraw(context, name)
+        done.append(name)
+    return done
+
+
+def _cover_tick():
+    try:
+        _cover_update(bpy.context)
+    except (AttributeError, ReferenceError, RuntimeError):  # no window or scene (loading a file)
+        pass
+    return 0.25
+
+
+class HS_OT_cover_redraw(bpy.types.Operator):
+    """Draw the bun's covering again from its shape as it is now (the rope or braid wound round it, its Gathered hair).
+    It is redrawn by itself when you leave Edit Mode or let go of a drag"""
+    bl_idname = "hair_shapes.cover_redraw"
+    bl_label = "Redraw Covering"
+    bl_options = {"UNDO", "INTERNAL"}
+    shape: StringProperty(name="Shape", description="The bun shape (default: the active object)")
+
+    def execute(self, context):
+        import time
+        ob = bpy.data.objects.get(self.shape) if self.shape else context.active_object
+        if hs.bun_braid.bun_modifier(ob) is None:
+            self.report({"ERROR"}, "Select a bun shape")
+            return {"CANCELLED"}
+        t = time.perf_counter()
+        try:
+            made = hs.cover(ob)
+        except ValueError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"{ob.name}: covering drawn again ({len(made)} strands, "
+                              f"{1000 * (time.perf_counter() - t):.0f} ms)")
+        return {"FINISHED"}
+
+
+class HS_OT_bun_gather(bpy.types.Operator):
+    """The bun's gather point: a small ring on the scalp where its hair goes in. Adds it under the root opening (or
+    selects it, to move it with G: the bun's hair follows)"""
+    bl_idname = "hair_shapes.bun_gather"
+    bl_label = "Gather Point"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return hs.bun_braid.bun_modifier(context.active_object) is not None and context.mode == "OBJECT"
+
+    def execute(self, context):
+        ob = context.active_object
+        bb = hs.bun_braid
+        had = ob.get(bb.GATHER) is not None
+        e = bb.gather(ob)
+        if had:
+            for o in context.selected_objects:
+                o.select_set(False)
+            e.select_set(True)
+            context.view_layer.objects.active = e
+            self.report({"INFO"}, f"{e.name} selected: move it (G) over the scalp, the bun's hair goes in there")
+        else:
+            if bb.draws(ob):
+                hs.cover(ob)
+            self.report({"INFO"}, f"{e.name}: the bun's hair now goes into the scalp there (Gather Point again selects "
+                                  "it to move)")
+        return {"FINISHED"}
+
+
+class HS_OT_bun_gathered(bpy.types.Operator):
+    """Gathered hair: locks lying on the scalp from a point you drag to the bun's gather point, the hair combed up into
+    the bun. Adds the point 3 cm below the gather point (select it and move it with G), or removes it"""
+    bl_idname = "hair_shapes.bun_gathered"
+    bl_label = "Gathered Hair"
+    bl_options = {"REGISTER", "UNDO"}
+    remove: BoolProperty(name="Remove", default=False, options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        ob = context.active_object
+        if hs.bun_braid.bun_modifier(ob) is None or context.mode != "OBJECT":
+            return False
+        md = hs.bun_braid.bun_modifier(ob)
+        if hs.bun_braid._held(md, "Scalp") is None or hs.bun_braid._held(md, "Scalp").value is None:
+            cls.poll_message_set("Gathered hair lies on the scalp: set the bun's Scalp (the hair cap) first")
+            return False
+        return True
+
+    def execute(self, context):
+        ob = context.active_object
+        bb = hs.bun_braid
+        if self.remove:
+            bb.ungather(ob)
+            hs.cover(ob)
+            return {"FINISHED"}
+        e = bb.gathered_from(ob)
+        hs.cover(ob)
+        self.report({"INFO"}, f"{e.name}: select it and move it (G) over the scalp where the gathered hair grows")
+        return {"FINISHED"}
+
+
+class HS_OT_cover_hair(_BraidProps, bpy.types.Operator):
+    """Grow the hair of a bun with a Rope or Braid covering: live strands on its coil (and its Gathered hair), with
+    Braided Bun's settings: they follow when the covering is drawn again"""
+    bl_idname = "hair_shapes.cover_hair"
+    bl_label = "Grow Hair"
+    bl_options = {"REGISTER", "UNDO"}
+    section: StringProperty(name="Section")
+
+    def execute(self, context):
+        coll = bpy.data.collections.get(self.section)
+        if coll is None:
+            self.report({"ERROR"}, f"No section {self.section!r}")
+            return {"CANCELLED"}
+        bb = hs.bun_braid
+        shape = next((o for o in coll.objects if bb.bun_modifier(o) is not None), None)
+        sub = bb.covering_collection(shape, make=False) if shape is not None else None
+        strands = [o for o in (sub.objects if sub is not None else ()) if o.type == "CURVE" and o.get(bb.MADE_FOR)]
+        if not strands:
+            self.report({"ERROR"}, "Nothing drawn on this bun yet: pick Rope or Braid (or Redraw Covering)")
+            return {"CANCELLED"}
+        ob = _braid_hair(context, sub, strands, self)  # reads the strands alone: editing the shape leaves it be
+        ob.name = f"Hair {coll.name}"
+        coll.hide_render = True
+        self.report({"INFO"}, f"{ob.name}: grows from {len(strands)} strands; it follows when the covering is redrawn")
+        return {"FINISHED"}
+
+
+def _cover_rows(context, lay, ob):
+    """The covering settings, the gather point and Gathered hair, in the Bun Shape panel."""
+    bb = hs.bun_braid
+    cv = getattr(ob, "hs_cover", None)
+    if cv is None:
+        return
+    box = lay.box()
+    box.label(text="Covering: how the hair lies on it")
+    box.row().prop(cv, "style", expand=True)
+    if cv.style != "SMOOTH":
+        col = box.column(align=True)
+        if cv.style == "ROPE":
+            col.prop(cv, "strands")
+        for name in ("width_top", "width_end", "turns", "plait", "start", "set_in"):
+            if name == "plait" and cv.style == "ROPE":
+                col.prop(cv, name, text="Twist length")
+            else:
+                col.prop(cv, name)
+        col.prop(cv, "clockwise")
+        box.prop(context.scene, "hs_cover_live")
+        row = box.row()
+        row.label(text="Drawn again when you leave Edit Mode", icon="INFO")
+        row.operator("hair_shapes.cover_redraw", text="", icon="FILE_REFRESH").shape = ob.name
+    g = ob.get(bb.GATHER)
+    row = box.row(align=True)
+    row.operator("hair_shapes.bun_gather", text="Select Gather Point" if g else "Add Gather Point", icon="PIVOT_CURSOR")
+    if g is not None and cv.style == "SMOOTH":
+        h = bb._held(bb.bun_modifier(ob), "Collar")
+        if h is not None:
+            row.prop(h, "value", text="Collar")
+    gf = ob.get(bb.GATHERED_FROM)
+    row = box.row(align=True)
+    if gf is None:
+        row.operator("hair_shapes.bun_gathered", text="Add Gathered Hair", icon="ADD")
+    else:
+        row.prop(cv, "gathered")
+        row.prop(cv, "gathered_width", text="Width")
+        row.operator("hair_shapes.bun_gathered", text="", icon="X").remove = True
 
 
 def _mat_node(mat, name):
@@ -2372,6 +2640,7 @@ class HS_PT_panel(bpy.types.Panel):
 CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
            HS_OT_bun, HS_OT_braid, HS_OT_add_bun, HS_OT_bun_flip, HS_OT_bun_mark_root, HS_OT_bun_clear_root, HS_OT_braid_live,
+           HS_OT_cover_redraw, HS_OT_bun_gather, HS_OT_bun_gathered, HS_OT_cover_hair,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project, HS_PT_panel,
            HS_PT_settings, HS_PT_material, HS_PT_bun, HS_PT_braid)
 
@@ -2404,6 +2673,16 @@ def register():
                                                              "again: for a slow machine")
     studio.register()
     check.register()
+    bpy.types.Scene.hs_cover_live = BoolProperty(name="Redraw while dragging", default=False,
+                                                 description="A Rope or Braid covering is drawn again as you drag the "
+                                                             "shape or edit it, not only when you let go or leave Edit "
+                                                             "Mode. Those redraws take no undo step of their own: for a "
+                                                             "fast machine")
+    global _COVER_CLS
+    _COVER_CLS = hs.bun_braid.cover_settings_class()
+    bpy.utils.register_class(_COVER_CLS)
+    bpy.types.Object.hs_cover = PointerProperty(type=_COVER_CLS, name="Covering",
+                                                description="How the hair lies on a bun shape (Bun Shape panel)")
     ref_views.register()  # its panel comes second in the Hair tab (bl_order): after the project and its head
     for c in CLASSES:
         bpy.utils.register_class(c)
@@ -2415,6 +2694,11 @@ def register():
     bpy.app.handlers.depsgraph_update_post.append(_bun_changed)
     if not bpy.app.timers.is_registered(_light_tick):
         bpy.app.timers.register(_light_tick, first_interval=0.5, persistent=True)
+    bpy.app.handlers.depsgraph_update_post.append(_cover_changed)
+    for h in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post, bpy.app.handlers.load_post):
+        h.append(_cover_accept)
+    if not bpy.app.timers.is_registered(_cover_tick):
+        bpy.app.timers.register(_cover_tick, first_interval=0.5, persistent=True)
     _shape_tools(True)
 
 
@@ -2455,6 +2739,13 @@ def unregister():
     _ARROWS.clear()
     if bpy.app.timers.is_registered(_light_tick):
         bpy.app.timers.unregister(_light_tick)
+    if _cover_changed in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_cover_changed)
+    for h in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post, bpy.app.handlers.load_post):
+        if _cover_accept in h:
+            h.remove(_cover_accept)
+    if bpy.app.timers.is_registered(_cover_tick):
+        bpy.app.timers.unregister(_cover_tick)
     _shape_tools(False)
     del bpy.types.Material.hs_hair
     for key in _mm_props():
@@ -2466,4 +2757,6 @@ def unregister():
     check.unregister()
     studio.unregister()
     del bpy.types.Scene.hs_shapes, bpy.types.Scene.hs_surface, bpy.types.Scene.hs_material, bpy.types.Scene.hs_viewport
-    del bpy.types.Scene.hs_cap, bpy.types.Scene.hs_bun_arrows, bpy.types.Scene.hs_light_edit
+    del bpy.types.Scene.hs_cap, bpy.types.Scene.hs_bun_arrows, bpy.types.Scene.hs_light_edit, bpy.types.Scene.hs_cover_live
+    del bpy.types.Object.hs_cover
+    bpy.utils.unregister_class(_COVER_CLS)

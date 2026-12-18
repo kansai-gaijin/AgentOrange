@@ -19,7 +19,16 @@ hair()'s engine is unchanged: it traces any mesh whose root edges are creased.
 A live braid is the person's own curve with one Geometry Nodes modifier, "AO Braid Weave": braid()'s three strands
 (and tail locks) woven along it, smoothed and spaced as lock() does, so hair() grows from them as from braid()'s
 locks, and they follow the curve's points as they move. light_while_editing(): the hair's guides only while a shape
-is dragged."""
+is dragged.
+
+A bun shape's covering (1.2.143): Smooth (the hair runs over the shape, above), or a Rope or a Braid wound round it, as
+bun() winds one round its ball: coil() reads the shape as rings from its root and climbs over it by distance (a Ball or
+Chignon preset left as made: bun_path()'s exact ball, so Ball + Braid with Set In 0 is bun() point for point), and
+cover() winds the strands along it (hair_shapes._wind: bun()'s pressing onto the cap and off the head). The strands are
+drawn in Python, into the section's covering collection, which the covering's hair reads alone: the add-on redraws them
+when the shape was changed and is left alone (out of Edit Mode, no drag), as an operator of its own (one undo step).
+gather(): a bun's gather point on the scalp (an empty): a Smooth bun's collar runs down onto the scalp there (AO Bun
+Shape's Gather and Collar), a covering's strands start there; gathered_from(): Gathered hair from a point."""
 import math
 
 import bpy
@@ -27,12 +36,13 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 BUN_SHAPE = "AO Bun Shape"
-BUN_SHAPE_VERSION = 1
+BUN_SHAPE_VERSION = 2  # 2: Covered (a Rope or Braid covering grows the hair: the shape only shows), Gather and Collar
 ROOT_ATTR = "hs_root"   # edges the person marked as the root (Mark Root); none: the add-on finds the root
 HOPS_ATTR = "hs_hops"   # per vertex: edges from the root, written by the modifier
 KIND = "hs_kind"        # on a section's collection and its shape: "bun" or "braid"
 SINK = 0.0015           # a preset's opening sits this far into the scalp, so its roots start on it, not over it
 PRESETS = ("BALL", "FUNNEL", "DONUT", "CHIGNON", "TOPKNOT")
+PREVIEW = "hs_preview"  # hair_shapes.PREVIEW_ATTR: hair() leaves out what carries it
 SWIRL = math.radians(30.0)  # the default: a slight swirl (hair straight to one point on top reads as a pom-pom)
 
 
@@ -187,6 +197,12 @@ def bun_shape_group():
     _socket(ng, "Wrap Rings", "NodeSocketInt", 16, 3, 256, tip="Wrap: rings from the opening to the far side")
     _socket(ng, "Swirl", "NodeSocketFloat", SWIRL, -4 * math.pi, 4 * math.pi, "ANGLE",
             "How far the hair turns round the bun from the root to the tips (0: straight up to the top)")
+    # (version 2, after the inputs of version 1, so a modifier keeps its values when its group is brought up to date)
+    _socket(ng, "Covered", "NodeSocketBool", False, tip="A Rope or Braid covering grows this bun's hair: the shape only "
+            "shows (the hair leaves it out)")
+    _socket(ng, "Gather", "NodeSocketObject", tip="The gather point: where the bun's hair goes into the scalp")
+    _socket(ng, "Collar", "NodeSocketBool", False, tip="Smooth: a short collar from the root opening down onto the scalp "
+            "at the gather point, so the bun's hair is rooted on the scalp")
     ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     T = _Tree(ng)
     gin, gout = T.node("NodeGroupInput"), T.node("NodeGroupOutput")
@@ -297,6 +313,27 @@ def bun_shape_group():
     root_edge = T.switch("BOOLEAN", has_mark, auto, T.cmp("GREATER_THAN", marked, 0.5))
     m2 = T.store(m1, "crease_edge", root_edge, "FLOAT", "EDGE")
 
+    # the collar (version 2): the root's edges drawn down onto the scalp round the gather point, a little narrower than
+    # the opening, and that new edge the root: the hair starts on the scalp and runs up into the bun
+    is_root0 = T.cmp("GREATER_THAN", T.attr("crease_edge"), 0.01)
+    rmid0 = T.sock(T.stat(m2, pos, "POINT", "FLOAT_VECTOR", is_root0).outputs, "Mean")
+    ginfo = T.node("GeometryNodeObjectInfo", transform_space="RELATIVE")
+    T.into(ginfo, "Object", G("Gather"))
+    gat = T.sock(ginfo.outputs, "Location")
+    aim = T.vec("ADD", gat, T.vec("SCALE", T.vec("SUBTRACT", pos, rmid0), scale=0.6))
+    down = T.node("GeometryNodeProximity", target_element="FACES")
+    T.into(down, "Geometry", scalp)
+    T.into(down, "Sample Position", aim)
+    onto = T.switch("VECTOR", T.sock(down.outputs, "Is Valid"), aim, T.sock(down.outputs, "Position"))
+    ext = T.node("GeometryNodeExtrudeMesh", mode="EDGES")
+    T.into(ext, "Mesh", m2)
+    T.into(ext, "Selection", T.cmp("GREATER_THAN", T.attr("crease_edge"), 0.5))
+    T.into(ext, "Offset", T.vec("SUBTRACT", onto, pos))
+    T.into(ext, "Offset Scale", 1.0)
+    collared = T.store(T.sock(ext.outputs, "Mesh"), "crease_edge", T.sock(ext.outputs, "Top"), "FLOAT", "EDGE")
+    collar = T.logic("AND", G("Collar"), T.logic("NOT", G("Covered")))  # (Collar is on only with a Gather: gather())
+    m2 = T.switch("GEOMETRY", collar, m2, collared)
+
     # edges from the root, for the swirl and the arrows
     paths = T.node("GeometryNodeInputShortestEdgePaths")
     is_root = T.cmp("GREATER_THAN", T.attr("crease_edge"), 0.01)  # on points: any vertex of a root edge
@@ -318,7 +355,9 @@ def bun_shape_group():
     T.into(swirled, "Geometry", m3)
     T.into(swirled, "Position", T.sock(onto.outputs, "Position"))
     turn = T.cmp("GREATER_THAN", T.math("ABSOLUTE", G("Swirl")), 1e-5)
-    T.put(T.switch("GEOMETRY", turn, m3, swirled.outputs[0]), gout.inputs[0])
+    shaped = T.switch("GEOMETRY", turn, m3, swirled.outputs[0])
+    # covered: hair() leaves the shape out (as a lock's preview tube), the covering's strands grow the hair
+    T.put(T.switch("GEOMETRY", G("Covered"), shaped, T.store(shaped, PREVIEW, True, "BOOLEAN")), gout.inputs[0])
     return ng
 
 
@@ -444,7 +483,7 @@ def _sections_parent():
 
 
 def bun_shape(name, shape="BALL", base=None, axis=None, radius=0.030, squash=0.75, lift=0.0085, scalp=None,
-              collection=None, flip=False, opening=0.012, swirl=None, segments=24):
+              collection=None, flip=False, opening=0.012, swirl=None, segments=24, gather=False):
     """A bun as a shape: a mesh with the AO Bun Shape modifier, in its own section (a collection under the
     project's, or HairShapes), for hair() / Convert Section to grow hair over.
     shape: a preset (BALL, FUNNEL, DONUT, CHIGNON, TOPKNOT: preset_mesh(), sized by radius, squash, lift and stood
@@ -453,6 +492,8 @@ def bun_shape(name, shape="BALL", base=None, axis=None, radius=0.030, squash=0.7
     scalp: the hair cap or the head: the root is the open edge nearest it. flip, opening, swirl (radians; None:
     a slight swirl, none on a donut): the modifier's inputs (see the module's notes).
     collection: the section's name (default `name`), made under the project's collection when missing.
+    gather: give it a gather point (gather()) under its root opening: a Smooth bun's collar runs down onto the scalp
+    there, a covering's strands start there. A covering: cover(shape, "BRAID") (or "ROPE").
     Returns the shape object."""
     coll = bpy.data.collections.get(collection or name)
     if coll is None:
@@ -475,6 +516,8 @@ def bun_shape(name, shape="BALL", base=None, axis=None, radius=0.030, squash=0.7
         coll.objects.link(ob)
         a = Vector(axis).normalized()
         ob.matrix_world = Matrix.Translation(Vector(base)) @ a.to_track_quat("Z", "Y").to_matrix().to_4x4()
+        ob[PRESET] = {"shape": preset, "radius": radius, "squash": squash, "lift": lift, "segments": segments,
+                      "base": tuple(Vector(base)), "axis": tuple(a)}  # (doubles: the object's matrix is single)
     ob[KIND] = "bun"
     md = bun_modifier(ob) or ob.modifiers.new("Bun Shape", "NODES")
     md.node_group = bun_shape_group()
@@ -485,6 +528,8 @@ def bun_shape(name, shape="BALL", base=None, axis=None, radius=0.030, squash=0.7
     setting(md, "Flip", bool(flip))
     setting(md, "Opening", float(opening))
     setting(md, "Swirl", float((0.0 if preset == "DONUT" else SWIRL) if swirl is None else swirl))
+    if gather:
+        globals()["gather"](ob)
     return ob
 
 
@@ -621,6 +666,608 @@ def _arrows(ob, me, most):
     mw = np.array(ob.matrix_world)
     pts = co @ mw[:3, :3].T + mw[:3, 3]
     return [(Vector(pts[a]), Vector(pts[b])) for a, b in up]
+
+
+# ---------------------------------------------------------------- coverings: Rope and Braid on any bun shape (1.2.143)
+
+COVER = "hs_cover"            # a bun shape's covering settings (CoverSettings, registered by the add-on as Object.hs_cover)
+MADE_FOR = "hs_made_for"      # on a covering's strand or a gathered lock: the shape it was made for
+GATHER = "hs_gather"          # on a bun shape: its gather point (an empty on the scalp); on the empty: its shape
+GATHERED_FROM = "hs_gathered_from"  # on a bun shape: where its Gathered hair grows from (an empty on the scalp)
+PRESET = "hs_preset"          # on a preset bun shape: how it was made (a Ball or Chignon left as made is an exact ball)
+STYLES = (("SMOOTH", "Smooth", "The hair runs over the shape from the root opening to the tips (a sleek bun, a top knot)"),
+          ("ROPE", "Rope", "A rope of strands twisted round each other, wound round the shape from the root to the tip"),
+          ("BRAID", "Braid", "A three-strand braid wound round the shape from the root to the tip, its plaits facing out"))
+DEFAULTS = {"style": "SMOOTH", "strands": 4, "width_top": 0.022, "width_end": 0.0165, "turns": 0.0, "plait": 0.0,
+            "start": 0.0, "set_in": 1.0, "clockwise": False, "seed": 0, "gathered": 7, "gathered_width": 0.0}
+PENDING = set()  # bun shapes (names) changed since their covering was drawn: the add-on's timer redraws them
+SEEN = {}        # name -> the state (signature()) a shape's covering was drawn from, or was accepted in (an undo, a load)
+TOP_OPEN = math.sin(math.radians(15.0))  # a coil stops where the shape narrows to this share of its widest (bun(): 15 deg)
+RING_ANGLES = 72
+
+
+def note(ob):
+    """A shape changed (or its settings): its covering is redrawn when it is next left alone (the add-on's timer)."""
+    if ob is not None:
+        PENDING.add(ob.name)
+
+
+def _note_update(self, _context):
+    note(self.id_data)
+
+
+def cover_settings_class():
+    """The CoverSettings property group (made here so the add-on registers it as Object.hs_cover)."""
+    from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty
+
+    class CoverSettings(bpy.types.PropertyGroup):
+        """How the hair lies on a bun shape: Smooth over it, or a Rope or a Braid wound round it."""
+        style: EnumProperty(name="Covering", default="SMOOTH", items=STYLES, update=_note_update)
+        strands: IntProperty(name="Strands", default=4, min=2, max=6, update=_note_update,
+                             description="Rope: how many strands it is twisted from (4 read as one twisted rope)")
+        width_top: FloatProperty(name="Width at the start", default=0.022, min=0.002, unit="LENGTH", precision=4,
+                                 update=_note_update,
+                                 description="The braid's (or rope's) width where it leaves the scalp: a braid is "
+                                             "about 1.8 x this across, a rope about 2 x")
+        width_end: FloatProperty(name="Width at the end", default=0.0165, min=0.002, unit="LENGTH", precision=4,
+                                 update=_note_update, description="The same at its end, tucked in at the tip")
+        turns: FloatProperty(name="Turns", default=0.0, min=0.0, max=40.0, update=_note_update,
+                             description="Turns round the shape from the root to the tip; 0: as many as fit, the "
+                                         "coils pressed together")
+        plait: FloatProperty(name="Plait length", default=0.0, min=0.0, max=20.0, update=_note_update,
+                             description="Each plait (a rope: each twist) along the coil, in the braid's widths; 0: "
+                                         "6.5 for a braid, 6 for a rope")
+        start: FloatProperty(name="Start", default=0.0, min=-180.0, max=180.0, update=_note_update,
+                             description="Where the coil starts round the shape, in degrees from its lowest side")
+        set_in: FloatProperty(name="Set in", default=1.0, min=0.0, max=1.0, subtype="FACTOR", update=_note_update,
+                              description="1: the coil is set in by its own thickness, so its outside lies on the "
+                                          "shape you modelled; 0: it winds on the shape, as Braided Bun winds round "
+                                          "its ball (the bun then stands that much bigger)")
+        clockwise: BoolProperty(name="Wind the other way", default=False, update=_note_update,
+                                description="Left and right buns wind opposite ways (mirror images)")
+        seed: IntProperty(name="Seed", default=0, min=0, update=_note_update)
+        gathered: IntProperty(name="Gathered locks", default=7, min=2, max=24, update=_note_update,
+                              description="Gathered hair: how many locks lie on the scalp from its point to the "
+                                          "gather point")
+        gathered_width: FloatProperty(name="Gathered width", default=0.0, min=0.0, unit="LENGTH", precision=3,
+                                      update=_note_update,
+                                      description="Gathered hair: how wide it is where it grows; 0: twice the "
+                                                  "covering's width (Smooth: 3 cm)")
+    return CoverSettings
+
+
+def settings(ob):
+    """A bun shape's covering settings as a dict (the defaults where the add-on is not registered)."""
+    out = dict(DEFAULTS)
+    held = getattr(ob, "hs_cover", None)
+    if held is not None:
+        for k in out:
+            v = getattr(held, k)
+            # kept as single floats: 0.022 comes back 0.0219999995, and a braid's frame at its tucked end turns on
+            # such a difference (hs.bun's strands moved 16 mm). To the tenth of a micrometre, as it was typed
+            out[k] = round(v, 7) if isinstance(v, float) else v
+    return out
+
+
+def _store(ob, values):
+    held = getattr(ob, "hs_cover", None)
+    if held is None:
+        return
+    for k, v in values.items():
+        if k in DEFAULTS and getattr(held, k) != v:
+            setattr(held, k, v)
+
+
+def up_to_date(md):
+    """A bun shape's modifier on this version's AO Bun Shape (a file from 1.2.135 has version 1), its values kept."""
+    if md.node_group.get("hs_version", 0) >= BUN_SHAPE_VERSION:
+        return md
+    old = {}
+    for item in md.node_group.interface.items_tree:
+        if getattr(item, "in_out", "") == "INPUT" and item.socket_type != "NodeSocketGeometry":
+            h = _held(md, item.name)
+            if h is not None:
+                old[item.name] = h.value
+    md.node_group = bun_shape_group()
+    for k, v in old.items():
+        try:
+            setting(md, k, v)
+        except (KeyError, TypeError):
+            pass
+    return md
+
+
+def made_for(ob):
+    """The objects drawn for a shape (its covering's strands, its gathered locks)."""
+    return [o for o in bpy.data.objects if o.get(MADE_FOR) == ob]
+
+
+def _clear_made(ob):
+    for o in made_for(ob):
+        data = o.data
+        bpy.data.objects.remove(o)
+        if data is not None and data.users == 0:
+            bpy.data.curves.remove(data) if isinstance(data, bpy.types.Curve) else bpy.data.meshes.remove(data)
+
+
+def _section_of(ob):
+    return next((c for c in ob.users_collection if c.get(KIND)), None) or \
+        (ob.users_collection[0] if ob.users_collection else None)
+
+
+COVERING = "hs_covering"  # on a bun shape: the collection its covering's strands go in (a child of its section)
+
+
+def covering_collection(ob, make=True):
+    """The collection a bun shape's drawn strands go in, inside its section: the hair of a Rope or Braid covering reads
+    it alone, so editing the shape (which the hair leaves out) does not grow that hair again at every step."""
+    c = ob.get(COVERING)
+    if c is None and make:
+        sec = _section_of(ob)
+        c = bpy.data.collections.new(f"{sec.name} covering")
+        sec.children.link(c)
+        ob[COVERING] = c
+    return c
+
+
+def hair_of(ob):
+    """The hair growing from a bun shape: from its section (Smooth) or its covering's strands."""
+    hs = _hs()
+    out = []
+    for c in (_section_of(ob), ob.get(COVERING)):
+        if c is not None:
+            out += [h for h in hs.grown_from(c) if h not in out]
+    return out
+
+
+def _point_hair(hair, coll):
+    """hair()'s Shapes to Hair reads `coll` now"""
+    for md in hair.modifiers:
+        ng = md.node_group if md.type == "NODES" else None
+        it = ng and next((i for i in ng.interface.items_tree if getattr(i, "in_out", "") == "INPUT"
+                          and i.name == "Shapes" and getattr(i, "socket_type", "") == "NodeSocketCollection"), None)
+        if it is not None:
+            getattr(md.properties.inputs, it.identifier).value = coll
+            return
+
+
+def _scalp_of(ob):
+    md = bun_modifier(ob)
+    if md is not None:
+        try:
+            return setting(md, "Scalp")
+        except KeyError:
+            return None
+    return None
+
+
+def _marker(name, at, normal, coll, size=0.006):
+    e = bpy.data.objects.new(name, None)
+    e.empty_display_type = "CIRCLE"
+    e.empty_display_size = size
+    e.matrix_world = Matrix.Translation(Vector(at)) @ Vector(normal).normalized().to_track_quat("Z", "Y").to_matrix().to_4x4()
+    coll.objects.link(e)
+    return e
+
+
+def gather(ob, at=None, depsgraph=None):
+    """A bun shape's gather point: an empty (a small ring) on the scalp, where the bun's hair goes in. Made the first
+    time under the middle of the root opening (or at `at`), then moved to `at` when given. Smooth: the shape gets a
+    collar from its root opening down onto the scalp there (its modifier's Collar); Rope and Braid: the coil's strands
+    start there. Returns the empty."""
+    e = ob.get(GATHER)
+    scalp = _scalp_of(ob)
+    if at is None and e is not None:
+        return e
+    if at is None:
+        at = _root_middle(ob, depsgraph)
+    n = Vector((0.0, 0.0, 1.0))
+    if scalp is not None and scalp.type == "MESH":
+        srf = _hs()._surface(scalp)
+        at, n = _hs()._onto(srf, at)
+    if e is None:
+        e = _marker(f"{ob.name} gather", at, n, _section_of(ob))
+        e[GATHER] = ob
+        ob[GATHER] = e
+    else:
+        e.matrix_world = Matrix.Translation(Vector(at)) @ n.to_track_quat("Z", "Y").to_matrix().to_4x4()
+    md = bun_modifier(ob)
+    if md is not None:
+        up_to_date(md)
+        setting(md, "Gather", e)
+        setting(md, "Collar", True)
+    note(ob)
+    return e
+
+
+def gathered_from(ob, at=None):
+    """Gathered hair for a bun: a point on the scalp (an empty) its locks grow from, lying on the scalp up to the
+    gather point (settings: gathered, gathered_width). at=None: 3 cm below the gather point, on the scalp. Returns the
+    empty; remove it (or ungather()) to have none."""
+    g = gather(ob)
+    e = ob.get(GATHERED_FROM)
+    if at is None:
+        at = g.matrix_world.translation + Vector((0.0, 0.0, -0.03)) if e is None else e.matrix_world.translation
+    n = Vector((0.0, 0.0, 1.0))
+    scalp = _scalp_of(ob)
+    if scalp is not None and scalp.type == "MESH":
+        at, n = _hs()._onto(_hs()._surface(scalp), at)
+    if e is None:
+        e = _marker(f"{ob.name} gathered from", at, n, _section_of(ob), 0.004)
+        e[GATHER] = ob
+        ob[GATHERED_FROM] = e
+    else:
+        e.matrix_world = Matrix.Translation(Vector(at)) @ n.to_track_quat("Z", "Y").to_matrix().to_4x4()
+    note(ob)
+    return e
+
+
+def ungather(ob):
+    """No Gathered hair for this bun (its point removed)."""
+    e = ob.get(GATHERED_FROM)
+    if e is not None:
+        bpy.data.objects.remove(e)
+    if GATHERED_FROM in ob:
+        del ob[GATHERED_FROM]
+    note(ob)
+
+
+def _world_mesh(ob, depsgraph=None):
+    """(vertex positions (n, 3) world, hs_hops (n,), polygons [vertex indices]) of the evaluated shape."""
+    def read(me):
+        n = len(me.vertices)
+        co = np.empty(3 * n)
+        me.vertices.foreach_get("co", co)
+        mw = np.array(ob.matrix_world)
+        co = co.reshape(-1, 3) @ mw[:3, :3].T + mw[:3, 3]
+        h = np.full(n, np.inf)
+        a = me.attributes.get(HOPS_ATTR)
+        if a is not None:
+            a.data.foreach_get("value", h)
+        return co, h, [p.vertices[:] for p in me.polygons]
+    return _read(ob, depsgraph, read)
+
+
+def _root_middle(ob, depsgraph=None):
+    co, h, _f = _world_mesh(ob, depsgraph)
+    root = co[h < 0.5]
+    return Vector((root if len(root) else co).mean(0))
+
+
+def _exact_ball(ob):
+    """(base, axis, radius, squash, lift) when ob is a Ball or Chignon preset left as it was made (moved, turned and
+    scaled evenly as a whole is fine): its coil is then bun_path()'s, the ball bun() winds round. Else None."""
+    p = ob.get(PRESET)
+    if p is None or p.get("shape") not in ("BALL", "CHIGNON") or ob.type != "MESH":
+        return None
+    me = ob.data
+    r, sq, lift = p["radius"], p["squash"], p["lift"]
+    if p["shape"] == "CHIGNON":
+        r, sq, lift = r * 1.25, sq * 0.5, lift * 0.5
+    verts, _faces = _lathe(_ball(r, sq, lift), p["segments"])
+    if len(verts) != len(me.vertices) or ob.mode == "EDIT":
+        return None
+    co = np.empty(3 * len(verts))
+    me.vertices.foreach_get("co", co)
+    if np.abs(co.reshape(-1, 3) - np.array(verts)).max() > 1e-6:
+        return None
+    mw = ob.matrix_world
+    sc = mw.to_scale()
+    if max(sc) - min(sc) > 1e-5 * max(sc):
+        return None
+    k = sc[0]
+    base, axis = mw.translation.copy(), (mw.to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized()
+    if "base" in p and abs(k - 1.0) < 1e-5 and (Vector(p["base"]) - base).length < 1e-6 and \
+            (Vector(p["axis"]) - axis).length < 1e-5:  # where it was made: the numbers it was made from, exactly
+        return Vector(p["base"]), Vector(p["axis"]), r, sq, lift
+    return base, axis, r * k, sq, lift * k
+
+
+class _Grid:
+    """A bun shape read as rings from its root (hs_hops: edges from the root): each ring's middle, the way the shape
+    runs there (the spine), and its outline round that middle at RING_ANGLES angles. "How far along" is the distance
+    climbed from the root (the mean over the angles of the steps between rings), "round" the angle from the shape's
+    lowest side. A ring that is not a clean ring (a messy or triangulated mesh) is a band of vertices as many edges from
+    the root: its outline is read the same way, by angle round its middle."""
+
+    def __init__(self, co, hops, clockwise=False):
+        ok = np.isfinite(hops) & (hops < 1e8)
+        lv = np.round(hops).astype(np.int64)
+        levels = sorted(set(lv[ok].tolist()))
+        groups = [np.nonzero(ok & (lv == k))[0] for k in levels]
+        C = np.array([co[g].mean(0) for g in groups])
+        far = co[ok][np.argmax(np.linalg.norm(co[ok] - C[0], axis=1))]
+        axis = far - C[0]
+        axis = axis / (np.linalg.norm(axis) or 1.0)
+        n = len(C)
+        T = np.empty_like(C)
+        for k in range(n):
+            d = C[min(k + 1, n - 1)] - C[max(k - 1, 0)]
+            L = np.linalg.norm(d)
+            T[k] = d / L if L > 1e-5 else (T[k - 1] if k else axis)
+        down = np.array([0.0, 0.0, -1.0])
+        U = np.empty_like(C)
+        u = down - T[0] * down.dot(T[0])
+        if np.linalg.norm(u) < 1e-4:
+            u = np.cross(T[0], [1.0, 0.0, 0.0])
+        U[0] = u / np.linalg.norm(u)
+        for k in range(1, n):  # carried along the spine without turning about it
+            u = U[k - 1] - T[k] * U[k - 1].dot(T[k])
+            U[k] = u / (np.linalg.norm(u) or 1.0)
+        V = np.cross(T, U)
+        if clockwise:
+            V = -V
+        M = RING_ANGLES
+        ang = np.linspace(0.0, 2 * math.pi, M, endpoint=False)
+        P = np.empty((n, M, 3))
+        rho = np.zeros(n)
+        for k, g in enumerate(groups):
+            d = co[g] - C[k]
+            x, y, z = d @ U[k], d @ V[k], d @ T[k]
+            r = np.hypot(x, y)
+            if len(g) < 3:
+                rr = np.full(M, r.mean())
+                zz = np.full(M, z.mean())
+            else:
+                a = np.arctan2(y, x) % (2 * math.pi)
+                o = np.argsort(a)
+                a, r, z = a[o], r[o], z[o]
+                ae = np.concatenate([a[-1:] - 2 * math.pi, a, a[:1] + 2 * math.pi])
+                rr = np.interp(ang, ae, np.concatenate([r[-1:], r, r[:1]]))
+                zz = np.interp(ang, ae, np.concatenate([z[-1:], z, z[:1]]))
+            rho[k] = rr.mean()
+            P[k] = C[k] + np.outer(rr * np.cos(ang), U[k]) + np.outer(rr * np.sin(ang), V[k]) + np.outer(zz, T[k])
+        steps = np.linalg.norm(np.diff(P, axis=0), axis=2).mean(1) if n > 1 else np.zeros(0)
+        self.S = np.concatenate([[0.0], np.cumsum(steps)])
+        self.C, self.T, self.P, self.rho, self.M, self.axis = C, T, P, rho, M, axis
+        # each outline point's way out: across the rings x along them, turned away from the spine
+        dS = np.gradient(P, axis=0) if n > 1 else np.zeros_like(P)
+        dA = np.roll(P, -1, axis=1) - np.roll(P, 1, axis=1)
+        N = np.cross(dA, dS)
+        away = P - C[:, None, :]
+        N = np.where((np.einsum("kmi,kmi->km", N, away) < 0)[..., None], -N, N)
+        L = np.linalg.norm(N, axis=2)
+        bad = L < 1e-9
+        N = N / np.where(bad, 1.0, L)[..., None]
+        N[bad] = T[np.nonzero(bad)[0]]
+        self.N = N
+
+    def at(self, s, th):
+        """(point on the shape, its way out) at s along and angle th (radians) round."""
+        S = self.S
+        s = min(max(s, 0.0), S[-1])
+        k = int(np.clip(np.searchsorted(S, s, side="right") - 1, 0, max(len(S) - 2, 0)))
+        f = 0.0 if len(S) < 2 else (s - S[k]) / ((S[k + 1] - S[k]) or 1.0)
+        k1 = min(k + 1, len(S) - 1)
+        x = (th / (2 * math.pi)) % 1.0 * self.M
+        j = int(x) % self.M
+        j1 = (j + 1) % self.M
+        g = x - int(x)
+        lerp = lambda A: (A[k, j] * (1 - g) + A[k, j1] * g) * (1 - f) + (A[k1, j] * (1 - g) + A[k1, j1] * g) * f
+        p, nrm = lerp(self.P), lerp(self.N)
+        return p, nrm / (np.linalg.norm(nrm) or 1.0)
+
+    def top(self, inset):
+        """How far along the coil stops: where the shape (set in by `inset`) narrows to TOP_OPEN of its widest, or its
+        end where it stays open there (a donut's cut end)."""
+        r = np.maximum(self.rho - inset, 0.0)
+        lim = TOP_OPEN * r.max()
+        k = len(r) - 1
+        if r[k] >= lim:
+            return self.S[k]
+        while k > 0 and r[k] < lim:
+            k -= 1
+        if k == len(r) - 1:
+            return self.S[k]
+        f = (r[k] - lim) / ((r[k] - r[k + 1]) or 1.0)
+        return self.S[k] + f * (self.S[k + 1] - self.S[k])
+
+
+def _reach(st):
+    """(strand_radius, depth, plait, press) of a covering: a braid's or a rope's, bun()'s defaults"""
+    rope = st["style"] == "ROPE"
+    return (0.5, 0.5, st["plait"] or 6.0, 0.6) if rope else (0.40, 0.40, st["plait"] or 6.5, 0.75)
+
+
+def coil(ob, st=None, gather_at=None, depsgraph=None):
+    """The path a covering winds along on bun shape ob, from the tie up round the shape to its tip, tucked in there:
+    (points, out) with out(p) the way out of the shape at p (a braid's plaits face it). A Ball or Chignon preset left as
+    made gives bun_path()'s exact ball, as bun() winds round it; any other shape is read as rings from its root
+    (_Grid): the coil climbs by distance over it, `turns` times round (0: as many as fit), set in by `set_in` x its
+    own thickness. The tie: under the root opening, or over the gather point `gather_at`."""
+    hs = _hs()
+    st = {**DEFAULTS, **(st or {})}
+    sr, depth, plait, press = _reach(st)
+    w0, w1 = st["width_top"], st["width_end"]
+    wm = (w0 + w1) / 2
+    inset = st["set_in"] * (sr + depth) * wm
+    tuck = (depth + sr) * w1 * 1.2
+    ball = _exact_ball(ob)
+    if ball is not None:
+        base, axis, r, sq, lift = ball
+        r2 = r - inset
+        sq2 = max(0.05, (r * sq - inset) / r2) if r2 > 1e-4 else sq
+        r2, lift2 = max(r2, 1e-4), lift + inset
+        turns = st["turns"]
+        if not turns:  # bun()'s: the climb over the ball, along a meridian, over the braid's width
+            mer = [(r2 * math.sin(math.radians(160.0 - 145.0 * i / 200)),
+                    r2 * sq2 * math.cos(math.radians(160.0 - 145.0 * i / 200))) for i in range(201)]
+            climb = sum(math.dist(p, q) for p, q in zip(mer, mer[1:]))
+            turns = max(1.0, climb / (press * (1 + 2 * sr) * wm))
+        path, c = hs.bun_path(base, axis, r2, turns, lift2, st["start"], 160.0, 15.0, squash=sq2,
+                              clockwise=st["clockwise"], tuck=tuck)
+        if gather_at is not None:  # the lead from the gather point instead of the ball's footprint
+            a = Vector(axis).normalized()
+            tie = Vector(gather_at) + a * (lift2 * 0.5)
+            path[:3] = [tie.lerp(path[3], f) - a * (math.sin(math.pi * f) * lift2 * 0.3) for f in (0.0, 0.35, 0.7)]
+        return path, (lambda p: (p - c).normalized())
+    co, hops, _faces = _world_mesh(ob, depsgraph)
+    if not np.isfinite(hops).any() or (hops[np.isfinite(hops)] > 1e8).all():
+        raise ValueError(f"{ob.name}: no root found (no open edge and no Opening): nothing to wind round")
+    g = _Grid(co, hops, st["clockwise"])
+    s_hi = g.top(inset)
+    th0 = math.radians(st["start"])
+    turns = st["turns"]
+    if not turns:  # as many as fit: the mean climb from the root to the top, over the coil's width
+        climb = 0.0
+        for th in np.linspace(0, 2 * math.pi, 8, endpoint=False):
+            pts = []
+            for s in np.linspace(0, s_hi, 60):
+                p, nrm = g.at(s, th)
+                pts.append(p - nrm * inset)
+            climb += sum(np.linalg.norm(b - a) for a, b in zip(pts, pts[1:])) / 8
+        turns = max(1.0, climb / (press * (1 + 2 * sr) * wm))
+    count = max(2, int(40 * turns) + 1)
+    pts, outs = [], []
+    for k in range(count):
+        t = k / (count - 1)
+        p, nrm = g.at(s_hi * t, th0 + 2 * math.pi * turns * t)
+        pts.append(Vector(p - nrm * inset))
+        outs.append(Vector(nrm))
+    # the tie under the root opening (or over the gather point), a lead out to the coil's first point
+    root_mid = Vector(g.C[0])
+    a0 = Vector(g.T[0])
+    scalp = _scalp_of(ob)
+    if gather_at is not None:
+        foot = Vector(gather_at)
+    elif scalp is not None and scalp.type == "MESH":
+        foot = hs._onto(hs._surface(scalp), root_mid)[0]
+    else:
+        foot = root_mid
+    h = max(0.002, (root_mid - foot).dot(a0) + 0.002)
+    tie = foot + a0 * (h * 0.5)
+    lead = [tie.lerp(pts[0], f) - a0 * (math.sin(math.pi * f) * h * 0.3) for f in (0.0, 0.35, 0.7)]
+    # the end tucked in: over the top towards the spine, then in along it
+    k_end = int(np.clip(np.searchsorted(g.S, s_hi) , 0, len(g.S) - 1))
+    tip = Vector(g.C[-1]) if g.rho[-1] < 1e-4 else Vector(g.C[k_end])
+    tway = Vector(g.T[-1] if g.rho[-1] < 1e-4 else g.T[k_end])
+    top = tip - tway * (inset if g.rho[-1] < 1e-4 else 0.0)
+    dest = top - tway * tuck
+    end = pts[-1]
+    tail = [end.lerp(top, 0.5) + tway * (float(g.rho.max()) * 0.04), top.lerp(dest, 0.35), top.lerp(dest, 0.7), dest]
+    path = lead + pts + tail
+    from mathutils.kdtree import KDTree
+    kd = KDTree(len(pts))
+    for i, p in enumerate(pts):
+        kd.insert(p, i)
+    kd.balance()
+
+    def out(p):
+        near = kd.find_n(p, 2)
+        if len(near) < 2:
+            return outs[near[0][1]]
+        (_a, i, da), (_b, j, db) = near
+        v = outs[i] * (db + 1e-9) + outs[j] * (da + 1e-9)
+        return v.normalized() if v.length > 1e-9 else outs[i]
+    return path, out
+
+
+def cover(ob, style=None, cap=None, head=None, depsgraph=None, **values):
+    """A bun shape's covering: SMOOTH (the hair runs over the shape: nothing drawn), ROPE or BRAID (a rope or a braid
+    wound round it, coil(), as bun() winds one round its ball: the same widths, plaits, pressing onto the cap and off
+    the head), plus its Gathered hair when it has a point for it (gathered_from()). The settings (DEFAULTS) are kept on
+    the shape (Object.hs_cover, the Bun Shape panel), and these values set first. cap: the hair cap (default: the
+    shape's Scalp); head: the head mesh, ears and all (default: the scene's Head). The strands go in the shape's section,
+    tubes shown, not selectable; drawn again, the old ones go. Returns them."""
+    hs = _hs()
+    if style is not None:
+        values["style"] = style.upper()
+    _store(ob, values)
+    # the hair growing from the section is held while the covering is drawn: each look at the scalp or the shape
+    # evaluates the scene, and the hair (its children most) would be grown again each time (a second a redraw)
+    held = [m for h in hair_of(ob) for m in h.modifiers[:1] if m.show_viewport]
+    for m in held:
+        m.show_viewport = False
+    try:
+        return _cover(hs, ob, cap, head, depsgraph, values)
+    finally:
+        for m in held:
+            m.show_viewport = True
+
+
+def _cover(hs, ob, cap, head, depsgraph, values):
+    st = {**settings(ob), **values}
+    md = bun_modifier(ob)
+    if md is not None:
+        up_to_date(md)
+        setting(md, "Covered", st["style"] != "SMOOTH")
+    ob.display_type = "TEXTURED" if st["style"] == "SMOOTH" else "WIRE"
+    _clear_made(ob)
+    sec = _section_of(ob)
+    coll = covering_collection(ob)
+    cap = cap if cap is not None else _scalp_of(ob)
+    if head is None:
+        head = getattr(bpy.context.scene, "hs_surface", None)
+    head = head if head is not None and head.type == "MESH" else None
+    g = ob.get(GATHER)
+    gat = g.matrix_world.translation.copy() if g is not None else None
+    made = []
+    sr, depth, plait, _press = _reach(st)
+    w = (st["width_top"], st["width_end"])
+    gfrom = ob.get(GATHERED_FROM)
+    if st["style"] != "SMOOTH":
+        path, out = coil(ob, st, gat, depsgraph)
+        rope = st["strands"] if st["style"] == "ROPE" else 0
+        made = hs._wind(f"{ob.name} coil", path, out, w, sr, depth, plait, None, rope, st["clockwise"], coll.name,
+                        cap, head, st["seed"])
+    if gfrom is not None and cap is not None and cap.type == "MESH":
+        srf = hs._surface(cap)
+        base = gat if gat is not None else _root_middle(ob, depsgraph)
+        axis = _hs()._onto(srf, base)[1]
+        width = st["gathered_width"] or (2 * w[0] if st["style"] != "SMOOTH" else 0.03)
+        made += hs._gathered(f"{ob.name}", srf, gfrom.matrix_world.translation, base, axis, width,
+                             max(2, int(st["gathered"])), coll.name, hs._surface(head) if head is not None else None)
+    tube = hs.tube_group()
+    for o in made:
+        o[MADE_FOR] = ob
+        o.hide_select = True
+        if o.modifiers.get("Lock Tube") is None:
+            o.modifiers.new("Lock Tube", "NODES").node_group = tube
+    for h in hair_of(ob):  # a covering's hair reads its strands alone; a smooth bun's its section (the shape too)
+        _point_hair(h, coll if st["style"] != "SMOOTH" else sec)
+    SEEN[ob.name] = signature(ob, depsgraph)
+    PENDING.discard(ob.name)
+    return made
+
+
+def signature(ob, depsgraph=None):
+    """What a shape's covering is drawn from, as a short text: the shape as evaluated (in the world), its settings, its
+    gather points and its scalp. Two the same: nothing to draw again."""
+    import hashlib
+    hsh = hashlib.md5()
+    try:
+        co, _h, _f = _world_mesh(ob, depsgraph)
+        hsh.update(np.round(co, 6).tobytes())
+    except (AttributeError, RuntimeError, ReferenceError):
+        pass
+    hsh.update(repr(sorted(settings(ob).items())).encode())
+    for key in (GATHER, GATHERED_FROM):
+        e = ob.get(key)
+        if e is not None:
+            hsh.update(np.round(np.array(e.matrix_world), 6).tobytes())
+    scalp = _scalp_of(ob)
+    hsh.update((scalp.name if scalp is not None else "").encode())
+    return hsh.hexdigest()
+
+
+def draws(ob):
+    """True when a shape has something drawn for it, or to draw (a Rope or Braid covering, Gathered hair)."""
+    return bun_modifier(ob) is not None and (settings(ob)["style"] != "SMOOTH" or ob.get(GATHERED_FROM) is not None
+                                             or bool(made_for(ob)))
+
+
+def stale(ob, depsgraph=None):
+    """True when the shape changed since its covering was drawn (or accepted)."""
+    return SEEN.get(ob.name) != signature(ob, depsgraph)
+
+
+def accept(obs=None):
+    """Take shapes as they are now as drawn (after an undo, a redo or a file load: the covering in the file is the one
+    drawn for it)."""
+    PENDING.clear()
+    for ob in (obs if obs is not None else [o for o in bpy.data.objects if bun_modifier(o) is not None]):
+        if draws(ob):
+            SEEN[ob.name] = signature(ob)
 
 
 # ---------------------------------------------------------------- live hanging braids (1.2.136)

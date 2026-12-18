@@ -590,7 +590,10 @@ def head_gap(head, p):
 
 
 def _surface_gap(ob, p):
-    """distance from world point p to the nearest point on mesh object ob's surface"""
+    """distance from world point p to the nearest point on mesh object ob's surface (an empty, a bun's gather point:
+    to the empty)"""
+    if ob.type == 'EMPTY':
+        return (ob.matrix_world.translation - Vector(p)).length
     mw = reference_matrix(ob)
     ok, q, _n, _i = nearest_on(ob, mw.inverted() @ Vector(p))
     return (mw @ q - Vector(p)).length if ok else (mw.translation - Vector(p)).length
@@ -3109,7 +3112,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                                   ('TIE', 'Hangs From Tie', 'The end at a tie: a ponytail, a pigtail or the plume above one. Each curve gets a root on the scalp under the tie and passes through its opening')),
                            description="Which end of each curve is the root; one way for all of an object's curves, by the vote of its curves")
     tips_at: StringProperty(name='Tips At', default='',
-                            description='Root End Tips At: the mesh the hair is gathered into (a bun, a ponytail); each curve ends at its end nearer it')
+                            description='Root End Tips At: the mesh the hair is gathered into (a bun, a ponytail), or a bun\'s gather point; each curve ends at its end nearer it')
     tie: StringProperty(name='Tie', default='',
                         description='Root End Hangs From Tie: the elastic the hair hangs from, its hole along its local Z (a torus as added, or an Empty at the spot). A curve that passes the tie between its ends is cut there into two')
     hide_source: BoolProperty(name='Hide the Curve Objects', default=True)
@@ -3167,8 +3170,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         cap = getattr(context.scene, 'hs_cap', None)                # Hair from Shapes' hair cap, where the scene has one
         surface = cap if cap is not None and cap.type == 'MESH' else skull   # (where hair from a tie is rooted)
         target = bpy.data.objects.get(self.tips_at) if self.root_end == 'TIPS_AT' else None
-        if self.root_end == 'TIPS_AT' and (target is None or target.type != 'MESH'):
-            self.report({'WARNING'}, 'Root End Tips At needs a mesh in Tips At')
+        if self.root_end == 'TIPS_AT' and (target is None or target.type not in ('MESH', 'EMPTY')):
+            self.report({'WARNING'}, 'Root End Tips At needs a mesh (or a bun\'s gather point) in Tips At')
             return {'CANCELLED'}
         made, nwalls, short, stubs, astray, late, merged, spread, turned = [], 0, 0, 0, 0, 0, 0, 0, 0
         unsure, kinks, ending, lacking = 0, 0, 0, 0.0

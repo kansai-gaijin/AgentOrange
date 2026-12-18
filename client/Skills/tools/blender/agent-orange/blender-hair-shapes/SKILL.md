@@ -1853,6 +1853,55 @@ Build all of this in one collection, `HairShapes`.
     hair should drop to its guides while dragging and come back after; change Tail in the Braid panel; save, reopen,
     drag again.
   - Not in this version: Rope and Braid coverings on any shape, Make Editable, cornrows, French and Dutch braids.
+- **Rope and Braid on any bun shape, and the gather point** (1.2.143): the hair of a bun shape (Add Bun) can lie on it
+  three ways, its **Covering**: **Smooth** (the hair runs over the shape, as in 1.2.135), **Rope** (a rope of 2-6
+  strands twisted together, wound round the shape) or **Braid** (a three-strand braid wound round it, plaits facing
+  out). Braided Bun, `hs.bun` and Bun's click placing are unchanged.
+  - By hand: select the bun shape; Sections and Hair > **Bun Shape** > Covering: Smooth / Rope / Braid. Its settings sit
+    under it: Strands (a rope), Width at the start and at the end, Turns (0: as many as fit), Plait length (a rope: Twist
+    length), Start, **Set in** and Wind the other way. Add Bun's redo panel has Covering too.
+  - **Set in** 1 (the default): the coil is set in by its own thickness, so its outside lies on the shape you modelled.
+    0: it winds on the shape, as Braided Bun winds round its ball, and the bun stands that much bigger (a Ball of
+    radius 3 cm with the default widths: about 8 cm across instead of 6).
+  - The coil reads the shape as rings from its root (the edges the hair would follow), climbs by distance over it from
+    the root opening to where it narrows near the tip (or to a donut's other cut end), and tucks its end in. A Ball or
+    Chignon left as Add Bun made it is the exact ball `hs.bun` winds round: **Ball + Braid with Set In 0 gives
+    `hs.bun`'s strands point for point** (and Ball + Rope a twisted bun's), pressed onto the cap and off the head the
+    same way. Once you model the Ball, the coil is read off the mesh.
+  - A Rope or Braid covering is drawn in Python, not live: it is **drawn again when you leave Edit Mode** (Tab) or let
+    go of a drag (moving the bun, its gather point, a setting), each time as its own undo step. **Redraw while
+    dragging** (in the panel) draws it at every change instead, without undo steps of its own (for a fast machine). The
+    arrow button draws it again at once. An undo takes the bun as it is: an undone redraw is not drawn again by itself.
+  - While a covering is on, the shape shows as a wireframe and the hair leaves it out (it grows from the strands
+    alone, kept in the section's "covering" collection). **Grow Hair** in the panel then grows Braided Bun's hair (28
+    guides a strand, 90 children, clump 0.5) on the strands; it follows each redraw.
+  - **Gather point**: Add Gather Point in the panel (or Gather point in Add Bun's redo panel) puts a small ring on the
+    scalp under the root opening, where the bun's hair goes in. Select it (the same button) and move it with G: a Smooth
+    bun's hair runs down a short **Collar** from the opening onto the scalp there (live, a modifier); a Rope's or
+    Braid's strands start there. The Hair Shapes tool's Root End **Tips At** takes the gather point too.
+  - **Gathered hair**: Add Gathered Hair puts a second point 3 cm below the gather point: locks lie on the scalp from
+    it up to the gather point (Gathered locks, Width). Move it with G; X removes it.
+  - From Python: `hs.cover(shape, "BRAID", width_top=0.014, width_end=0.010, set_in=1.0)` (or `"ROPE", strands=4`,
+    or `"SMOOTH"`), then `bpy.ops.hair_shapes.cover_hair(section=...)` or `hs.hair(name,
+    hs.bun_braid.covering_collection(shape).name, ...)`. `hs.bun_braid.gather(shape, at=None)`,
+    `hs.bun_braid.gathered_from(shape, at=None)`, `hs.bun_braid.ungather(shape)`, `hs.bun_braid.coil(shape, settings)`
+    (the path), `hs.bun_shape(..., gather=True)`. The settings are kept on the shape (`shape.hs_cover`).
+  - Tested in background Blender (`tests/cover.py`): Ball + Braid and Ball + Rope (Set In 0) against `hs.bun` (0.0000 mm
+    apart, the same radii); both coverings on every preset and on a messy closed mesh of one's own (20 x 12 UV sphere,
+    jittered, 40 % triangles), 12 to 9 mm wide: 95 % of the strands' surface within 0.6 mm outside the shape (most 1.9
+    mm; a flat chignon 2.2-3.2 mm, its rim curving sharply), the coil ending 60-100 % of the way from the root to the
+    tip in rings; the gather point (a Smooth bun's roots within 0.4 mm of the scalp and 4.2 mm of it, following it 19
+    mm when it moved 2 cm; a braid's strands starting within 3.5 mm of it); Gathered hair; the redraw waiting for Edit
+    Mode to end, not drawn again when nothing changed or after an undo; Grow Hair; a save and reload; a 1.2.135 bun
+    shape's modifier brought up to date with its values. The other tests' verdicts are unchanged.
+  - Cost of one change (background Blender, 4-core laptop CPU, Top knot, the default widths): while you drag, the shape
+    alone, 6-30 ms (its covering's hair is not grown again then); after, the covering drawn again about 0.1 s, then its
+    hair (Braided Bun's, Viewport 0.1) about 1.1-1.3 s.
+  - Not yet tried by hand in a window: the timer's redraw after Tab and after a drag, its undo steps, the panel, and
+    moving the gather point with G. To check: Add Bun > Funnel, Covering Braid in the redo panel; Tab, pull the cap's
+    vertices out (G), Tab back: the braid should be drawn again on the new shape; Ctrl+Z twice; Add Gather Point and
+    move it with G; Grow Hair.
+  - Not in this version: cornrows, French and Dutch braids, Make Editable, and Grow Hair as one button.
 - `hs.scalp_ring(cap, centre, radius, lift, start, sweep)` and `hs.scalp_spiral(cap, centre, r0, r1,
   turns, lift)`: paths over the scalp round a centre, with distances measured along the scalp. Use
   them for a braid that wraps a crown, a bun's base or a halo.
