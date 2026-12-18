@@ -2270,6 +2270,32 @@ only adds the root of each converted lock and the strands.
     window.** To check it: turn the magnet on, Snap To Vertex, drag an anchor near a corner of a mesh (it should
     jump onto it and show a small circle), hold Ctrl (it should follow the cursor again); Snap To Face Project and
     drag over the head; press G then X with Vertex on and move near a vertex.
+- **Dragging goes under the cursor** (1.2.154), as moving a vertex in Blender: the drag in Select (and the right
+  button's new anchor), G and the gizmo's view handle.
+  - What was wrong, measured with a stand-in view before the change: a plain anchor already followed the cursor
+    exactly (0.00 px). A dragged **root** was put where the cursor itself pointed, not at the offset it was grabbed
+    at (a jump of 3 px in the test, up to the 10 px pick radius), and once the cursor left the head it stayed on the
+    outline while the cursor went on (150-160 px off). With **Drag on Head** on, every other anchor was pulled back to
+    the distance it had from the head, up to 150 px away from the cursor (and G the same).
+  - Now every anchor that is not a root moves on the plane facing the view through where it started: the anchor
+    clicked stays at its offset to the cursor (within 0.01 px in the test, from five views, over the head or away
+    from it), with no jump at the start and never onto the head. Several selected anchors keep their offsets.
+  - A root slides over the scalp (the Hair cap, else the head) at the height it had, under its own place on screen:
+    the clicked root stays at its offset to the cursor while the cursor is over the scalp (0.02 px), aimed past the
+    scalp's edge it stops on the edge, off the head on its outline. Several roots each go under their own place.
+  - During the drag, as in G: **X / Y / Z** lock an axis through where the clicked anchor started (again: the
+    anchors' own axes, again: free), **Shift+X / Y / Z** the plane of the other two, digits type a distance in the
+    project's units (with no axis: along X), **Enter** or the release confirms, **Esc** or the right button puts
+    everything back. Ctrl snaps (1.2.152). Shift still slides one anchor along the curve under the cursor, Alt still
+    slides them over the head.
+  - **Drag on Head** is read no more (it changed nothing a person wanted once roots hold to the scalp); it leaves the
+    panels in the next version.
+  - Tested in background Blender (`tests/move.py`): from the front, 45 degrees from above, the side, behind from
+    below and 55 degrees from above, a middle anchor, a tip and a root dragged away from the head, across its middle
+    and the other way, each step measured on screen; offsets of three anchors, X, a typed 0.02, Esc; G and the
+    gizmo's view handle. **Not tried by hand in a window.** To check it: drag an anchor of a curve standing off the
+    head across the head (it should stay under the cursor, not drop onto the head); drag a root over the scalp and
+    out past the hairline (it should stop on the hairline); start dragging, press X, type 0.01, Enter.
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Simplify > Keep All** (1.2.68) keeps every sampled point as an anchor, including the extra
     samples at steep edges. Use it for a precise trace. Even the lowest By Tolerance setting fits a

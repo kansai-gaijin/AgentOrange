@@ -52,8 +52,14 @@ CIRCLE_STEP_PX = 5                                                  # the wheel 
 DRAG_HEADER = 'Hair Shapes: Moving Anchor(s)'
 FOLLOW_HEADER = 'Hair Shapes: Following the Head'
 NO_HEAD_HEADER = 'Hair Shapes: Moving Anchor(s), No Head Shown'
-DRAG_KEYS = ((('Shift',), 'Slide Along Curve'), (('Alt',), 'Follow Head Surface'), (('Esc',), 'Cancel'))
-NO_HEAD_KEYS = (DRAG_KEYS[0], DRAG_KEYS[2])                         # (Alt has no head to follow)
+DRAG_KEYS = ((('Shift',), 'Slide Along Curve'), (('Alt',), 'Follow Head Surface'), (('X', 'Y', 'Z'), 'Axis (Twice: Local)'), (('Digits',), 'Type a Value'),
+             (('Ctrl',), 'Snap'), (('Esc',), 'Cancel'))
+NO_HEAD_KEYS = (DRAG_KEYS[0], *DRAG_KEYS[2:])                      # (Alt has no head to follow)
+AXIS_KEYS = {'X', 'Y', 'Z'}
+TYPED_KEYS = {'ZERO': '0', 'ONE': '1', 'TWO': '2', 'THREE': '3', 'FOUR': '4', 'FIVE': '5', 'SIX': '6', 'SEVEN': '7', 'EIGHT': '8', 'NINE': '9',
+              'NUMPAD_0': '0', 'NUMPAD_1': '1', 'NUMPAD_2': '2', 'NUMPAD_3': '3', 'NUMPAD_4': '4', 'NUMPAD_5': '5', 'NUMPAD_6': '6',
+              'NUMPAD_7': '7', 'NUMPAD_8': '8', 'NUMPAD_9': '9', 'PERIOD': '.', 'NUMPAD_PERIOD': '.'}
+OTHER_AXES = {'X': 'Y', 'Y': 'X', 'Z': 'X'}                         # (a typed value with a plane locked goes along its first axis)
 SLIDE_KEYS = ((('LMB Drag',), 'Slide Along the Connector'), (('Ctrl',), 'Click: Detach'), (('Esc',), 'Cancel'))
 SLIDE_KEYS_CURVE = ((('LMB Drag',), 'Slide Along the Curve'), (('Ctrl',), 'Click: Detach'), (('Esc',), 'Cancel'))   # (lot 1.4c: an end attached to any curve)
 SMOOTH_KEYS = ((('B + LMB Drag',), 'Smoothness'), (('B',), 'Release: Confirm'))
@@ -130,7 +136,11 @@ class View:
             return None
 
     def ray(self, event):
-        return model_ray(self.root, self.region, self.rv3d, (event.mouse_region_x, event.mouse_region_y))
+        return self.ray_xy(event.mouse_region_x, event.mouse_region_y)
+
+    def ray_xy(self, x, y):
+        """the ray through region pixel (x, y), in the model's space"""
+        return model_ray(self.root, self.region, self.rv3d, (x, y))
 
     def cam(self):
         return model_cam(self.root, self.rv3d)[0]
@@ -184,6 +194,15 @@ def _finish_edit(context, root, P, report=None, msg=None):
     return {'FINISHED'}
 
 
+def _line_param(ray, p, u):
+    """where the ray passes closest to the line through p along unit u: the parameter along u (None: the line faces the
+    view)"""
+    o = ray.origin; d = ray.direction; w = o.clone().sub(p); b = u.dot(d); den = 1 - b * b
+    if abs(den) < 1e-9:
+        return None
+    return (u.dot(w) - b * d.dot(w)) / den
+
+
 class _AnchorDragMixin:
     """The anchor drag (startAnchorDrag 5756, the 'anchor' case of pointermove 5912-5922 and pointerup 5996-6000),
     shared by Select (LMB on an anchor) and Insert Anchor (RMB on a curve). While one anchor is dragged the anchor
@@ -203,11 +222,16 @@ class _AnchorDragMixin:
         # the "Drag on Head" option (ours): the anchors slide over the head, each at its own distance from it — the Alt
         # of the drag held for good (1.2.57: it put the lead anchor 1.2 % off the head under the cursor, the others at
         # their offsets to it — hair standing off the scalp flattened onto it, or nothing seemed to happen)
-        self.on_head = bool(context.scene.hairmesh.drag_on_head and P.head is not None and P.head.visible and head_visible(v.root))
+        # (1.2.154: no more: a point that is not a root moves on the plane facing the view, under the cursor; roots hold to
+        # the scalp by themselves, hold.RootHold. Scene.hairmesh.drag_on_head is read no more)
+        self.on_head = False
         self.nearest = None                                         # (lot 4.7b item 6: the head's BVH at the first Alt)
         self.head_ok = P.head is not None and P.head.visible and head_visible(v.root)
-        from .ops_draw import RootKeep
-        self.roots_keep = RootKeep(context, v.root, P, anchors)     # (1.2.132: a root moved slides over the head)
+        from .hold import RootHold
+        self.roots_keep = RootHold(context, v.root, P, anchors)     # (1.2.132, 1.2.154: a root moved slides over the scalp, under the cursor)
+        # (1.2.154) X / Y / Z and a typed value during the drag, as in Blender's move: the axis through where the clicked
+        # anchor started, the move measured from the press
+        self.cons = None; self.typed = ''; self.ray0 = v.ray(event); self.local_q = None
         from .snapping import Snapper
         self.snapper = Snapper.of(context, v, anchors)              # (1.2.150: Blender's snapping)
         # a drag whose locks are slow to rebuild (a big sheet: every curve joined by walls is one lock) holds the root:
@@ -222,6 +246,9 @@ class _AnchorDragMixin:
 
     def _drag_move(self, context, event, alt=None):
         v = self.view; P = v.P; d = self.drag; ray = v.ray(event)
+        if getattr(self, 'cons', None) is not None or getattr(self, 'typed', ''):
+            self._drag_locked(context, event, ray)
+            return
         alt = (event.alt if alt is None else alt) or getattr(self, 'on_head', False)
         if alt and getattr(self, 'nearest', None) is None and getattr(self, 'head_ok', False):
             self.nearest = pick.head_nearest(P)
@@ -237,7 +264,7 @@ class _AnchorDragMixin:
                 self._after_move(context, weld=False)
                 return
         if d.snap is not None:                                      # Shift released: free again from here, no jump
-            edit.dragSnapRelease(d, ray); drawmod.snap_curve = None
+            edit.dragSnapRelease(d, ray); drawmod.snap_curve = None; self.ray0 = ray
             live.header(context.area, DRAG_HEADER)
         # lot 4.7b item 6 (ours, the owner's request): Alt, read during the drag (an Alt + click is Blender's), slides the
         # anchors over the head, each keeping the distance it had when Alt went down; let go: free again from there
@@ -246,20 +273,100 @@ class _AnchorDragMixin:
             d.follow = edit.surfaceDists(d.list, self.nearest)
             live.header(context.area, FOLLOW_HEADER)
         elif not follow and d.follow is not None:
-            edit.dragRebase(d, ray); d.follow = None                # (no jump: the plane drag from where they are)
+            edit.dragRebase(d, ray); d.follow = None; self.ray0 = ray   # (no jump: the plane drag from where they are)
             live.header(context.area, DRAG_HEADER)
         elif alt and getattr(self, 'nearest', None) is None:
             live.header(context.area, NO_HEAD_HEADER)
         if follow:
             edit.dragAnchors(P, d, ray)
             edit.followSurface(P, d.list, d.follow, self.nearest)
-            self._keep_roots(P, d, ray)
+            self._keep_roots(P, d, None)
             self._after_move(context)
             return
         edit.dragAnchors(P, d, ray)
         self._snap(P, d, event)
         self._keep_roots(P, d, ray)
         self._after_move(context)
+
+    # ---- (1.2.154) an axis or a typed value during the drag, as Blender's move ----
+    def _axis(self, k):
+        """the unit direction of the Blender axis `k` in the model's space: the world's, or the anchors' frame (Local)"""
+        from ..core.mat4 import applyQuaternion
+        u = edit.AXIS_LOCAL[k].clone()
+        if self.cons is not None and self.cons[1]:
+            if self.local_q is None:
+                self.local_q = edit.startGizmo(self.view.P, self.drag.list, 'translate', 'local').quat
+            applyQuaternion(u, self.local_q)
+        return u
+
+    def _typed_value(self):
+        try:
+            return float(self.typed) if self.typed not in ('', '-', '.', '-.') else None
+        except ValueError:
+            return None
+
+    def _locked_move(self, ray):
+        """the move the axis (a line), the plane (Shift + axis) or the typed value gives, from where the drag began"""
+        k, _local, plane = self.cons if self.cons is not None else ('X', False, False)
+        u = self._axis(k)
+        typed = self._typed_value()
+        if typed is not None:
+            return (self._axis(OTHER_AXES[k]) if plane else u).multiplyScalar(typed)
+        p0 = self.drag.starts[self.drag.lead]
+        if plane:
+            h, h0 = edit.planeHit(ray, p0, u), edit.planeHit(self.ray0, p0, u)
+            return h.sub(h0) if h is not None and h0 is not None else V3()
+        t, t0 = _line_param(ray, p0, u), _line_param(self.ray0, p0, u)
+        return u.multiplyScalar(t - t0) if t is not None and t0 is not None else V3()
+
+    def _drag_locked(self, context, event, ray):
+        v = self.view; P = v.P; d = self.drag
+        mv = self._locked_move(ray)
+        if not self.typed and getattr(self, 'snapper', None) is not None:
+            from .snapping import snapped
+            k, _l, plane = self.cons
+            u = self._axis(k)
+            mv, _t = snapped(self.snapper, event.mouse_region_x, event.mouse_region_y, d.starts, mv, d.lead,
+                             None if plane else [u], u if plane else None, event.ctrl)
+            drawmod.snap_mark = tuple(self.snapper.mark) if self.snapper.mark is not None else None
+        else:
+            drawmod.snap_mark = None
+        for a, s0 in zip(d.list, d.starts):
+            a.pos.copy(s0).add(mv)
+        d.moved = True; CM.markAnchorsDirty(P, d.list); P.rev += 1
+        keep = getattr(self, 'roots_keep', None)
+        if keep is not None:
+            keep.apply(P)                                           # (an axis or a value: the roots over the scalp's nearest point)
+        what = f'{"Plane Not " if self.cons and self.cons[2] else ""}{self.cons[0] if self.cons else "X"}{" Local" if self.cons and self.cons[1] else ""}'
+        val = f'[{self.typed}]' if self.typed else f'{mv.length():.4f}'
+        live.header(context.area, f'Hair Shapes: Moving Anchor(s) Along {what}: {val}')
+        self._after_move(context)
+
+    def _drag_key(self, context, event):
+        """X / Y / Z (again: Local, again: free) and a typed value (digits, point, minus, Backspace) during the drag;
+        True when the key was the drag's"""
+        t = event.type
+        if event.value != 'PRESS' or not (t in AXIS_KEYS or t in TYPED_KEYS or t in {'MINUS', 'NUMPAD_MINUS', 'BACK_SPACE'}):
+            return False
+        if t in AXIS_KEYS:
+            c = self.cons; plane = event.shift
+            if c and c[0] == t and c[2] == plane:
+                self.cons = None if c[1] else (t, True, plane)
+            else:
+                self.cons = (t, False, plane)
+            if self.cons is None and not self.typed:
+                edit.dragRebase(self.drag, self.view.ray(event)); self.ray0 = self.view.ray(event)   # (free again: from where they are, no jump)
+                live.header(context.area, DRAG_HEADER)
+        elif t == 'BACK_SPACE':
+            self.typed = self.typed[:-1]
+        elif t in {'MINUS', 'NUMPAD_MINUS'}:
+            self.typed = self.typed[1:] if self.typed.startswith('-') else '-' + self.typed
+        elif not (TYPED_KEYS[t] == '.' and '.' in self.typed):
+            self.typed += TYPED_KEYS[t]
+        if self.typed and self.cons is None:
+            self.cons = ('X', False, False)                         # (a value typed with no axis goes along X, as in Blender)
+        self._drag_move(context, event)
+        return True
 
     def _snap(self, P, d, event):
         """(1.2.150) Blender's snapping: the moved anchors together onto the target near the cursor (snapping.py)"""
@@ -277,10 +384,12 @@ class _AnchorDragMixin:
             markAnchorsDirty(P, d.list); P.rev += 1
 
     def _keep_roots(self, P, d, ray):
-        """(1.2.132) the roots dragged back on the head: the one under the cursor where the cursor aims"""
+        """(1.2.132, 1.2.154) the roots dragged back on the scalp: each under its own place on screen (the one clicked
+        under the cursor, at the offset it was grabbed at); `ray` None (Alt): over the scalp's nearest point"""
         keep = getattr(self, 'roots_keep', None)
         if keep is not None and d.moved:
-            keep.apply(P, d.list[d.lead], ray)
+            from .hold import aim_of
+            keep.apply(P, aim_of(self.view) if ray is not None else None)
 
     def _after_move(self, context, weld=True):
         from .ops_gizmo import attach_preview, slide_held
@@ -534,6 +643,10 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
             return {'RUNNING_MODAL'}
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
             return self._release(context, event)
+        if self.mode == 'drag' and self._drag_key(context, event):
+            return {'RUNNING_MODAL'}
+        if self.mode == 'drag' and event.type in {'RET', 'NUMPAD_ENTER'} and event.value == 'PRESS':
+            return self._drag_end(context)                          # (1.2.154: Enter confirms, as in Blender's move)
         if event.type in {'LEFT_CTRL', 'RIGHT_CTRL'} and self.mode == 'drag' and event.value in {'PRESS', 'RELEASE'}:
             self._drag_move(context, event)                         # (1.2.150: Ctrl turns snapping the other way at once)
             return {'RUNNING_MODAL'}
@@ -940,7 +1053,12 @@ class HAIRMESH_OT_insert_anchor(_AnchorDragMixin, bpy.types.Operator):
         if event.type == 'MOUSEMOVE':
             self._drag_move(context, event)
             return {'RUNNING_MODAL'}
-        if event.type == 'RIGHTMOUSE' and event.value == 'RELEASE':
+        if self._drag_key(context, event):
+            return {'RUNNING_MODAL'}
+        if event.type in {'LEFT_CTRL', 'RIGHT_CTRL'} and event.value in {'PRESS', 'RELEASE'}:
+            self._drag_move(context, event)                         # (1.2.154: Ctrl turns snapping the other way at once)
+            return {'RUNNING_MODAL'}
+        if (event.type == 'RIGHTMOUSE' and event.value == 'RELEASE') or (event.type in {'RET', 'NUMPAD_ENTER'} and event.value == 'PRESS'):
             return self._drag_end(context)
         if event.type == 'ESC' and event.value == 'PRESS':
             return self._drag_end(context, cancel=True)

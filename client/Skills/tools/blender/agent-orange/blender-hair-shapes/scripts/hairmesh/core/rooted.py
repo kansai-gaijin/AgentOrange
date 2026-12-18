@@ -264,3 +264,57 @@ def keepRoots(roots, heights, ground, lead=None, ray=None):
             continue
         a.pos.copy(lifted(got, h)); out.append(a)
     return out
+
+
+ALONG_HALVE = 40                                                    # rootAlong: halvings of the stretch of the ray searched
+
+
+def rootAlong(ground, ray, h):
+    """(ours, Hair from Shapes 1.2.154) where a root aimed along `ray` stands, `h` over the ground: on the ray itself where
+    it passes h over the ground in front of the ground it hits (the root stays exactly under the cursor, its height
+    taken toward the viewer); when the root goes elsewhere than under the ray (a cursor off the scalp: its edge, or off
+    the head: the outline, rootAt) the ground's point lifted along its normal. None when nothing is found"""
+    got = rootAt(ground, ray)
+    if got is None:
+        return None
+    if h <= 0:
+        return got[0].clone()
+    o, d = ray.origin, ray.direction.clone().normalize()
+    p, n = got
+    t_hit = p.clone().sub(o).dot(d)
+    if t_hit <= 0 or p.distanceTo(o.clone().addScaledVector(d, t_hit)) > 1e-7 * max(1.0, t_hit):
+        return lifted(got, h)
+
+    def gap(t):
+        q = o.clone().addScaledVector(d, t)
+        g = ground.nearest(q)
+        return math.inf if g is None else q.distanceTo(g[0])
+    lo, hi = max(t_hit - 4 * h / max(abs(d.dot(n)), 0.05), 0.0), t_hit
+    if gap(lo) < h:
+        return lifted(got, h)
+    for _ in range(ALONG_HALVE):
+        mid = (lo + hi) / 2
+        if gap(mid) >= h:
+            lo = mid
+        else:
+            hi = mid
+    return o.clone().addScaledVector(d, lo)
+
+
+def holdRoots(roots, heights, ground, aim=None):
+    """(ours, Hair from Shapes 1.2.154) the roots back on the ground after a step of a move: `aim(anchor)` -> the ray
+    through where the move shows the root on screen (a free move: it slides over the ground under it, rootAlong), or
+    None (an axis, a typed value, a turn, a scale): over the ground's point nearest to where the move put it. Each at its
+    own height (rootHeights). Returns the anchors moved"""
+    out = []
+    for a, h in zip(roots, heights):
+        r = aim(a) if aim is not None else None
+        if r is not None:
+            p = rootAlong(ground, r, h)
+        else:
+            got = onto(ground, a.pos)
+            p = lifted(got, h) if got is not None else None
+        if p is None:
+            continue
+        a.pos.copy(p); out.append(a)
+    return out

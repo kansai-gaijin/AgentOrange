@@ -8,7 +8,12 @@ perspective camera's (region 1000 x 1000 px, focal 1000 px), from the front, at 
 
 1.2.150: Blender's snapping (snapping.py): Vertex (mesh vertices and other anchors), Edge, Face Project, Face Nearest,
 Increment; Ctrl turns it the other way; a vertex hidden behind the head is passed over; an axis keeps the snapped move
-on it; the target marked for the viewport."""
+on it; the target marked for the viewport.
+
+1.2.154: the dragged anchor stays under the cursor (at the offset it was grabbed at, within a pixel) on the plane facing
+the view through where it started, from every view, over the head or not; several anchors keep their offsets; X / Y /
+Z and a typed value during the drag; Esc puts them back; a root slides over the scalp under the cursor, on its edge
+when aimed past it."""
 import math
 import sys
 from pathlib import Path
@@ -104,7 +109,10 @@ class FakeView(ops_select.View):
         self.project = pick.region_projector(self.region, self.rv3d, root.matrix_world)
 
     def ray(self, event):
-        return model_ray(self.root, self.camera, event.mouse_region_x, event.mouse_region_y)
+        return self.ray_xy(event.mouse_region_x, event.mouse_region_y)
+
+    def ray_xy(self, x, y):
+        return model_ray(self.root, self.camera, x, y)
 
     def cam(self):
         inv = self.root.matrix_world.inverted()
@@ -224,6 +232,9 @@ def setup():
     head = ball('Head', HEAD); cap = ball('Cap', HEAD + .0003, above=HAIRLINE); target = box()
     bpy.context.view_layer.update()
     S.project(head, 'Move test')
+    if not hasattr(bpy.types.Scene, 'hs_cap'):
+        bpy.types.Scene.hs_cap = bpy.props.PointerProperty(type=bpy.types.Object)
+    bpy.context.scene.hs_cap = cap                                  # (the project's hair cap: roots go on it)
     g = S.group('Locks')
     top = CENTRE + Vector((0., 0., HEAD * 1.012))
     side = CENTRE + Vector((-HEAD * .5 * 1.012, 0., HEAD * .866 * 1.012))
@@ -347,8 +358,127 @@ def test_snap_grab_gizmo():
     print('snap with G, G along an axis and the gizmo: ok')
 
 
+# ---------------- 1.2.154: under the cursor ----------------
+
+VIEWS = ((0., 0.), (45., 20.), (90., 0.), (180., -10.), (-30., 55.))
+
+
+def cap_hit(cam, x, y):
+    """whether the cursor at (x, y) has the hair cap first under it (the scalp), before the head"""
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+    o, d = snapping.ray_at(cam.persp, SIZE, SIZE, x, y)
+    c = BVHTree.FromObject(bpy.data.objects['Cap'], dg).ray_cast(o, d)
+    h = BVHTree.FromObject(bpy.data.objects['Head'], dg).ray_cast(o, d)
+    return c[0] is not None and (h[0] is None or c[3] < h[3])
+
+
+def off_cap(p):
+    """how far world point p lies from the hair cap"""
+    from mathutils.bvhtree import BVHTree
+    cap = bpy.data.objects['Cap']
+    tree = BVHTree.FromObject(cap, bpy.context.evaluated_depsgraph_get())
+    return tree.find_nearest(p)[3]
+
+
+def test_under_cursor():
+    """from five views, the clicked anchor follows the cursor within a pixel: a middle anchor, a tip, both over the head
+    and away from it; it stays on the plane facing the view through where it started (no jump onto the head); a root
+    follows on the scalp while the cursor is over it, and stops on its edge past it"""
+    root, P, (c0, c1) = curves()
+    snap_to({'INCREMENT'}, on=False)
+    bpy.context.scene.hairmesh.drag_on_head = True                  # (read no more: it changes nothing)
+    worst = {'mid': 0., 'tip': 0., 'root on scalp': 0.}
+    most = P.S.scale * .012 * root.matrix_world.to_scale().x
+    for angle, elev in VIEWS:
+        cam = Camera(angle, elev)
+        for name, a in (('mid', c0.anchors[1]), ('tip', c0.anchors[3]), ('root', c0.anchors[0])):
+            start = a.pos.clone()
+            s = cam.screen(world(root, a.pos))
+            grab_at = (s[0] + 4, s[1] - 3)                          # (clicked 5 px off the anchor)
+            for goal in ((s[0] + 160, s[1] + 90), (500., 500.), (s[0] - 140, s[1] - 170)):   # (away, over the head's middle, the other way)
+                path = line(grab_at, goal, 40)
+                view = FakeView(root, cam); use_view(view, cam); choose([a.id])
+                d = Drag(); d.view = view; d.mode = 'drag'; ctx = context(view)
+                d._drag_start(ctx, event(*path[0]), [a], a.pos)
+                for x, y in path[1:]:
+                    d._drag_move(ctx, event(x, y))
+                    p = world(root, a.pos); got = cam.screen(p)
+                    err = math.hypot(got[0] + 4 - x, got[1] - 3 - y)
+                    if name != 'root':
+                        assert err < 1., (angle, name, x, y, err)
+                        assert abs((p - world(root, start)).dot(cam.fwd)) < 1e-6, (angle, name, (p - world(root, start)).dot(cam.fwd), x, y)   # (on the plane facing the view)
+                        worst[name] = max(worst[name], err)
+                    elif cap_hit(cam, x - 4, y + 3):
+                        assert err < 1. and off_cap(p) < most + 1e-5, (angle, x, y, err, off_cap(p))
+                        worst['root on scalp'] = max(worst['root on scalp'], err)
+                    else:
+                        assert off_cap(p) < most + 1e-5, (angle, x, y, off_cap(p))   # (past the scalp: on its edge)
+                d._drag_end(ctx, cancel=True)
+                assert a.pos.distanceTo(start) < 1e-12              # (Esc: back where it started)
+    bpy.context.scene.hairmesh.drag_on_head = False
+    print('under the cursor, worst px off:', {k: round(v, 4) for k, v in worst.items()})
+
+
+def test_grab_gizmo_follow():
+    """G and the gizmo's view handle: the anchor moves with the mouse (the move on screen is the mouse's, within a pixel);
+    a root moved so stays on the scalp under its place on screen"""
+    root, P, (c0, _c1) = curves()
+    most = P.S.scale * .012 * root.matrix_world.to_scale().x
+    for angle, elev in VIEWS[:3]:
+        cam = Camera(angle, elev)
+        for a in (c0.anchors[2], c0.anchors[0]):
+            start = a.pos.clone()
+            s = cam.screen(world(root, a.pos))
+            path = line((s[0] + 30, s[1] + 20), (s[0] + 50, s[1] + 45), 10)   # (G pressed away from the anchor)
+            for how in ('G', 'gizmo'):
+                op, ctx = (grab if how == 'G' else gizmo)(root, cam, [a.id], path)
+                got = cam.screen(world(root, a.pos))
+                err = math.hypot(got[0] - (s[0] + 20), got[1] - (s[1] + 25))
+                if a is c0.anchors[0]:
+                    assert off_cap(world(root, a.pos)) < most + 1e-5
+                    if cap_hit(cam, s[0] + 20, s[1] + 25):
+                        assert err < 1., (how, angle, err)
+                else:
+                    assert err < 1., (how, angle, err)
+                op._cancel(ctx)
+                assert a.pos.distanceTo(start) < 1e-12
+    print('G and the gizmo follow the mouse: ok')
+
+
+def test_drag_keys():
+    """several anchors keep their offsets; X during the drag: along X only; a typed value: exactly it; Esc: back"""
+    root, P, (c0, c1) = curves()
+    cam = Camera(30., 10.)
+    a, b, t = c0.anchors[1], c0.anchors[2], c1.anchors[2]
+    starts = [x.pos.clone() for x in (a, b, t)]
+    s = cam.screen(world(root, a.pos))
+    d, ctx = drag(root, cam, [a.id, b.id, t.id], a.id, line(s, (s[0] + 70, s[1] - 40)))
+    for x, s0 in zip((b, t), starts[1:]):
+        assert x.pos.clone().sub(a.pos).distanceTo(s0.clone().sub(starts[0])) < 1e-9     # (the offsets kept)
+    d._drag_key(ctx, event(s[0] + 70, s[1] - 40, type='X', value='PRESS'))
+    pa, p0 = world(root, a.pos), world(root, starts[0])
+    assert abs(pa.y - p0.y) < 1e-9 and abs(pa.z - p0.z) < 1e-9 and abs(pa.x - p0.x) > 1e-3, (pa, p0)
+    for k in ('ZERO', 'PERIOD', 'ZERO', 'TWO'):
+        d._drag_key(ctx, event(s[0] + 70, s[1] - 40, type=k, value='PRESS'))
+    pa = world(root, a.pos); sc = root.matrix_world.to_scale().x
+    assert abs((pa - p0).x - .02 * sc) < 1e-7 and abs(pa.y - p0.y) < 1e-9 and abs(pa.z - p0.z) < 1e-9, (pa - p0)
+    d._drag_end(ctx, cancel=True)
+    assert all(x.pos.distanceTo(s0) < 1e-12 for x, s0 in zip((a, b, t), starts))
+    # G: X then a typed value, and Esc
+    tr, ctx = grab(root, cam, [a.id], [s, s], keys=('X', 'ONE'))
+    tr._modal(ctx, event(*s, type='MOUSEMOVE'))
+    assert abs((world(root, a.pos) - p0).x - 1. * sc) < 1e-6 and abs(world(root, a.pos).y - p0.y) < 1e-9
+    tr._cancel(ctx)
+    assert a.pos.distanceTo(starts[0]) < 1e-12
+    print('drag keys: offsets, X, typed, Esc: ok')
+
+
 if __name__ == '__main__':
     setup()
     test_snap()
     test_snap_grab_gizmo()
+    test_under_cursor()
+    test_grab_gizmo_follow()
+    test_drag_keys()
     print('Move checks passed')

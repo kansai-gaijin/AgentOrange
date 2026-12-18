@@ -200,9 +200,9 @@ class _Transform:
         hd = v.P.head
         self.surface_ok = hd is not None and hd.visible and head_visible(v.root) and not tg.meshes   # (lot 4.7b item 6: Alt follows the head — not with converted meshes, moved whole by the matrix)
         self.surface = None; self.surface_d0 = None                # (the head's BVH at the first Alt)
-        self.on_head = bool(context.scene.hairmesh.drag_on_head and self.surface_ok)   # (Drag on Head: G as with Alt held, unless an axis or a typed value)
-        from .ops_draw import RootKeep
-        self.roots_keep = RootKeep(context, v.root, v.P, tg.anchors) if self.mode == 'translate' else None   # (1.2.132: a root moved slides over the head)
+        self.on_head = False                                        # (1.2.154: Drag on Head is read no more: G moves on the view plane, the roots hold to the scalp)
+        from .hold import RootHold
+        self.roots_keep = RootHold(context, v.root, v.P, tg.anchors) if self.mode == 'translate' else None   # (1.2.132, 1.2.154: a root moved slides over the scalp)
         from .snapping import Snapper
         self.snapper = Snapper.of(context, v, tg.anchors, self.follow.names) if self.mode == 'translate' else None   # (1.2.150: Blender's snapping)
         from .ops_gizmo import frame
@@ -397,7 +397,9 @@ class _Transform:
         else:
             self.surface_d0 = None
         if getattr(self, 'roots_keep', None) is not None:
-            self.roots_keep.apply(P)                                # (1.2.132: the roots back on the head)
+            from .hold import aim_of
+            free = self.mode == 'translate' and not alt and self.cons is None and not self.typed
+            self.roots_keep.apply(P, aim_of(self.view) if free else None)   # (1.2.154: the roots back on the scalp, under their place on screen in a free move)
         if self.mode == 'translate' and not alt:
             from .ops_gizmo import slide_held
             slide_held(self.view, P, st.list)                       # (an attached end slides along its curve, or comes off)

@@ -732,8 +732,8 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         self.turn = 0.0; self.a_last = self._screen_angle(event) if self.mode == 'ROTATE' else None
         self.level_h = defaultStep(v.P)
         self.follow = MeshFollow(v.root, self.st); self.M = None   # (4.0: the converted meshes inside follow the drag)
-        from .ops_draw import RootKeep
-        self.roots_keep = RootKeep(context, v.root, v.P, tg.anchors) if self.mode == 'TRANSLATE' else None   # (1.2.132: a root moved slides over the head)
+        from .hold import RootHold
+        self.roots_keep = RootHold(context, v.root, v.P, tg.anchors) if self.mode == 'TRANSLATE' else None   # (1.2.132, 1.2.154: a root moved slides over the scalp)
         from .snapping import Snapper
         self.snapper = Snapper.of(context, v, tg.anchors, self.follow.names) if self.mode == 'TRANSLATE' else None   # (1.2.150: Blender's snapping)
         set_drag(self.st.pos, self.st.quat, v.root)
@@ -823,7 +823,8 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             st.snap = None; drawmod.snap_curve = None
         if self.mode == 'TRANSLATE' and slid is None:
             if getattr(self, 'roots_keep', None) is not None:
-                self.roots_keep.apply(P)                            # (1.2.132: the roots back on the head)
+                from .hold import aim_of
+                self.roots_keep.apply(P, aim_of(v) if self.k is None else None)   # (1.2.154: the roots back on the scalp; the view handle: under their place on screen)
             slide_held(v, P, st.list)                               # (an attached end slides along its curve, or comes off)
         edit.gizmoMoved(P, st)
         cand = None
