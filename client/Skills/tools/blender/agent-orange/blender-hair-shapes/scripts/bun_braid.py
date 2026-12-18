@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Buns as shapes you edit (1.2.135), as hair_shapes.py's hs.bun_shape() and friends.
+"""Buns as shapes you edit (1.2.135) and live hanging braids (1.2.136), as hair_shapes.py's hs.bun_shape(),
+hs.braid_live() and friends.
 
 A bun is a mesh: a preset (Ball, Funnel, Donut, Chignon, Top knot) or any mesh of the person's. One Geometry Nodes
 modifier on it, "AO Bun Shape", reads it live and never changes the mesh itself:
@@ -13,7 +14,12 @@ modifier on it, "AO Bun Shape", reads it live and never changes the mesh itself:
     Swirl at the tips, then put back onto the shape: the edges the hair follows lean round the bun as they climb;
   - hs_hops on each vertex: how many edges it is from the root (the arrows root to tip are drawn from it).
 The hair (hair(), Convert Section) reads the section's collection, so it follows the shape as it is edited.
-hair()'s engine is unchanged: it traces any mesh whose root edges are creased."""
+hair()'s engine is unchanged: it traces any mesh whose root edges are creased.
+
+A live braid is the person's own curve with one Geometry Nodes modifier, "AO Braid Weave": braid()'s three strands
+(and tail locks) woven along it, smoothed and spaced as lock() does, so hair() grows from them as from braid()'s
+locks, and they follow the curve's points as they move. light_while_editing(): the hair's guides only while a shape
+is dragged."""
 import math
 
 import bpy
@@ -24,7 +30,7 @@ BUN_SHAPE = "AO Bun Shape"
 BUN_SHAPE_VERSION = 1
 ROOT_ATTR = "hs_root"   # edges the person marked as the root (Mark Root); none: the add-on finds the root
 HOPS_ATTR = "hs_hops"   # per vertex: edges from the root, written by the modifier
-KIND = "hs_kind"        # on a section's collection and its shape: "bun"
+KIND = "hs_kind"        # on a section's collection and its shape: "bun" or "braid"
 SINK = 0.0015           # a preset's opening sits this far into the scalp, so its roots start on it, not over it
 PRESETS = ("BALL", "FUNNEL", "DONUT", "CHIGNON", "TOPKNOT")
 SWIRL = math.radians(30.0)  # the default: a slight swirl (hair straight to one point on top reads as a pom-pom)
@@ -615,3 +621,443 @@ def _arrows(ob, me, most):
     mw = np.array(ob.matrix_world)
     pts = co @ mw[:3, :3].T + mw[:3, 3]
     return [(Vector(pts[a]), Vector(pts[b])) for a, b in up]
+
+
+# ---------------------------------------------------------------- live hanging braids (1.2.136)
+
+BRAID_WEAVE = "AO Braid Weave"
+BRAID_WEAVE_VERSION = 1
+TAIL_STEPS = 39   # braid()'s tail: _smooth(tail, 40), its first point the braid's end
+LOCK_INSIDE = 24  # slots for a tail lock's way down inside the braid (braid(): path[::res // 12], at most 24)
+LIGHT = "hs_light"  # on a hair object: the modifiers Light while editing hid, to show again
+
+
+def _frame_nodes(T, tan, p, head_ok, centre):
+    """braid()'s _frame(): (side, depth) at p for the tangent tan, up = from the head's middle out (else +Z)."""
+    up = T.switch("VECTOR", head_ok, (0.0, 0.0, 1.0), T.vec("NORMALIZE", T.vec("SUBTRACT", p, centre)))
+    raw = T.vec("CROSS_PRODUCT", tan, up)
+    flat = T.cmp("LESS_THAN", T.vec("LENGTH", raw), 1e-6)
+    side = T.vec("NORMALIZE", T.switch("VECTOR", flat, raw, T.vec("CROSS_PRODUCT", tan, (1.0, 0.0, 0.0))))
+    return side, T.vec("NORMALIZE", T.vec("CROSS_PRODUCT", side, tan))
+
+
+def _sample(T, curves, factor, index):
+    n = T.node("GeometryNodeSampleCurve", mode="FACTOR", use_all_curves=False)
+    T.into(n, "Curves", curves)
+    T.into(n, "Factor", factor)
+    T.into(n, "Curve Index", index)
+    return T.sock(n.outputs, "Position")
+
+
+def _clamp(T, x, lo, hi):
+    return T.math("MINIMUM", T.math("MAXIMUM", x, lo), hi)
+
+
+def _divmod(T, i, n):
+    q = T.math("FLOOR", T.math("DIVIDE", i, n))
+    return q, T.math("SUBTRACT", i, T.math("MULTIPLY", q, n))
+
+
+def _rand(T, lo, hi, ident, seed, extra):
+    n = T.node("FunctionNodeRandomValue", data_type="FLOAT")
+    T.into(n, "Min", lo)
+    T.into(n, "Max", hi)
+    T.into(n, "ID", ident)
+    T.into(n, "Seed", T.math("ADD", seed, extra))
+    return T.sock(n.outputs, "Value")
+
+
+def _lerp_vec(T, a, b, f):
+    return T.vec("ADD", a, T.vec("SCALE", T.vec("SUBTRACT", b, a), scale=f))
+
+
+def braid_weave_group():
+    """The AO Braid Weave node group: a curve in, braid()'s three woven strands (with their radius) and tail locks
+    out, for every spline of the curve, as a modifier on the person's own curve (braid_live()). The maths is
+    braid()'s: the weave sped up by 1/width (widths narrowing as t^0.85), the flat face looking out from the Head's
+    middle, ends eased at the tie and the elastic, the tail fanning and closing, each strand rooted on the Scalp
+    under the tie, the tail locks running down inside the braid from there. Points along the braid as braid() takes
+    them for the Braid along Curve button: one every 2 mm, at least 96. The random lengths and leans of the tail
+    (Tail Stagger, Tail Locks) are drawn by Blender's Random Value from Seed, not Python's random: their numbers
+    differ from braid()'s, their ranges are the same."""
+    ng = bpy.data.node_groups.get(BRAID_WEAVE)
+    if ng is not None and ng.get("hs_version", 0) >= BRAID_WEAVE_VERSION:
+        return ng
+    if ng is not None:
+        ng.name = f"{BRAID_WEAVE} (v{ng.get('hs_version', 0)})"
+    ng = bpy.data.node_groups.new(BRAID_WEAVE, "GeometryNodeTree")
+    ng["hs_version"] = BRAID_WEAVE_VERSION
+    ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    _socket(ng, "Width Top", "NodeSocketFloat", 0.014, 0.001, 1.0, "DISTANCE",
+            "The strands' swing where the braid starts: the braid is about 1.8 x this across")
+    _socket(ng, "Width End", "NodeSocketFloat", 0.010, 0.001, 1.0, "DISTANCE", "The same at its end (real braids narrow)")
+    _socket(ng, "Weave Cycles", "NodeSocketFloat", 0.0, 0.0, 200.0,
+            tip="Weave cycles along the braid (each shows three plaits a side); 0: one per 5 widths")
+    _socket(ng, "Strand Thickness", "NodeSocketFloat", 0.40, 0.05, 1.0, "FACTOR",
+            "Each strand's radius as a share of the width: 0.40 fat strands pressed into each other")
+    _socket(ng, "Depth", "NodeSocketFloat", 0.45, 0.0, 1.0, "FACTOR",
+            "How far the strands pass over and under each other, as a share of the width (0.22 reads as a rope)")
+    _socket(ng, "Tail", "NodeSocketFloat", 0.05, 0.0, 1.0, "DISTANCE",
+            "Loose hair past the elastic, carrying on the way the braid ends; 0: none (the braid ends at the curve's end)")
+    _socket(ng, "Tail Locks", "NodeSocketInt", 4, 0, 12, tip="Thin extra locks in the tail, each its own length and lean")
+    _socket(ng, "Tail Stagger", "NodeSocketFloat", 0.12, 0.0, 0.9, "FACTOR",
+            "Each strand's share of the tail ends at its own length, so the tip isn't one cut")
+    _socket(ng, "Tail Flare", "NodeSocketFloat", 1.6, 0.0, 5.0, tip="How wide the tail fans out past the elastic, in end widths")
+    _socket(ng, "Scalp", "NodeSocketObject", tip="The hair cap: each strand starts on it, under the tie, and the tail "
+            "locks run down inside the braid from there. Empty: the strands start at the curve's first point")
+    _socket(ng, "Head", "NodeSocketObject", tip="The head: the braid's flat face looks out from its middle. Empty: up (+Z)")
+    _socket(ng, "Seed", "NodeSocketInt", 0, 0, 100000, tip="Another draw of the tail's lengths and leans")
+    ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    T = _Tree(ng)
+    gin, gout = T.node("NodeGroupInput"), T.node("NodeGroupOutput")
+    G = lambda name: T.sock(gin.outputs, name)
+    index = T.out("GeometryNodeInputIndex")
+    sep = T.node("GeometryNodeSeparateComponents")
+    T.into(sep, "Geometry", G("Geometry"))
+    curve = T.sock(sep.outputs, "Curve")
+    w0, w1, sr, depth, tail = G("Width Top"), G("Width End"), G("Strand Thickness"), G("Depth"), G("Tail")
+    has_tail = T.cmp("GREATER_THAN", tail, 0.0)
+    two_pi = 2 * math.pi
+
+    # the head's middle (the braid's face looks out from it) and the scalp, in the curve's own space
+    hinfo = T.node("GeometryNodeObjectInfo", transform_space="RELATIVE")
+    T.into(hinfo, "Object", G("Head"))
+    box = T.node("GeometryNodeBoundBox")
+    T.into(box, "Geometry", T.sock(hinfo.outputs, "Geometry"))
+    centre = T.vec("SCALE", T.vec("ADD", T.sock(box.outputs, "Min"), T.sock(box.outputs, "Max")), scale=0.5)
+    hsize = T.node("GeometryNodeAttributeDomainSize", component="MESH")
+    T.into(hsize, "Geometry", T.sock(hinfo.outputs, "Geometry"))
+    head_ok = T.cmp("GREATER_THAN", T.sock(hsize.outputs, "Point Count"), 0, "INT")
+    sinfo = T.node("GeometryNodeObjectInfo", transform_space="RELATIVE")
+    T.into(sinfo, "Object", G("Scalp"))
+    scalp = T.sock(sinfo.outputs, "Geometry")
+    ssize = T.node("GeometryNodeAttributeDomainSize", component="MESH")
+    T.into(ssize, "Geometry", scalp)
+    lscalp_c = T.cmp("GREATER_THAN", T.sock(ssize.outputs, "Face Count"), 0, "INT")  # a single value: there is a scalp
+
+    # each spline: its length, its points along the braid (braid() for Braid along Curve: one per 2 mm, at least 96)
+    csize = T.node("GeometryNodeAttributeDomainSize", component="CURVE")
+    T.into(csize, "Geometry", curve)
+    splines = T.sock(csize.outputs, "Spline Count")
+    slen = T.node("GeometryNodeSplineLength")
+    res_of = lambda length: T.math("MAXIMUM", 96.0, T.math("FLOOR", T.math("DIVIDE", length, 0.002)))
+    rmax = T.sock(T.stat(curve, res_of(T.sock(slen.outputs, "Length")), "CURVE").outputs, "Max")
+
+    def per_spline(s):
+        n = T.node("GeometryNodeSampleIndex", data_type="FLOAT", domain="CURVE")
+        T.into(n, "Geometry", curve)
+        T.into(n, "Value", T.sock(slen.outputs, "Length"))
+        T.into(n, "Index", s)
+        length = n.outputs[0]
+        return length, res_of(length)
+
+    def path(t, s):
+        return _sample(T, curve, t, s)
+
+    # the tails: braid()'s tail points from the end, carrying on the way the braid ends and dropping, as a curve per
+    # spline, sampled by length as _smooth(tail, 40) spaces them
+    tail_pts = T.node("GeometryNodePoints")
+    T.into(tail_pts, "Count", T.math("MULTIPLY", splines, 64))
+    ts, tq = _divmod(T, index, 64)
+    tx = T.math("DIVIDE", tq, 63)
+    _tl, tres = per_spline(ts)
+    tend = path(1.0, ts)
+    tway = T.vec("NORMALIZE", T.vec("SUBTRACT", tend, path(T.math("DIVIDE", T.math("SUBTRACT", tres, 2), T.math(
+        "SUBTRACT", tres, 1)), ts)))
+    drop = T.node("ShaderNodeCombineXYZ")
+    T.put(T.math("MULTIPLY", T.math("MULTIPLY", tail, -0.15), T.math("MULTIPLY", tx, tx)), drop.inputs["Z"])
+    tpos = T.node("GeometryNodeSetPosition")
+    T.into(tpos, "Geometry", tail_pts.outputs[0])
+    T.into(tpos, "Position", T.vec("ADD", T.vec("ADD", tend, T.vec("SCALE", tway, scale=T.math("MULTIPLY", tail, tx))),
+                                   drop.outputs[0]))
+    tcurves = T.node("GeometryNodePointsToCurves")
+    T.into(tcurves, "Points", tpos.outputs[0])
+    T.into(tcurves, "Curve Group ID", ts)
+    T.into(tcurves, "Weight", tx)
+    tails = tcurves.outputs[0]
+
+    def tail_at(jt, s):
+        """the tail's point jt (0..39), its side and depth (braid()'s _frame on the tail)"""
+        p = _sample(T, tails, T.math("DIVIDE", jt, TAIL_STEPS), s)
+        before = _sample(T, tails, T.math("DIVIDE", T.math("MAXIMUM", T.math("SUBTRACT", jt, 1), 0), TAIL_STEPS), s)
+        after = _sample(T, tails, T.math("DIVIDE", T.math("MINIMUM", T.math("ADD", jt, 1), TAIL_STEPS), TAIL_STEPS), s)
+        side, dvec = _frame_nodes(T, T.vec("NORMALIZE", T.vec("SUBTRACT", after, before)), p, head_ok, centre)
+        return p, side, dvec
+
+    def start_of(s):
+        """(the path's first point, the strands' start on the scalp, whether there is a scalp)"""
+        p0 = path(0.0, s)
+        prox = T.node("GeometryNodeProximity", target_element="FACES")
+        T.into(prox, "Geometry", scalp)
+        T.into(prox, "Sample Position", p0)
+        return p0, T.sock(prox.outputs, "Position"), T.sock(prox.outputs, "Is Valid")
+
+    # ---- the three strands: per strand two root slots (on the scalp), the braid, the tail
+    per = T.math("ADD", rmax, 2 + TAIL_STEPS)
+    pts = T.node("GeometryNodePoints")
+    T.into(pts, "Count", T.math("MULTIPLY", T.math("MULTIPLY", splines, 3), per))
+    sid, j = _divmod(T, index, per)
+    s, k = _divmod(T, sid, 3)
+    length, res = per_spline(s)
+    last = T.math("SUBTRACT", res, 1)
+    jb = _clamp(T, T.math("SUBTRACT", j, 2), 0, last)
+    t = T.math("DIVIDE", jb, last)
+    c = path(t, s)
+    before = path(T.math("DIVIDE", T.math("MAXIMUM", T.math("SUBTRACT", jb, 1), 0), last), s)
+    after = path(T.math("DIVIDE", T.math("MINIMUM", T.math("ADD", jb, 1), last), last), s)
+    side, dvec = _frame_nodes(T, T.vec("NORMALIZE", T.vec("SUBTRACT", after, before)), c, head_ok, centre)
+    w = T.math("ADD", w0, T.math("MULTIPLY", T.math("SUBTRACT", w1, w0), T.math("POWER", t, 0.85)))
+    is_root = T.cmp("LESS_THAN", j, 1.5)
+    is_tail = T.cmp("GREATER_THAN", j, T.math("ADD", rmax, 1.5))
+    is_body = T.logic("AND", T.logic("NOT", is_root), T.cmp("LESS_THAN", T.math("SUBTRACT", j, 2), T.math("SUBTRACT", res, 0.5)))
+    is_body = T.logic("AND", is_body, T.logic("NOT", is_tail))
+    inv = T.switch("FLOAT", is_body, 0.0, T.math("DIVIDE", 1.0, w))
+    acc = T.node("GeometryNodeAccumulateField", data_type="FLOAT", domain="POINT")
+    T.into(acc, "Value", inv)
+    T.into(acc, "Group ID", sid)
+    inv0, inv1 = T.math("DIVIDE", 1.0, w0), T.math("DIVIDE", 1.0, w1)
+    cum = T.math("ADD", T.sock(acc.outputs, "Trailing"), T.math("MULTIPLY", T.math("SUBTRACT", inv, inv0), 0.5))
+    cum_all = T.math("SUBTRACT", T.sock(acc.outputs, "Total"), T.math("MULTIPLY", T.math("ADD", inv0, inv1), 0.5))
+    auto = T.math("MAXIMUM", 2.0, T.math("DIVIDE", length, T.math("MULTIPLY", T.math("ADD", w0, w1), 2.5)))
+    turns = T.switch("FLOAT", T.cmp("GREATER_THAN", G("Weave Cycles"), 0.0), auto, G("Weave Cycles"))
+    th = T.math("ADD", T.math("MULTIPLY", T.math("DIVIDE", T.math("MULTIPLY", turns, cum), cum_all), two_pi),
+                T.math("MULTIPLY", k, two_pi / 3))
+    ease = T.math("MINIMUM", 1.0, T.math("DIVIDE", t, 0.04))
+    ease = T.math("MINIMUM", ease, T.switch("FLOAT", has_tail, 1.0, T.math("DIVIDE", T.math("SUBTRACT", 1.0, t), 0.05)))
+    off = T.vec("ADD", T.vec("SCALE", side, scale=T.math("MULTIPLY", T.math("MULTIPLY", w, 0.5), T.math("SINE", th))),
+                T.vec("SCALE", dvec, scale=T.math("MULTIPLY", T.math("MULTIPLY", w, depth),
+                                                  T.math("SINE", T.math("MULTIPLY", th, 2.0)))))
+    body_pos = T.vec("ADD", c, T.vec("SCALE", off, scale=ease))
+    body_rad = T.math("MULTIPLY", T.math("MULTIPLY", sr, w), T.math("MULTIPLY_ADD", ease, 0.25, 0.75))
+    # the root slots: from the scalp, under the gathered hair, to the tie (side and width at the path's start)
+    p0, start, scalp_ok = start_of(s)
+    away = T.vec("NORMALIZE", T.vec("SUBTRACT", start, p0))
+    root0 = T.vec("ADD", T.vec("SUBTRACT", start, T.vec("SCALE", away, scale=0.0015)),
+                  T.vec("SCALE", side, scale=T.math("MULTIPLY", T.math("MULTIPLY", w0, 0.25), T.math("SUBTRACT", k, 1))))
+    root1 = T.vec("SCALE", T.vec("ADD", start, p0), scale=0.5)
+    r0 = T.math("MULTIPLY", T.math("MULTIPLY", sr, w0), 0.75)
+    first = T.cmp("LESS_THAN", j, 0.5)
+    root_pos = T.switch("VECTOR", first, root1, root0)
+    root_rad = T.switch("FLOAT", first, r0, T.math("MULTIPLY", r0, 0.8))
+    # the tail slots: each strand fans out and closes to a point, its share ending at its own length
+    jt = T.math("SUBTRACT", j, T.math("ADD", rmax, 1))
+    u = T.math("DIVIDE", jt, TAIL_STEPS)
+    stop = T.math("SUBTRACT", 1.0, T.math("MULTIPLY", T.math("MULTIPLY", G("Tail Stagger"), k),
+                                          _rand(T, 0.8, 1.0, sid, G("Seed"), 0)))
+    v = T.math("DIVIDE", u, stop)
+    tp, tside, tdvec = tail_at(jt, s)
+    a = T.math("ADD", T.math("MULTIPLY", k, two_pi / 3), 0.6)
+    spread = T.math("MULTIPLY", T.math("MULTIPLY", T.math("MULTIPLY", w1, 0.5), G("Tail Flare")),
+                    T.math("SINE", T.math("MULTIPLY", T.math("MINIMUM", 1.0, T.math("MULTIPLY", v, 2.2)), math.pi / 2)))
+    spread = T.math("MULTIPLY", spread, T.math("SUBTRACT", 1.0, T.math("MULTIPLY", T.math("MULTIPLY", v, v), 0.7)))
+    fan = T.vec("ADD", T.vec("SCALE", tside, scale=T.math("COSINE", a)), T.vec("SCALE", tdvec, scale=T.math("SINE", a)))
+    tail_pos = T.vec("ADD", tp, T.vec("SCALE", fan, scale=T.math("MULTIPLY", spread, 0.6)))
+    sr1 = T.math("MULTIPLY", sr, w1)
+    swell = T.math("SINE", T.math("MULTIPLY", T.math("MINIMUM", T.math("MULTIPLY", v, 2.4), 1.0), math.pi / 2))
+    tail_rad = T.math("ADD", T.math("MULTIPLY", T.math("ADD", T.math("MULTIPLY", sr1, 0.75), T.math("MULTIPLY", T.math(
+        "MULTIPLY", sr1, 0.9), swell)), T.math("POWER", T.math("MAXIMUM", T.math("SUBTRACT", 1.0, v), 0.0), 0.8)), 0.0006)
+    pos = T.switch("VECTOR", is_root, T.switch("VECTOR", is_tail, body_pos, tail_pos), root_pos)
+    rad = T.switch("FLOAT", is_root, T.switch("FLOAT", is_tail, body_rad, tail_rad), root_rad)
+    keep = T.logic("OR", is_body, T.logic("AND", is_root, scalp_ok))
+    keep = T.logic("OR", keep, T.logic("AND", T.logic("AND", is_tail, has_tail), T.cmp("LESS_EQUAL", u, T.math(
+        "ADD", stop, 1e-6))))
+    strands = _to_curves(T, pts.outputs[0], pos, rad, keep, sid, j, count=_own_count)
+
+    # ---- the tail locks: from the scalp down inside the braid (with a scalp), out through the elastic
+    locks_n = G("Tail Locks")
+    slots = 1 + LOCK_INSIDE + 1 + 10
+    lpts = T.node("GeometryNodePoints")
+    lcount = T.math("MULTIPLY", T.math("MULTIPLY", splines, locks_n), slots)
+    T.into(lpts, "Count", T.switch("FLOAT", has_tail, 0.0, lcount))
+    lid, q = _divmod(T, index, slots)
+    ls, m = _divmod(T, lid, T.math("MAXIMUM", locks_n, 1))
+    llen, lres = per_spline(ls)
+    llast = T.math("SUBTRACT", lres, 1)
+    seed = G("Seed")
+    reach = _rand(T, 0.5, 1.05, lid, seed, 1)
+    angle = T.math("DIVIDE", T.math("MULTIPLY", T.math("ADD", m, _rand(T, -0.3, 0.3, lid, seed, 2)), two_pi),
+                   T.math("MAXIMUM", locks_n, 1))
+    lean = T.math("MULTIPLY", w1, _rand(T, 0.3, 0.9, lid, seed, 3))
+    tip_r = (T.math("MULTIPLY", w1, 0.17), T.math("MULTIPLY", T.math("MULTIPLY", w1, 0.3), _rand(T, 0.7, 1.1, lid, seed, 4)),
+             0.0005)
+    lp0, lstart, lscalp = start_of(ls)
+    step = T.math("MAXIMUM", 1.0, T.math("FLOOR", T.math("DIVIDE", lres, 12)))
+    in_pos = T.math("MULTIPLY", step, T.math("SUBTRACT", q, 1))  # path[::step]
+    inside_pos = T.switch("VECTOR", T.cmp("LESS_THAN", q, 0.5),
+                          T.switch("VECTOR", T.cmp("GREATER_THAN", q, LOCK_INSIDE + 0.5),
+                                   path(T.math("DIVIDE", _clamp(T, in_pos, 0, llast), llast), ls), path(1.0, ls)),
+                          T.vec("SUBTRACT", lstart, T.vec("SCALE", T.vec("NORMALIZE", T.vec("SUBTRACT", lstart, lp0)),
+                                                          scale=0.0015)))
+    in_keep = T.logic("AND", lscalp, T.logic("OR", T.cmp("LESS_THAN", q, 0.5), T.logic(
+        "OR", T.cmp("GREATER_THAN", q, LOCK_INSIDE + 0.5), T.cmp("LESS_THAN", in_pos, T.math("SUBTRACT", lres, 0.5)))))
+    q2 = T.math("SUBTRACT", q, LOCK_INSIDE + 2)  # the tail part: braid()'s range(0, 40, 4)
+    ljt = T.math("MULTIPLY", q2, 4)
+    lu = T.math("DIVIDE", ljt, TAIL_STEPS)
+    kept = T.math("MINIMUM", 10.0, T.math("ADD", T.math("FLOOR", T.math("DIVIDE", T.math("MULTIPLY", reach, TAIL_STEPS),
+                                                                                4)), 1))
+    ltp, lside, ldvec = tail_at(ljt, ls)
+    lfan = T.vec("ADD", T.vec("SCALE", lside, scale=T.math("COSINE", angle)), T.vec("SCALE", ldvec, scale=T.math("SINE", angle)))
+    out_pos = T.vec("ADD", ltp, T.vec("SCALE", lfan, scale=T.math("MULTIPLY", lean, T.math(
+        "SINE", T.math("MULTIPLY", T.math("MINIMUM", 1.0, T.math("MULTIPLY", lu, 1.5)), math.pi / 2)))))
+    x = T.math("MULTIPLY", T.math("DIVIDE", q2, T.math("MAXIMUM", T.math("SUBTRACT", kept, 1), 1)), 2.0)  # _radii()
+    out_rad = T.switch("FLOAT", T.cmp("LESS_THAN", x, 1.0),
+                       T.math("ADD", tip_r[1], T.math("MULTIPLY", T.math("SUBTRACT", tip_r[2], tip_r[1]), T.math("SUBTRACT", x, 1))),
+                       T.math("ADD", tip_r[0], T.math("MULTIPLY", T.math("SUBTRACT", tip_r[1], tip_r[0]), x)))
+    is_out = T.cmp("GREATER_THAN", q, LOCK_INSIDE + 1.5)
+    out_keep = T.logic("AND", T.logic("AND", is_out, T.cmp("LESS_EQUAL", lu, T.math("ADD", reach, 1e-6))),
+                       T.logic("NOT", T.logic("AND", lscalp, T.cmp("LESS_THAN", q2, 0.5))))
+    lkeep = T.logic("AND", T.cmp("GREATER_THAN", kept, 1.5),
+                    T.switch("BOOLEAN", is_out, in_keep, out_keep))
+    # lock(): from the scalp, as many points as it was given and 8 more; without, 24
+    lcount = lambda T: T.switch("INT", lscalp_c, 24, _own_count(T, 9))
+    locks = _to_curves(T, lpts.outputs[0], T.switch("VECTOR", is_out, inside_pos, out_pos),
+                       T.switch("FLOAT", is_out, 0.0008, out_rad), lkeep, lid, q, count=lcount, by_index=False)
+    join = T.node("GeometryNodeJoinGeometry")
+    T.put(locks, join.inputs[0])
+    T.put(strands, join.inputs[0])
+    T.put(join.outputs[0], gout.inputs[0])
+    return ng
+
+
+def _to_curves(T, points, pos, rad, keep, group, order, count=None, by_index=True):
+    """points placed and sized, the ones not kept left out, then one curve per group, in order. count (a field on
+    the curves, the curve's own point count as Points of Curve's Total): then smoothed through its points and spaced
+    evenly by length to that many, as lock() does with every strand braid() makes. by_index: each point keeps the
+    radius of the point with its number (lock() with as many points as it was given), else the radius where it
+    lands."""
+    setp = T.node("GeometryNodeSetPosition")
+    T.into(setp, "Geometry", points)
+    T.into(setp, "Position", pos)
+    capt = T.node("GeometryNodeCaptureAttribute", domain="POINT")
+    for kind, name in (("FLOAT", "Radius"), ("BOOLEAN", "Keep"), ("FLOAT", "Group"), ("FLOAT", "Order")):
+        capt.capture_items.new(kind, name)
+    T.into(capt, "Geometry", setp.outputs[0])
+    for name, value in (("Radius", rad), ("Keep", keep), ("Group", group), ("Order", order)):
+        T.into(capt, name, value)
+    drop = T.node("GeometryNodeDeleteGeometry", domain="POINT", mode="ALL")
+    T.into(drop, "Geometry", capt.outputs[0])
+    T.into(drop, "Selection", T.logic("NOT", T.sock(capt.outputs, "Keep")))
+    radius = T.store(drop.outputs[0], "radius", T.sock(capt.outputs, "Radius"))
+    curves = T.node("GeometryNodePointsToCurves")
+    T.into(curves, "Points", radius)
+    T.into(curves, "Curve Group ID", T.sock(capt.outputs, "Group"))
+    T.into(curves, "Weight", T.sock(capt.outputs, "Order"))
+    if count is None:
+        return curves.outputs[0]
+    kind = T.node("GeometryNodeCurveSplineType", spline_type="CATMULL_ROM")
+    T.into(kind, "Curve", curves.outputs[0])
+    res = T.node("GeometryNodeSetSplineResolution")
+    T.into(res, "Curve", kind.outputs[0])
+    T.into(res, "Resolution", 16)
+    even = T.node("GeometryNodeResampleCurve")
+    T.into(even, "Curve", res.outputs[0])
+    T.into(even, "Mode", "Count")
+    T.into(even, "Count", count(T))
+    poly = T.node("GeometryNodeCurveSplineType", spline_type="POLY")
+    T.into(poly, "Curve", even.outputs[0])
+    if not by_index:
+        return poly.outputs[0]
+    # lock() keeps each point's radius by its number, not where it lands along the strand: the same counts, the same
+    # order, so the point with the same index
+    keep_r = T.node("GeometryNodeSampleIndex", data_type="FLOAT", domain="POINT")
+    T.into(keep_r, "Geometry", curves.outputs[0])
+    T.into(keep_r, "Value", T.attr("radius"))
+    T.into(keep_r, "Index", T.out("GeometryNodeInputIndex"))
+    return T.store(poly.outputs[0], "radius", keep_r.outputs[0])
+
+
+def _own_count(T, extra=0):
+    """(on the curves) each curve's point count, plus extra"""
+    total = T.sock(T.node("GeometryNodePointsOfCurve").outputs, "Total")
+    return total if not extra else T.math("ADD", total, extra)
+
+
+def weave_modifier(ob):
+    """The AO Braid Weave modifier of a live braid's curve, else None."""
+    if ob is None or ob.type != "CURVE":
+        return None
+    return next((m for m in ob.modifiers if m.type == "NODES" and m.node_group is not None
+                 and m.node_group.name.startswith(BRAID_WEAVE)), None)
+
+
+def braid_live(name, curve, width=(0.014, 0.010), weave=0.0, strand_radius=0.40, depth=0.45, tail=0.05, tail_locks=4,
+               tail_stagger=0.12, tail_flare=1.6, scalp=None, head=None, collection=None, seed=0, tubes=True):
+    """A hanging braid that stays live: the AO Braid Weave modifier on the person's own curve (braid() along it, from
+    its first point at the tie to its last at the elastic, then the tail). The curve stays visible, moves into its
+    own section (collection, default `name`, made under the project's collection), and the hair (hair(), the
+    section's) grows from the woven strands: drag a point and the braid weaves again along it, with no script
+    running. The settings are the modifier's inputs (setting(weave_modifier(curve), "Tail", 0.08)). width: one
+    number or (top, end); weave: cycles, 0 one per 5 widths; scalp: the hair cap (roots on it); head: the braid's
+    face looks out from its middle. tubes: show the strands as tubes (preview(): the hair ignores them).
+    Returns the curve."""
+    if curve.type != "CURVE":
+        raise ValueError(f"{curve.name} is not a curve")
+    coll = bpy.data.collections.get(collection or name)
+    if coll is None:
+        coll = bpy.data.collections.new(collection or name)
+        _sections_parent().children.link(coll)
+    coll[KIND] = "braid"
+    for c in list(curve.users_collection):
+        c.objects.unlink(curve)
+    coll.objects.link(curve)
+    curve[KIND] = "braid"
+    w0, w1 = (width, width) if isinstance(width, (int, float)) else (float(width[0]), float(width[-1]))
+    md = weave_modifier(curve) or curve.modifiers.new("Braid Weave", "NODES")
+    md.node_group = braid_weave_group()
+    md.show_in_editmode = True
+    md.show_on_cage = False
+    for k, v in (("Width Top", w0), ("Width End", w1), ("Weave Cycles", float(weave)), ("Strand Thickness", strand_radius),
+                 ("Depth", depth), ("Tail", tail), ("Tail Locks", int(tail_locks)), ("Tail Stagger", tail_stagger),
+                 ("Tail Flare", tail_flare), ("Seed", int(seed))):
+        setting(md, k, v)
+    if scalp is not None:
+        setting(md, "Scalp", scalp)
+    if head is not None:
+        setting(md, "Head", head)
+    while curve.modifiers[0] != md:  # first: the tubes (preview) go after it
+        bpy.context.view_layer.objects.active = curve
+        with bpy.context.temp_override(object=curve):
+            bpy.ops.object.modifier_move_up(modifier=md.name)
+    if tubes:
+        _hs().preview(coll.name, on=True)
+    return curve
+
+
+def braid_length(curve, depsgraph=None):
+    """The longest woven strand of a live braid (hair()'s points along each: one per 2.5 mm)."""
+    dg = depsgraph or bpy.context.evaluated_depsgraph_get()
+    ev = curve.evaluated_get(dg)
+    geo = ev.evaluated_geometry()  # held: the curves below are its
+    cv = geo.curves
+    if cv is None or not len(cv.points):
+        return 0.0
+    pos = np.empty(3 * len(cv.points))
+    cv.attributes["position"].data.foreach_get("vector", pos)
+    pos = pos.reshape(-1, 3)
+    total = 0.0
+    for c in cv.curves:
+        p = pos[c.first_point_index:c.first_point_index + c.points_length]
+        total = max(total, float(np.linalg.norm(np.diff(p, axis=0), axis=1).sum()))
+    return total
+
+
+def light_while_editing(hair_objects, light):
+    """Light while editing: hair shows its guides only (every modifier after Shapes to Hair hidden in the viewport),
+    or again as it was. Only the modifiers that were showing are hidden, and only those come back (kept on the hair
+    object as hs_light). Returns the hair objects changed."""
+    changed = []
+    for ob in hair_objects:
+        if light and LIGHT not in ob:
+            hid = [m.name for m in ob.modifiers[1:] if m.show_viewport]
+            if hid:
+                for name in hid:
+                    ob.modifiers[name].show_viewport = False
+                ob[LIGHT] = hid
+                changed.append(ob)
+        elif not light and LIGHT in ob:
+            for name in ob[LIGHT]:
+                if name in ob.modifiers:
+                    ob.modifiers[name].show_viewport = True
+            del ob[LIGHT]
+            changed.append(ob)
+    return changed

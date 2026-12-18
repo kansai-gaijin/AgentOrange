@@ -8,6 +8,8 @@ Blockout (all in one collection, HairShapes by default):
   bun_shape(name, preset or mesh, base, axis, scalp=...)  a bun as a shape you model: a preset mesh (Ball, Funnel,
                                      Donut, Chignon, Top knot) or your own, its root found live (the open edge nearest
                                      the scalp; Flip, mark_root, an Opening for a closed mesh, Swirl); hair() grows over it
+  braid_live(name, curve, width, ...)  braid() kept live on your own curve (the AO Braid Weave modifier): move its
+                                     points and the braid, its tail and its hair follow
   scalp_ring / scalp_spiral(cap, centre, ...)   paths round a centre over the scalp, for crown braids
   on_surface(points, surface, lift)  pulls points onto a surface (a scalp) and lifts them off it
   tie(name, center, axis, radius)    an elastic: a small torus
@@ -92,6 +94,7 @@ try:  # inside the add-on (a package)
     from . import shape_tools as shapes  # noqa: F401  (hs.shapes: the Hair Shapes tools from code)
     from . import bun_braid  # noqa: F401  (hs.bun_braid: buns as shapes, live braids)
     from .bun_braid import BUN_SHAPE, bun_shape, bun_shape_group, mark_root, preset_mesh  # noqa: F401
+    from .bun_braid import BRAID_WEAVE, braid_live, braid_weave_group, weave_modifier  # noqa: F401
 except ImportError:  # imported or run as a plain script
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from hair_match import compare, measure, ref_camera, sections  # noqa: E402,F401
@@ -99,6 +102,7 @@ except ImportError:  # imported or run as a plain script
     import shape_tools as shapes  # noqa: E402,F401
     import bun_braid  # noqa: E402,F401
     from bun_braid import BUN_SHAPE, bun_shape, bun_shape_group, mark_root, preset_mesh  # noqa: E402,F401
+    from bun_braid import BRAID_WEAVE, braid_live, braid_weave_group, weave_modifier  # noqa: E402,F401
 
 SHAPES = "HairShapes"
 CORE = "AO Shapes to Hair"

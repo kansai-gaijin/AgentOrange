@@ -1700,7 +1700,8 @@ Build all of this in one collection, `HairShapes`.
       stretch into a rope; at 2.4 they're small and busy.
     - The braid is then 1.8 × width across, and its plaits stand 0.85 × width off the path each side.
   - In the panel: **Braid along Curve** (Braids and Buns box) braids the active curve, from its first point to its
-    last, with a tail, as a new section with live strands.
+    last, with a tail, as a new section with live strands. **Live Braid along Curve** makes the same braid but keeps
+    it on the curve, so it follows when the curve's points move (Live hanging braids, below).
   - Its strands: about 28 guides round each fat strand with 90 children each, clump 0.5, spread 1.2 mm.
     16 guides with clump 0.6 came out stringy, like yarn. Clump 0.3 with a 2 mm spread blurred the
     creases between the plaits. 45 children left each plait's rim see-through in Cycles (the backdrop
@@ -1817,6 +1818,41 @@ Build all of this in one collection, `HairShapes`.
     sphere (Shift+A) placed at the back of the head.
   - Not in this version: the gather point and the collar down onto the cap, Rope and Braid coverings on any shape,
     and Grow Hair as one button for every section.
+- **Live hanging braids** (1.2.136): a braid that stays on your own curve. `hs.braid` and **Braid along Curve** stay
+  as they were, with the same output.
+  - By hand: draw a curve from the tie (or the scalp) down to where the elastic goes (Shift+A > Curve, or the Draw
+    tool onto the head), keep it active, then Sections and Hair > Braids and Buns > **Live Braid along Curve**. Its
+    redo panel has Braid along Curve's settings (widths, guides, children, clump, frizz, weave, tail, tail locks).
+  - The curve moves into a new section (`Braid`, `Braid.001`, ... under the project's collection) and stays visible:
+    it shows the woven strands, and the hair grows from them. Tab into Edit Mode and move its points: the braid, its
+    tail and its hair follow. Moving, turning or scaling the whole curve works too.
+  - The **Braid** panel (Sections and Hair, shown while the curve is the active object) holds its settings: Width
+    Top, Width End, Weave Cycles (0: one per 5 widths), Strand Thickness, Depth, Tail, Tail Locks, Tail Stagger,
+    Tail Flare, Seed, Scalp (the hair cap: the strands start on it and the tail locks run down inside the braid) and
+    Head (the braid's flat face looks out from its middle). They are the inputs of one Geometry Nodes modifier on the
+    curve, **AO Braid Weave**, kept in the file; Blender's modifier panel shows them too.
+  - **Light while editing** (on by default, in the Braid and Bun Shape panels): while a live braid or a bun shape,
+    or one of its points, is being dragged (G, R, S, or a tool's drag), its hair shows its guides only, and all of it
+    again when the drag ends. Modifiers you hid yourself stay hidden.
+  - The strands are braid()'s along the same path (within 0.02 mm, the same radii). The tail locks' random lengths
+    and leans are drawn by Blender from Seed, so they differ from braid()'s, within the same ranges.
+  - From Python: `hs.braid_live("Braid", curve_ob, width=(0.014, 0.010), tail=0.05, tail_locks=4, scalp=cap,
+    head=head)`, then `hs.hair("Hair Braid", "Braid", ...)` or Convert Section. Change a setting with
+    `hs.bun_braid.setting(hs.weave_modifier(curve_ob), "Tail", 0.08)`.
+  - Tested in background Blender (`tests/braid.py`): the strands against braid()'s (with and without a cap), the
+    button (its section, modifier and hair), the hair following a moved point in Object Mode and in Edit Mode (G),
+    a save and reload (settings kept, still live), and Light while editing hiding and showing back just the
+    modifiers it hid.
+  - Cost of one change of the curve (background Blender, 4-core laptop CPU, the button's defaults: 28 guides a strand,
+    90 children, Viewport 0.1): the AO Braid Weave modifier alone about 3 ms; the hair's guides only (Light while
+    editing) about 23 ms; the whole hair about 1.5 s. A slow machine wants Light while editing on, or a lower
+    Viewport share.
+  - Not yet tried by hand in a window: dragging with the hair showing, and Light while editing itself (it watches
+    for a drag ten times a second, so the first moment of a drag may still pay for the whole hair once). To check:
+    draw a curve down the back of the head, Live Braid along Curve, Tab, select the last point, G and drag: the
+    hair should drop to its guides while dragging and come back after; change Tail in the Braid panel; save, reopen,
+    drag again.
+  - Not in this version: Rope and Braid coverings on any shape, Make Editable, cornrows, French and Dutch braids.
 - `hs.scalp_ring(cap, centre, radius, lift, start, sweep)` and `hs.scalp_spiral(cap, centre, r0, r1,
   turns, lift)`: paths over the scalp round a centre, with distances measured along the scalp. Use
   them for a braid that wraps a crown, a bun's base or a halo.

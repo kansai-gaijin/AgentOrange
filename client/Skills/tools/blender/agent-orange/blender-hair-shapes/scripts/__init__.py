@@ -12,7 +12,8 @@ the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand. It
              strands on every converted group
   Braids and Buns  a three-strand braid along a drawn curve, or a braided bun where the 3D cursor is, each a
              section with live strands; Add Bun: a bun as a shape to model (a preset or your mesh), its hair by
-             Grow Hair in its Bun Shape panel
+             Grow Hair in its Bun Shape panel; Live Braid: a braid that stays on your curve (its Braid panel),
+             Light while editing: guides only while you drag
   Shapes     tubes on or off, stack the sections (the collection's children, the first nearest the scalp)
   Convert    a lock section picked from its menu to live hair, with its settings in the redo panel;
              Cards to Hair: imported hair cards, a section and hair each (a re-import keeps the hair)
@@ -973,12 +974,13 @@ def _section_collection(context, name):
     return coll
 
 
-def _braid_hair(context, coll, obs, op):
-    """Live strands on a braid's strand locks with the operator's _BraidProps: points enough for their length, roots
-    on the cap; noise twice the frizz. Layers: the strands wander a third as far as their clumps, in waves 3 cm long
-    (a bun's loops)."""
-    length = max(sum((q.co - p.co).length for p, q in zip(sp.points, sp.points[1:]))
-                 for o in obs for sp in o.data.splines)
+def _braid_hair(context, coll, obs, op, length=None):
+    """Live strands on a braid's strand locks with the operator's _BraidProps: points enough for their length (the
+    longest strand's, or `length`), roots on the cap; noise twice the frizz. Layers: the strands wander a third as far
+    as their clumps, in waves 3 cm long (a bun's loops)."""
+    if length is None:
+        length = max(sum((q.co - p.co).length for p, q in zip(sp.points, sp.points[1:]))
+                     for o in obs for sp in o.data.splines)
     layers = clumps = None
     if op.children_by == "LAYERS":
         layers = {"wander1": op.wander, "wander2": op.wander / 3, "wave": 0.03}
@@ -1654,13 +1656,7 @@ class HS_PT_bun(bpy.types.Panel):
         row.operator("hair_shapes.bun_mark_root", icon="EDGESEL")
         row.operator("hair_shapes.bun_clear_root", text="", icon="X")
         lay.prop(context.scene, "hs_bun_arrows")
-        coll = _section_of(ob)
-        if coll is not None:
-            hair = hs.grown_from(coll)
-            if hair:
-                lay.label(text=f"{', '.join(o.name for o in hair)}: follows the shape", icon="OUTLINER_OB_CURVES")
-            else:
-                lay.operator("hair_shapes.convert", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
+        _hair_rows(context, lay, ob)
 
 
 # the arrows root to tip on the active bun shape, drawn while it is selected (as the Hair Shapes tool's on curves)
@@ -1777,6 +1773,115 @@ class HS_OT_braid(_BraidProps, bpy.types.Operator):
         context.view_layer.objects.active = ob
         self.report({"INFO"}, f"{ob.name}: {len(obs)} braided strands along {src.name}")
         return {"FINISHED"}
+
+
+class HS_OT_braid_live(_BraidProps, bpy.types.Operator):
+    """A three-strand braid that stays live on the active curve: from its first point (at the tie or the scalp) to its
+    last (the elastic), with a loose tail. The curve moves into a new section and keeps its points: move them (Edit
+    Mode) and the braid, its tail and its hair follow. Its settings: the Braid panel"""
+    bl_idname = "hair_shapes.braid_live"
+    bl_label = "Live Braid along Curve"
+    bl_options = {"REGISTER", "UNDO"}
+    weave: FloatProperty(name="Weave cycles", default=0.0, min=0.0, max=60.0,
+                         description="Weave cycles along the braid (each shows three plaits a side); 0: one per 5 widths")
+    tail: FloatProperty(name="Tail", default=0.05, min=0.0, unit="LENGTH", precision=3,
+                        description="Loose hair past the elastic, carrying on the way the braid ends")
+    tail_locks: IntProperty(name="Tail locks", default=4, min=0, max=12)
+
+    @classmethod
+    def poll(cls, context):
+        ob = context.active_object
+        if ob is None or ob.type != "CURVE" or not len(ob.data.splines):
+            return False
+        if hs.bun_braid.weave_modifier(ob) is not None:
+            cls.poll_message_set("This curve is a live braid already: its settings are in the Braid panel")
+            return False
+        return True
+
+    def execute(self, context):
+        src = context.active_object
+        if len(_curve_points(src)) < 2:
+            self.report({"ERROR"}, "The curve needs two points or more")
+            return {"CANCELLED"}
+        if context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        sc = context.scene
+        coll = _section_collection(context, "Braid")
+        hs.braid_live(coll.name, src, width=(self.width_top, self.width_end), weave=self.weave, tail=self.tail,
+                      tail_locks=self.tail_locks, scalp=sc.hs_cap, head=sc.hs_surface, collection=coll.name, tubes=False)
+        ob = _braid_hair(context, coll, [], self, length=hs.bun_braid.braid_length(src))
+        context.view_layer.objects.active = src
+        src.select_set(True)
+        self.report({"INFO"}, f"{ob.name}: a live braid along {src.name} (move its points; settings in the Braid panel)")
+        return {"FINISHED"}
+
+
+class HS_PT_braid(bpy.types.Panel):
+    """The selected live braid's settings (its AO Braid Weave modifier's inputs, kept in the file) and its hair."""
+    bl_label = "Braid"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Hair"
+    bl_parent_id = "HS_PT_panel"
+
+    @classmethod
+    def poll(cls, context):
+        return hs.bun_braid.weave_modifier(context.active_object) is not None
+
+    def draw(self, context):
+        lay, ob = self.layout, context.active_object
+        md = hs.bun_braid.weave_modifier(ob)
+        lay.label(text=f"{ob.name}: move its points (Edit Mode)", icon="CURVE_DATA")
+        col = lay.column(align=True)
+        for name in ("Width Top", "Width End", "Weave Cycles", "Strand Thickness", "Depth", None, "Tail", "Tail Locks",
+                     "Tail Stagger", "Tail Flare", "Seed", None, "Scalp", "Head"):
+            if name is None:
+                col.separator()
+                continue
+            h = hs.bun_braid._held(md, name)
+            if h is not None:
+                col.prop(h, "value", text=name)
+        _hair_rows(context, lay, ob)
+
+
+def _hair_rows(context, lay, ob):
+    """A shape's hair (or Grow Hair) and Light while editing, under a bun shape's or a live braid's settings."""
+    coll = _section_of(ob)
+    if coll is not None:
+        hair = hs.grown_from(coll)
+        if hair:
+            lay.label(text=f"{', '.join(o.name for o in hair)}: follows the shape", icon="OUTLINER_OB_CURVES")
+        else:
+            lay.operator("hair_shapes.convert", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
+    lay.prop(context.scene, "hs_light_edit")
+
+
+def _dragging(context):
+    """Something is being moved, rotated or scaled (G, R, S, a tool's drag) in any window."""
+    return any(op.bl_idname.startswith("TRANSFORM_OT_") for w in context.window_manager.windows
+               for op in w.modal_operators)
+
+
+def _light_update(context, dragging):
+    """Light while editing: while a bun shape or a live braid is dragged, the hair grown from its section shows its
+    guides only; any other hair the add-on lit shows as it was again. Returns the hair objects changed."""
+    bb = hs.bun_braid
+    want = []
+    ob = context.view_layer.objects.active
+    if dragging and context.scene.hs_light_edit and ob is not None and \
+            (bb.weave_modifier(ob) is not None or bb.bun_modifier(ob) is not None):
+        coll = _section_of(ob)
+        want = hs.grown_from(coll) if coll is not None else []
+    back = [o for o in bpy.data.objects if bb.LIGHT in o and o not in want]
+    return bb.light_while_editing(back, False) + bb.light_while_editing(want, True)
+
+
+def _light_tick():
+    try:
+        _light_update(bpy.context, _dragging(bpy.context))
+    except (AttributeError, ReferenceError, RuntimeError):  # no window or scene (loading a file)
+        pass
+    return 0.1
 
 
 def _mat_node(mat, name):
@@ -2211,10 +2316,12 @@ class HS_PT_panel(bpy.types.Panel):
         box = lay.box()
         box.label(text="Braids and Buns")
         box.operator_menu_enum("hair_shapes.add_bun", "shape", text="Add Bun", icon="MESH_UVSPHERE")
+        box.operator("hair_shapes.braid_live", text="Live Braid along Curve", icon="CURVE_DATA")
         row = box.row(align=True)
         row.operator("hair_shapes.braid", icon="CURVE_DATA")
         row.operator("hair_shapes.bun", text="Braided Bun", icon="MESH_UVSPHERE")
         box.label(text="Add Bun: a shape to model, then Grow Hair", icon="INFO")
+        box.label(text="Live Braid: the braid stays on your curve: move its points", icon="INFO")
         box.label(text="Bun: click it, then the bun's middle in a side picture", icon="INFO")
         box = lay.box()
         box.label(text="Shapes")
@@ -2247,9 +2354,9 @@ class HS_PT_panel(bpy.types.Panel):
 
 CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
-           HS_OT_bun, HS_OT_braid, HS_OT_add_bun, HS_OT_bun_flip, HS_OT_bun_mark_root, HS_OT_bun_clear_root,
+           HS_OT_bun, HS_OT_braid, HS_OT_add_bun, HS_OT_bun_flip, HS_OT_bun_mark_root, HS_OT_bun_clear_root, HS_OT_braid_live,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project, HS_PT_panel,
-           HS_PT_settings, HS_PT_material, HS_PT_bun)
+           HS_PT_settings, HS_PT_material, HS_PT_bun, HS_PT_braid)
 
 
 def register():
@@ -2272,6 +2379,10 @@ def register():
     bpy.types.Scene.hs_bun_arrows = BoolProperty(name="Arrows root to tip", default=True,
                                                  description="Arrows on the selected bun shape, from its root to its "
                                                              "tips: the way its hair runs")
+    bpy.types.Scene.hs_light_edit = BoolProperty(name="Light while editing", default=True,
+                                                 description="While you drag a bun shape or a live braid (or its "
+                                                             "points), its hair shows its guides only, then all of it "
+                                                             "again: for a slow machine")
     ref_views.register()  # its panel comes second in the Hair tab (bl_order): after the project and its head
     for c in CLASSES:
         bpy.utils.register_class(c)
@@ -2281,6 +2392,8 @@ def register():
     global _draw_handle
     _draw_handle = bpy.types.SpaceView3D.draw_handler_add(_draw_bun_arrows, (), "WINDOW", "POST_VIEW")
     bpy.app.handlers.depsgraph_update_post.append(_bun_changed)
+    if not bpy.app.timers.is_registered(_light_tick):
+        bpy.app.timers.register(_light_tick, first_interval=0.5, persistent=True)
     _shape_tools(True)
 
 
@@ -2319,6 +2432,8 @@ def unregister():
     if _bun_changed in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(_bun_changed)
     _ARROWS.clear()
+    if bpy.app.timers.is_registered(_light_tick):
+        bpy.app.timers.unregister(_light_tick)
     _shape_tools(False)
     del bpy.types.Material.hs_hair
     for key in _mm_props():
@@ -2328,4 +2443,4 @@ def unregister():
         bpy.utils.unregister_class(c)
     ref_views.unregister()
     del bpy.types.Scene.hs_shapes, bpy.types.Scene.hs_surface, bpy.types.Scene.hs_material, bpy.types.Scene.hs_viewport
-    del bpy.types.Scene.hs_cap, bpy.types.Scene.hs_bun_arrows
+    del bpy.types.Scene.hs_cap, bpy.types.Scene.hs_bun_arrows, bpy.types.Scene.hs_light_edit
