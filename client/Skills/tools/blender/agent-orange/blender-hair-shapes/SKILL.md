@@ -1770,21 +1770,21 @@ Build all of this in one collection, `HairShapes`.
     Click: Its base instead clicks the scalp where it sits. Stands out: From the scalp, Towards you (for a bun
     the picture shows face-on) or Along the 3D cursor's Z. Both sides adds its mirror image, as its own section.
     From a script it goes to the 3D cursor. Turns 0 means as many as fit.
-  - To place a bun again later, **Delete Section** (the Shapes box) lists the sections: pick Bun, then Bun
+  - To place a bun again later, **Delete Section** (5 Style) lists the sections: pick Bun, then Bun
     mirror. Each goes with its shapes and its hair (`Hair Bun`, which sits under the head in the Outliner, not
     in the section). A drawn section (a Hair Shapes group, listed as "(drawn)") goes as Delete Group does
     (1.2.130): out of the project with its walls, meshes and strands, so it does not come back on the next
     change or after a reload (`tests/project.py`).
 - **Buns from any shape** (1.2.135): a bun as a mesh you model, with the hair running over it from its root opening
   to its tips. `hs.bun` and the **Bun** button (now **Braided Bun**) stay as they were, with the same output.
-  - By hand: Sections and Hair > Braids and Buns > **Add Bun**, pick a preset, then click the bun's middle in a side
+  - By hand: 3 Draw: Braids, Buns, Cards > **Add Bun**, pick a preset, then click the bun's middle in a side
     picture (or Click: Its base), as for Bun. Presets: **Ball** (today's ball on a short neck), **Funnel** (a narrow
     neck flaring to a fat cap), **Donut** (a ring standing on the head, cut open where it meets it), **Chignon** (a
     wide flat disc), **Top knot** (a tall rounded cylinder). Radius, Depth and Lift size them; Both sides adds the
     mirror image (its Swirl the other way). **Use My Mesh** (select your mesh first) makes your own mesh the bun:
     it keeps its place, moves into its own section, and the mesh itself is never changed.
   - Each bun is a lock section (`Bun`, `Bun.001`, ... under the project's collection) holding the shape. Nothing grows
-    until **Grow Hair** in the bun's panel (Sections and Hair > **Bun Shape**, shown while the shape is the active
+    until **Grow Hair** in the bun's panel (3 Draw: Braids, Buns, Cards > **Bun Shape**, shown while the shape is the active
     object): that is Convert Section on the bun's section, with its redo panel.
   - Model it like any mesh, in Edit Mode, and move, turn or scale the object: the hair reads the section live.
     Scaling the object doesn't thicken the hair.
@@ -1821,12 +1821,12 @@ Build all of this in one collection, `HairShapes`.
 - **Live hanging braids** (1.2.136): a braid that stays on your own curve. `hs.braid` and **Braid along Curve** stay
   as they were, with the same output.
   - By hand: draw a curve from the tie (or the scalp) down to where the elastic goes (Shift+A > Curve, or the Draw
-    tool onto the head), keep it active, then Sections and Hair > Braids and Buns > **Live Braid along Curve**. Its
+    tool onto the head), keep it active, then 3 Draw: Braids, Buns, Cards > **Live Braid along Curve**. Its
     redo panel has Braid along Curve's settings (widths, guides, children, clump, frizz, weave, tail, tail locks).
   - The curve moves into a new section (`Braid`, `Braid.001`, ... under the project's collection) and stays visible:
     it shows the woven strands, and the hair grows from them. Tab into Edit Mode and move its points: the braid, its
     tail and its hair follow. Moving, turning or scaling the whole curve works too.
-  - The **Braid** panel (Sections and Hair, shown while the curve is the active object) holds its settings: Width
+  - The **Braid** panel (under 3 Draw: Braids, Buns, Cards, shown while the curve is the active object) holds its settings: Width
     Top, Width End, Weave Cycles (0: one per 5 widths), Strand Thickness, Depth, Tail, Tail Locks, Tail Stagger,
     Tail Flare, Seed, Scalp (the hair cap: the strands start on it and the tail locks run down inside the braid) and
     Head (the braid's flat face looks out from its middle). They are the inputs of one Geometry Nodes modifier on the
@@ -1857,7 +1857,7 @@ Build all of this in one collection, `HairShapes`.
   three ways, its **Covering**: **Smooth** (the hair runs over the shape, as in 1.2.135), **Rope** (a rope of 2-6
   strands twisted together, wound round the shape) or **Braid** (a three-strand braid wound round it, plaits facing
   out). Braided Bun, `hs.bun` and Bun's click placing are unchanged.
-  - By hand: select the bun shape; Sections and Hair > **Bun Shape** > Covering: Smooth / Rope / Braid. Its settings sit
+  - By hand: select the bun shape; 3 Draw: Braids, Buns, Cards > **Bun Shape** > Covering: Smooth / Rope / Braid. Its settings sit
     under it: Strands (a rope), Width at the start and at the end, Turns (0: as many as fit), Plait length (a rope: Twist
     length), Start, **Set in** and Wind the other way. Add Bun's redo panel has Covering too.
   - **Set in** 1 (the default): the coil is set in by its own thickness, so its outside lies on the shape you modelled.
@@ -2020,7 +2020,7 @@ only adds the root of each converted lock and the strands.
   Alt+A then A twice selects every curve in the order drawn, the order F needs. The new walls stay
   selected: Width Segments and Bulge (D, Selection) set them all at once. **D** > Build Meshes >
   **Build Meshes**, Confirm (called Conversion > Convert before 1.2.131; the operator is still
-  `hairmesh.convert`). Then **Strands from Hair Shapes** (Hair tab, Sections and Hair panel): one live hair object per group. Pick **All groups**
+  `hairmesh.convert`). Then **Strands from Hair Shapes** (Hair tab, 4 Grow Hair): one live hair object per group. Pick **All groups**
   (the groups without strands get them) or one group (its strands are made again with the settings, so
   a fringe and a hanging lock each get their own). Its settings (the Adjust Last Operation panel)
   include Clump size, Clumping, Clump shape and Tip spread, Frizz, Noise and Add strays; without them
@@ -2488,6 +2488,44 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   Settings and Hair Material for the selected hair. The Hair Shapes tab runs Project, Outliner,
   Selection, Build Meshes (was Conversion), Viewport, Shortcuts. Only labels and order changed: every
   operator id is the same.
+- **One Hair tab in stage order (1.2.146):** the sidebar's Hair and Hair Shapes tabs are one **Hair** tab. Its
+  panels run in the order of the work, each titled with its stage (later panels of a stage after a colon):
+  | Panel | Holds | Was |
+  |---|---|---|
+  | 1 Setup | Open Hair Studio, Project + New, Head, Hair cap (+, Fit), Material, Viewport; sub-panel **Hair Shapes File** (closed): name, counts, the .hairmesh file, Set Head, Save, Export, Import, New, Migrate | Hair > Project; Hair Shapes > Project's file rows |
+  | 2 References | Load Reference Views, the views, opacity, lens, frame; Draw on Reference and Fit Reference | Hair > Reference Views; Sections and Hair's Hair Shapes box |
+  | 3 Draw | The Hair Shapes tool switch, its sub-tools, the D pop-up | Hair Shapes > Project |
+  | 3 Draw: Outliner, Selection (Anchors, Curve, Wall, Group, Scissors), Viewport | as before | Hair Shapes tab |
+  | 3 Draw: Braids, Buns, Cards | Add Bun, Live Braid, Scalp Braid (on your curve), Scalp Braid around a Point, Braid along Curve, Braided Bun, Cards to Hair, Flip Roots; sub-panels Bun Shape, Braid, Scalp Braid | Sections and Hair |
+  | 4 Grow Hair | Strands from Hair Shapes, Convert Section | Sections and Hair |
+  | 4 Grow: Build Meshes | as before (closed) | Hair Shapes > Build Meshes |
+  | 5 Style | Tubes On / Off, Hide, Stack Sections, Delete Section | Sections and Hair's Shapes box |
+  | 5 Style: Hair Settings, Hair Material | as before | Hair tab |
+  | 6 Check | as in 1.2.140 | Check |
+  | 7 Bake & Export | Bake Guides, Bake Strands, Unbake, Follow Head, Export Groom | Sections and Hair's Bake and Use boxes |
+  | Hair Shapes Shortcuts | as before (closed) | Hair Shapes > Shortcuts |
+  - Every panel keeps its id (`HS_PT_project`, `HS_PT_panel`, `HAIRMESH_PT_selection`...; sub-panels keep their
+    parents), and every operator id is the same. **Hair Shapes Is Hidden Here** (Filter Add-ons) still shows,
+    first in the Hair tab. The Hair Shapes panels still measure the sidebar for their rows.
+  - Blender keeps each panel's open or closed state itself, and Python can't open a panel. So a later stage
+    doesn't open by itself: until it has something to work on it shows one line saying what comes first (4 Grow
+    and 5 Style: "No section yet (3 Draw)"; 6 Check: nothing drawn or grown; 7: "No hair yet (4 Grow Hair)").
+  - Add-on preference **Hair panels outside Hair Studio** (on by default): off, the Hair tab shows only in the
+    Hair Studio workspace (right-click a workspace tab > Open Hair Studio gets there). From Python: the add-on's
+    preferences' `hair_panels_outside`; `studio.panels_here(context)`.
+  - The status bar and report lines that named old panels now name the new ones ("Set the Head first (1 Setup
+    in the Hair tab)", Add Bun's "3 Draw: Braids, Buns, Cards > Bun Shape").
+  - Tested in background (`tests/panels.py`): the order above; no panel left in a Hair Shapes tab; every
+    operator, menu and pop-over the two tabs offered in 1.2.145 (69, recorded with a project, a drawn and a
+    coded section, hair, the hair selected) is offered by a panel of the Hair tab, drawn into a stand-in layout;
+    on an empty scene the later stages show their line instead of their buttons; the notice's poll; the
+    preference off hides every panel outside the studio and shows them in it; the rows' width measure.
+    `tests/project.py`'s panel order now expects the one tab. In a windowed Blender started by a script, with
+    screenshots: the studio with the Hair tab, stages 1 to 7 in order, the reference view's header. **Not tried by
+    hand.** To check it: in Layout and in Hair Studio, read the Hair tab top to bottom; draw a lock and see 4 Grow
+    Hair and 5 Style fill in; Edit > Preferences > Add-ons > Hair from Shapes > untick Hair panels outside Hair
+    Studio: the Hair tab goes from Layout and stays in Hair Studio; in a workspace with Filter Add-ons on and Hair
+    from Shapes unticked, switch the Hair Shapes tool on: the notice shows.
 - **Hair Studio (1.2.138):** a workspace (a tab along the top of the window, like Layout or UV Editing) laid out
   for hair. **Open Hair Studio** at the top of the Hair tab's Project panel, or in the right-click menu of the
   workspace tabs, adds it to the open file the first time and switches to it after that (no second copy). It

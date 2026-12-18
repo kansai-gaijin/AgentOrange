@@ -6,7 +6,7 @@ item — curve, wall, group — as the original's renderProps, 12548; sub-panels
 Project (with the tool switch), Options, Shortcuts. The rows come from the same descriptions as the pop-up (tool.py)."""
 import bpy
 
-from . import fit, icons, select, session, tool
+from . import fit, icons, prefs, select, session, tool
 from ..core.hairmesh_io import ProjectFormatError
 from .props import SUBTOOLS
 
@@ -29,13 +29,13 @@ class HAIRMESH_PT_selection(bpy.types.Panel):
     """The Selection tab: what is selected, in one line; the sub-panels hold the properties."""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
-    bl_label = 'Selection'
-    bl_order = 2
+    bl_category = 'Hair'
+    bl_label = '3 Draw: Selection'
+    bl_order = 22
 
     @classmethod
     def poll(cls, context):
-        return session.find_root(context) is not None
+        return prefs.panels_here(context) and session.find_root(context) is not None
 
     def draw(self, context):
         layout = self.layout
@@ -60,7 +60,7 @@ class HAIRMESH_PT_scissors(bpy.types.Panel):
     being cut — shown with the Scissors sub-tool"""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
+    bl_category = 'Hair'
     bl_label = 'Scissors'
     bl_parent_id = 'HAIRMESH_PT_selection'
     bl_order = 0
@@ -82,7 +82,7 @@ class HAIRMESH_PT_anchors(bpy.types.Panel):
     """The anchor panel: shown while anchors are selected."""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
+    bl_category = 'Hair'
     bl_label = 'Anchors'
     bl_parent_id = 'HAIRMESH_PT_selection'
 
@@ -115,7 +115,7 @@ class HAIRMESH_PT_curve(bpy.types.Panel):
     """The curve panel: the last selected curve, while curves and no anchors are selected."""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
+    bl_category = 'Hair'
     bl_label = 'Curve'
     bl_parent_id = 'HAIRMESH_PT_selection'
 
@@ -137,7 +137,7 @@ class HAIRMESH_PT_wall(bpy.types.Panel):
     """The wall panel: the last selected wall, while no anchors are selected."""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
+    bl_category = 'Hair'
     bl_label = 'Wall'
     bl_parent_id = 'HAIRMESH_PT_selection'
 
@@ -160,7 +160,7 @@ class HAIRMESH_PT_group(bpy.types.Panel):
     group, chosen in the Hair Shapes Outliner)."""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
+    bl_category = 'Hair'
     bl_label = 'Group'
     bl_parent_id = 'HAIRMESH_PT_selection'
 
@@ -182,14 +182,14 @@ class HAIRMESH_PT_conversion(bpy.types.Panel):
     """The Build Meshes tab: the ticked groups, the sliders over them, the loop step, Convert."""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
-    bl_label = 'Build Meshes'
-    bl_order = 3
+    bl_category = 'Hair'
+    bl_label = '4 Grow: Build Meshes'
+    bl_order = 31
     bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
     def poll(cls, context):
-        return session.find_root(context) is not None
+        return prefs.panels_here(context) and session.find_root(context) is not None
 
     def draw(self, context):
         layout = self.layout
@@ -205,9 +205,13 @@ class HAIRMESH_PT_project(bpy.types.Panel):
     import / new."""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
-    bl_label = 'Project'
-    bl_order = 0                                                    # first (Hair from Shapes 1.2.131: the project and its head come before the work on them; after Options from the lot ux5)
+    bl_category = 'Hair'
+    bl_label = '3 Draw'
+    bl_order = 20                                                   # (Hair from Shapes 1.2.146: the tool and its sub-tools open stage 3; the project's head and file are in 1 Setup)
+
+    @classmethod
+    def poll(cls, context):
+        return prefs.panels_here(context)
 
     def draw_header(self, context):
         self.layout.label(text='', **icons.icon_kw(tool.LOGO))     # the hair-in-a-ring logo
@@ -243,21 +247,37 @@ class HAIRMESH_PT_project(bpy.types.Panel):
         except (ValueError, ProjectFormatError) as e:
             _rows(layout, context, [[tool.text(f'Project text unreadable: {e}', 'ERROR')]], sub=False)
             return
-        rows = tool.project_rows(context, root, P)                  # (lot 1.2c, item 9.4.8: no "Loop step" line: the Conversion tab's Loop Step field says it)
-        _rows(layout, context, rows, sub=False)
+        later = tool.E.laterToolsText(P) if P is not None else None   # (the project's name, counts, file and head: 1 Setup > Hair Shapes File, draw_project_file)
+        if later:
+            _rows(layout, context, [[('label', later[0], 'ERROR'), tool.why_item(later[1])]], sub=False)
+
+
+def draw_project_file(layout, context):
+    """The Hair Shapes project's name, counts, file, head, Save / Export / Import / New and Migrate (tool.project_rows),
+    for the Hair Shapes File sub-panel of 1 Setup (Hair from Shapes 1.2.146: they were the Project tab's)."""
+    root = session.find_root(context)
+    if root is None:
+        _rows(layout, context, tool.project_rows(context, None, None))
+        return
+    try:
+        P = session.get_project(root)
+    except (ValueError, ProjectFormatError) as e:
+        _rows(layout, context, [[tool.text(f'Project text unreadable: {e}', 'ERROR')]])
+        return
+    _rows(layout, context, tool.project_rows(context, root, P))
 
 
 class HAIRMESH_PT_options(bpy.types.Panel):
     """The Viewport tab: the live preview, Drag on Head, the X-Ray, the guide lines' opacity."""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
-    bl_label = 'Viewport'
-    bl_order = 4
+    bl_category = 'Hair'
+    bl_label = '3 Draw: Viewport'
+    bl_order = 23
 
     @classmethod
     def poll(cls, context):
-        return session.find_root(context) is not None
+        return prefs.panels_here(context) and session.find_root(context) is not None
 
     def draw(self, context):
         _rows(self.layout, context, tool.options_rows(context))
@@ -266,10 +286,14 @@ class HAIRMESH_PT_options(bpy.types.Panel):
 class HAIRMESH_PT_shortcuts(bpy.types.Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
-    bl_label = 'Shortcuts'
-    bl_order = 5
+    bl_category = 'Hair'
+    bl_label = 'Hair Shapes Shortcuts'
+    bl_order = 70
     bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        return prefs.panels_here(context)
 
     def draw(self, context):
         # (lot 1.2c, item 9.4.7, the owner's call: the list of keys was read-only, with "Edit them in the add-on

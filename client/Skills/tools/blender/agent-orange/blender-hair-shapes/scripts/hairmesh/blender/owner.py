@@ -110,8 +110,9 @@ class HAIRMESH_PT_hidden(bpy.types.Panel):
     add-on out. Registered without the owner id (register_unowned)."""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
+    bl_category = 'Hair'
     bl_label = 'Hair Shapes Is Hidden Here'
+    bl_order = 0                                                    # (first in the Hair tab: Hair from Shapes 1.2.146)
 
     @classmethod
     def poll(cls, context):

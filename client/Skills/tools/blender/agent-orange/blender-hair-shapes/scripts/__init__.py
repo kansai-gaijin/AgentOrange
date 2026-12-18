@@ -1,5 +1,7 @@
 """Hair from Shapes (GPL-3.0-or-later), as a Blender add-on: the same library agents call (hair_shapes.py), as buttons in
-the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand. Its panels follow the work:
+the 3D view's sidebar (N), Hair tab, for a person to finish the hair by hand. Since 1.2.146 the tab's panels (the
+Hair Shapes ones too) run in stages: 1 Setup, 2 References, 3 Draw, 4 Grow Hair, 5 Style, 6 Check, 7 Bake & Export;
+Open Hair Studio (studio.py) adds a workspace laid out for them. What they hold, in the order before 1.2.146:
 
   Project    the Hair Shapes project (+ makes one) and its Head: the Project dropdown and the Hair Shapes tab's
              project are one, braids, buns and cards go in its collection
@@ -1459,7 +1461,7 @@ class HS_OT_add_bun(_ClickPlace, bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         if context.scene.hs_surface is None:
-            cls.poll_message_set("Set the Head first (Project panel)")
+            cls.poll_message_set("Set the Head first (1 Setup in the Hair tab)")
             return False
         return context.mode == "OBJECT"
 
@@ -1542,7 +1544,7 @@ class HS_OT_add_bun(_ClickPlace, bpy.types.Operator):
         context.view_layer.objects.active = made[0]
         self.report({"INFO"}, f"{', '.join(o.name for o in made)}: edit it like any mesh"
                               f"{' (its covering is drawn again when you leave Edit Mode)' if self.covering != 'SMOOTH' else ''}"
-                              "; Grow Hair in its panel (Sections and Hair > Bun Shape)")
+                              "; Grow Hair in its panel (3 Draw: Braids, Buns, Cards > Bun Shape)")
         return {"FINISHED"}
 
 
@@ -2507,11 +2509,15 @@ class HS_OT_update_material(bpy.types.Operator):
 
 
 class HS_PT_material(bpy.types.Panel):
-    bl_label = "Hair Material"
+    bl_label = "5 Style: Hair Material"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
-    bl_order = 5
+    bl_order = 42
+
+    @classmethod
+    def poll(cls, context):
+        return studio.panels_here(context)
 
     def draw(self, context):
         lay = self.layout
@@ -2664,15 +2670,15 @@ def _mm_props():
 
 class HS_PT_settings(bpy.types.Panel):
     """The selected hair's live settings, one box per step of its modifier stack, in stack order."""
-    bl_label = "Hair Settings"
+    bl_label = "5 Style: Hair Settings"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
-    bl_order = 4
+    bl_order = 41
 
     @classmethod
     def poll(cls, context):
-        return any(m.node_group.name.startswith("AO Shapes to Hair") for m in _hair_modifiers(context.active_object))
+        return studio.panels_here(context) and any(m.node_group.name.startswith("AO Shapes to Hair") for m in _hair_modifiers(context.active_object))
 
     def draw(self, context):
         lay, ob = self.layout, context.active_object
@@ -2700,14 +2706,39 @@ class HS_PT_settings(bpy.types.Panel):
             seen.add(base)
 
 
+# The Hair tab (1.2.146): one tab, the add-on's panels and Hair Shapes' in the order of the work, each titled with
+# its stage: 1 Setup, 2 References, 3 Draw, 4 Grow, 5 Style, 6 Check, 7 Bake & Export (bl_order 1, 10, 20...: the
+# Hair Shapes panels of a stage sit between them). A later stage shows one line saying what comes first until it
+# has something to work on: Blender keeps each panel's open or closed state itself, and Python can't open one.
+# Every panel hides outside Hair Studio when the preference "Hair panels outside Hair Studio" is off.
+
+def _sections(context):
+    """The sections of the active project (or of HairShapes): drawn groups and lock sections alike."""
+    coll = _shapes(context)
+    return list(coll.children) if coll is not None else []
+
+
+def _any_hair(context):
+    return any(o.type == "CURVES" for o in context.scene.objects)
+
+
+def _first(lay, text):
+    """What a stage needs first, in place of its buttons."""
+    lay.label(text=text, icon="INFO")
+
+
 class HS_PT_project(bpy.types.Panel):
     """First in the Hair tab (1.2.131): the project and its head, which the reference views and every section need,
     the hair cap, the material new hair gets and the viewport share."""
-    bl_label = "Project"
+    bl_label = "1 Setup"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
-    bl_order = 0
+    bl_order = 1
+
+    @classmethod
+    def poll(cls, context):
+        return studio.panels_here(context)
 
     def draw(self, context):
         sc, lay = context.scene, self.layout
@@ -2728,27 +2759,42 @@ class HS_PT_project(bpy.types.Panel):
         col.prop(sc, "hs_viewport", text="Viewport", slider=True)
 
 
-class HS_PT_panel(bpy.types.Panel):
-    """After the project and the reference views, the work in its order: draw (Hair Shapes, braids), the shapes
-    (stack, tubes), hair from them, bake, use."""
-    bl_label = "Sections and Hair"
+class HS_PT_project_file(bpy.types.Panel):
+    """The Hair Shapes project's file: its name and counts, the .hairmesh it is kept in, Set Head, Save, Export,
+    Import, New and Migrate (the Hair Shapes tab's Project panel before 1.2.146)."""
+    bl_label = "Hair Shapes File"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
-    bl_order = 2
+    bl_parent_id = "HS_PT_project"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context):
+        return _tools_on
 
     def draw(self, context):
-        sc, lay = context.scene, self.layout
-        box = lay.box()
-        box.label(text="Hair Shapes (draw locks on the head)")
-        if _tools_on:
-            box.operator("hairmesh.toggle_tool", text="Tool (Shift+Alt+H)")
-            box.prop(sc.hairmesh, "draw_reference")
-            box.operator("hair_shapes.fit_reference", icon="SNAP_FACE")
-            box.operator_menu_enum("hair_shapes.shape_strands", "group", text="Strands from Hair Shapes")
-            box.label(text="Curves root to tip, walls between them, Build Meshes (D), then Strands", icon="INFO")
-        else:
-            box.label(text="Off: the separate HairMesh add-on is enabled", icon="ERROR")
+        from .hairmesh.blender import ui
+        ui.draw_project_file(self.layout, context)
+
+
+class HS_PT_panel(bpy.types.Panel):
+    """Stage 3, after the Hair Shapes tool's panels: sections that are not drawn with it: buns, braids, hair cards.
+    The selected bun's and braid's settings are its sub-panels."""
+    bl_label = "3 Draw: Braids, Buns, Cards"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Hair"
+    bl_order = 24
+
+    @classmethod
+    def poll(cls, context):
+        return studio.panels_here(context)
+
+    def draw(self, context):
+        lay = self.layout
+        if not _tools_on:
+            lay.label(text="Hair Shapes is off: the separate HairMesh add-on is enabled", icon="ERROR")
         box = lay.box()
         box.label(text="Braids and Buns")
         box.operator_menu_enum("hair_shapes.add_bun", "shape", text="Add Bun", icon="MESH_UVSPHERE")
@@ -2762,6 +2808,59 @@ class HS_PT_panel(bpy.types.Panel):
         box.label(text="Live Braid: the braid stays on your curve: move its points", icon="INFO")
         box.label(text="Bun: click it, then the bun's middle in a side picture", icon="INFO")
         box = lay.box()
+        box.label(text="Hair Cards")
+        row = box.row(align=True)
+        row.operator("hair_shapes.cards")
+        row.operator("hair_shapes.flip_roots")
+        box.label(text="A section and hair per card", icon="INFO")
+
+
+class HS_PT_grow(bpy.types.Panel):
+    """Stage 4: hair from the sections."""
+    bl_label = "4 Grow Hair"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Hair"
+    bl_order = 30
+
+    @classmethod
+    def poll(cls, context):
+        return studio.panels_here(context)
+
+    def draw(self, context):
+        lay = self.layout
+        if not _sections(context):
+            _first(lay, "No section yet (3 Draw)")
+            return
+        col = lay.column(align=True)
+        if _tools_on:
+            col.operator_menu_enum("hair_shapes.shape_strands", "group", text="Strands from Hair Shapes",
+                                   icon="OUTLINER_OB_CURVES")
+            col.label(text="Drawn locks: Build Meshes first", icon="INFO")
+        col = lay.column(align=True)
+        col.menu("HS_MT_convert_section", text="Convert Section", icon="OUTLINER_OB_CURVES")
+        col.label(text="Braids, buns, cards, tube locks", icon="INFO")
+
+
+class HS_PT_style(bpy.types.Panel):
+    """Stage 5: the sections' shapes (tubes, hidden, stacked) and, in the sub-panels after it, the selected hair's
+    settings and material."""
+    bl_label = "5 Style"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Hair"
+    bl_order = 40
+
+    @classmethod
+    def poll(cls, context):
+        return studio.panels_here(context)
+
+    def draw(self, context):
+        lay = self.layout
+        if not _sections(context):
+            _first(lay, "No section yet (3 Draw)")
+            return
+        box = lay.box()
         box.label(text="Shapes")
         row = box.row(align=True)
         row.operator("hair_shapes.tubes", text="Tubes On").on = True
@@ -2771,22 +2870,36 @@ class HS_PT_panel(bpy.types.Panel):
         row.operator("hair_shapes.stack")
         row.operator_menu_enum("hair_shapes.delete_section", "section", text="Delete Section", icon="TRASH")
         box.label(text="Sections stack in collection order, first nearest the scalp", icon="INFO")
-        box = lay.box()
-        box.label(text="Convert")
-        box.menu("HS_MT_convert_section", text="Convert Section")
-        row = box.row(align=True)
-        row.operator("hair_shapes.cards")
-        row.operator("hair_shapes.flip_roots")
-        box = lay.box()
-        box.label(text="Bake")
-        box.operator("hair_shapes.bake_guides")
-        box.operator("hair_shapes.bake")
-        box.operator("hair_shapes.unbake")
-        box = lay.box()
-        box.label(text="Use")
-        box.operator("hair_shapes.follow")
-        box.operator("hair_shapes.export_groom")
-        box.label(text="Count Strands, Game Budget: the Check panel", icon="INFO")
+        if not _hair_selected(context):
+            lay.label(text="Select a hair object for its settings", icon="INFO")
+
+
+class HS_PT_finish(bpy.types.Panel):
+    """Stage 7: bake (comb the guides, or make every strand real), follow the head, export a groom."""
+    bl_label = "7 Bake & Export"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Hair"
+    bl_order = 60
+
+    @classmethod
+    def poll(cls, context):
+        return studio.panels_here(context)
+
+    def draw(self, context):
+        lay = self.layout
+        if not _any_hair(context):
+            _first(lay, "No hair yet (4 Grow Hair)")
+            return
+        col = lay.column(align=True)
+        col.operator("hair_shapes.bake_guides")
+        col.operator("hair_shapes.bake")
+        col.operator("hair_shapes.unbake")
+        col = lay.column(align=True)
+        col.operator("hair_shapes.follow")
+        col.operator("hair_shapes.export_groom")
+        if not _hair_selected(context):
+            lay.label(text="Select the hair to bake or export", icon="INFO")
 
 
 CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
@@ -2794,8 +2907,9 @@ CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_sha
            HS_OT_bun, HS_OT_braid, HS_OT_add_bun, HS_OT_bun_flip, HS_OT_bun_mark_root, HS_OT_bun_clear_root, HS_OT_braid_live,
            HS_OT_cover_redraw, HS_OT_bun_gather, HS_OT_bun_gathered, HS_OT_cover_hair, HS_OT_scalp_braid,
            HS_OT_scalp_braid_around,
-           HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project, HS_PT_panel,
-           HS_PT_settings, HS_PT_material, HS_PT_bun, HS_PT_braid, HS_PT_scalp_braid)
+           HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project,
+           HS_PT_project_file, HS_PT_panel, HS_PT_grow, HS_PT_style, HS_PT_settings, HS_PT_material, HS_PT_finish,
+           HS_PT_bun, HS_PT_braid, HS_PT_scalp_braid)
 
 
 def register():

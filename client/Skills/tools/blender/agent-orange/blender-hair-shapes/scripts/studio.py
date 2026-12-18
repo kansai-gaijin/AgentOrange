@@ -56,6 +56,13 @@ def split_views(screen, by_size_only=False):
     return main, ref
 
 
+def panels_here(context):
+    """Whether the Hair tab's panels show here: always, unless the add-on preference "Hair panels outside Hair Studio"
+    is off, and then only in Hair Studio."""
+    from .hairmesh.blender import prefs
+    return prefs.panels_here(context)
+
+
 def studio_screen(ws):
     return ws.screens[0] if ws is not None and len(ws.screens) else None
 
@@ -115,7 +122,9 @@ def _finish():
             ws = win.workspace
             if ws.as_pointer() != key:
                 continue
-            main, _ref = split_views(win.screen)
+            main, ref = split_views(win.screen)
+            if ref is not None:                         # (the tool's header row: Blender shows it again with the tool)
+                ref.spaces.active.show_region_tool_header = False
             region = next((r for r in main.regions if r.type == "WINDOW"), None) if main is not None else None
             if region is not None:
                 try:

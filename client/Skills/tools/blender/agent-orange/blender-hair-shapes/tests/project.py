@@ -285,11 +285,12 @@ def test_panels():
                  and c.bl_region_type == "UI" and not getattr(c, "bl_parent_id", "") and c.__name__ != "HAIRMESH_PT_hidden"
                  and getattr(bpy.types, c.__name__, None) is c]
         return [c.bl_label for c in sorted(found, key=lambda c: getattr(c, "bl_order", 0))]
-    assert order("Hair") == ["Project", "Reference Views", "Sections and Hair", "Check", "Hair Settings",
-                             "Hair Material"], \
-        order("Hair")
-    assert order("Hair Shapes") == ["Project", "Outliner", "Selection", "Build Meshes", "Viewport", "Shortcuts"], \
-        order("Hair Shapes")
+    # (1.2.146: one Hair tab in stage order; tests/panels.py checks it further)
+    assert order("Hair") == ["1 Setup", "2 References", "3 Draw", "3 Draw: Outliner", "3 Draw: Selection",
+                             "3 Draw: Viewport", "3 Draw: Braids, Buns, Cards", "4 Grow Hair", "4 Grow: Build Meshes",
+                             "5 Style", "5 Style: Hair Settings", "5 Style: Hair Material", "6 Check",
+                             "7 Bake & Export", "Hair Shapes Shortcuts"], order("Hair")
+    assert order("Hair Shapes") == [], order("Hair Shapes")
     assert bpy.types.HAIRMESH_OT_convert.bl_idname == "hairmesh.convert"
     assert bpy.types.HAIRMESH_OT_convert.bl_label == "Build Hair Shapes Meshes"
     tool = importlib.import_module(_pkg.__name__ + ".blender.tool")

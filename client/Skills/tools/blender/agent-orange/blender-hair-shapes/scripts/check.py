@@ -9,7 +9,7 @@
   Game Budget        hs.game_budget() (hair_shapes.game_budget, unchanged)
 
 The hair checked is the selected hair, else every hair object in the scene. report() and coverage() read the
-hair as the viewport shows it: the Viewport share of the Project panel (renders get all of it). Each button's
+hair as the viewport shows it: the Viewport share of 1 Setup (renders get all of it). Each button's
 numbers are kept in LAST, so a script (and tests/check.py) can read what the pop-up showed."""
 import bpy
 
@@ -18,7 +18,7 @@ from . import hair_shapes as hs
 LAST = {}                   # "inside": report()'s dict, "bare": coverage()'s, "counts": strand_counts()'s
 BARE = "hs_bare"            # the colour attribute coverage() writes on the cap (red: bare)
 BARE_KEY = "hs_bare_shown"  # on the scene, while the bare scalp shows: what Clear Bare Scalp puts back
-SHARE_TIP = ("Reads the hair as the viewport shows it, at the Project panel's Viewport share (renders get all of "
+SHARE_TIP = ("Reads the hair as the viewport shows it, at the Viewport share of 1 Setup (renders get all of "
              "it), so a full head stays quick")
 
 
@@ -36,7 +36,7 @@ def inside(context):
     """hs.report() on the hair to check, against the Head and the Hair cap of the Project panel."""
     head = context.scene.hs_surface
     if head is None:
-        raise ValueError("Set the Head first (Project panel): the check looks for hair inside it")
+        raise ValueError("Set the Head first (1 Setup in the Hair tab): the check looks for hair inside it")
     hair = hair_to_check(context)
     if not hair:
         raise ValueError("No hair to check: Grow Hair first, or select hair objects")
@@ -51,7 +51,7 @@ def bare_targets(context):
     sc = context.scene
     scalp = sc.hs_cap or sc.hs_surface
     if scalp is None:
-        raise ValueError("Set the Hair cap or the Head first (Project panel): the bare scalp is measured on it")
+        raise ValueError("Set the Hair cap or the Head first (1 Setup in the Hair tab): the bare scalp is measured on it")
     hair = hair_to_check(context) or ([_shapes(context)] if _shapes(context) is not None else [])
     if not hair:
         raise ValueError("Nothing covers the scalp yet: draw or add sections, or Grow Hair")
@@ -242,14 +242,23 @@ class HS_OT_clear_bare(bpy.types.Operator):
 
 class HS_PT_check(bpy.types.Panel):
     """Checks on the hair: inside the head, bare scalp, through the head, how many strands, a game's budget."""
-    bl_label = "Check"
+    bl_label = "6 Check"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
-    bl_order = 3
+    bl_order = 50                                                   # (stage 6 of the Hair tab: 1.2.146)
+
+    @classmethod
+    def poll(cls, context):
+        from . import studio
+        return studio.panels_here(context)
 
     def draw(self, context):
         lay = self.layout
+        coll = _shapes(context)
+        if not any(o.type == "CURVES" for o in context.scene.objects) and not (coll is not None and coll.children):
+            lay.label(text="Nothing to check yet: draw sections, grow hair", icon="INFO")
+            return
         col = lay.column(align=True)
         col.operator(HS_OT_check_inside.bl_idname, icon="VIEWZOOM")
         row = col.row(align=True)

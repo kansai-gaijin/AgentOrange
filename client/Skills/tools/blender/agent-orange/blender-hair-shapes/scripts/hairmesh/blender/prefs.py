@@ -99,8 +99,32 @@ def tab_items(_self=None, _context=None):
     return _tabs[v]
 
 
+def _redraw_all(self, context):
+    for w in context.window_manager.windows:
+        for a in w.screen.areas:
+            a.tag_redraw()
+
+
+STUDIO_TAG = 'hs_studio'                                            # the Hair Studio workspace's custom property (studio.TAG)
+
+
+def panels_here(context):
+    """Whether the Hair tab's panels show in this workspace (Hair from Shapes 1.2.146): always, unless the preference
+    "Hair panels outside Hair Studio" is off, and then only in the Hair Studio workspace."""
+    p = get(context)
+    if p is None or getattr(p, 'hair_panels_outside', True):
+        return True
+    ws = getattr(context, 'workspace', None)
+    return ws is not None and bool(ws.get(STUDIO_TAG))
+
+
 class HairMeshPreferences(AddonPreferences):
     bl_idname = PACKAGE
+
+    hair_panels_outside: BoolProperty(name='Hair panels outside Hair Studio', default=True, update=_redraw_all,
+                                      description='Show the Hair tab of the sidebar in every workspace. Off: only in '
+                                                  'the Hair Studio workspace (right-click a workspace tab > Open Hair '
+                                                  'Studio)')
 
     global_shortcut: BoolProperty(name='Global Shortcut (Shift+Alt+H)', description='Toggle the Hair Shapes tool from anywhere in the 3D View', default=True, update=_on_global)
     tool_shortcuts: BoolProperty(name='Tool Shortcuts', description='Turn on the keys that work only while the Hair Shapes tool is active (D, O, 1 / 2 / 3, K, C, Q, Shift+RMB...)', default=True, update=_on_tool)
@@ -180,6 +204,7 @@ def draw_preferences(p, layout, context):
     name, the three selection colors on one line, each at its own width"""
     draw_credit(layout)
     col = layout.column()
+    col.prop(p, 'hair_panels_outside')
     col.prop(p, 'global_shortcut')
     col.prop(p, 'tool_shortcuts')
     col.prop(p, 'outliner_open_on_select')

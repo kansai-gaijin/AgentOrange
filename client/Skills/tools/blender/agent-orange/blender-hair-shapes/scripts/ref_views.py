@@ -267,11 +267,15 @@ def draw_reference_header(self, context):
 
 
 class HS_PT_references(bpy.types.Panel):
-    bl_label = "Reference Views"
+    bl_label = "2 References"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Hair"
-    bl_order = 1  # after the Project panel, whose Head the pictures need (Hair from Shapes 1.2.131)
+    bl_order = 10  # after 1 Setup, whose Head the pictures need (Hair from Shapes 1.2.131; stage 2 since 1.2.146)
+
+    @classmethod
+    def poll(cls, context):
+        return _studio().panels_here(context)
 
     def draw(self, context):
         sc, lay = context.scene, self.layout
@@ -282,6 +286,7 @@ class HS_PT_references(bpy.types.Panel):
             col = lay.column(align=True)
             col.prop(sc, "hs_ref_lens")
             col.prop(sc, "hs_ref_frame")
+            _draw_reference_mesh(lay, context)
             return
         col = lay.column(align=True)
         in_studio = _studio().reference_view(context) is not None
@@ -300,6 +305,18 @@ class HS_PT_references(bpy.types.Panel):
         col = lay.column(align=True)
         col.prop(sc, "hs_ref_lens")
         col.prop(sc, "hs_ref_frame")
+        _draw_reference_mesh(lay, context)
+
+
+def _draw_reference_mesh(lay, context):
+    """A mesh of the hairstyle to trace on (Freehand, Project On Reference), and Fit Reference to put it on the head
+    (in the Sections and Hair panel before 1.2.146)."""
+    hm = getattr(context.scene, "hairmesh", None)
+    if hm is None or not hasattr(hm, "draw_reference"):             # (Hair Shapes off: the separate HairMesh add-on)
+        return
+    col = lay.column(align=True)
+    col.prop(hm, "draw_reference")
+    col.operator("hair_shapes.fit_reference", icon="SNAP_FACE")
 
 
 CLASSES = (HS_OT_reference_views, HS_OT_ref_look, HS_PT_references)

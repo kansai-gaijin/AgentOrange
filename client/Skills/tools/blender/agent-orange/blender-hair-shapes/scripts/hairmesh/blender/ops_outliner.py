@@ -1272,13 +1272,14 @@ class HAIRMESH_PT_outliner_dock(bpy.types.Panel):
     """The same tree at the top of the N tab"""
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = 'Hair Shapes'
-    bl_label = 'Outliner'
-    bl_order = 1                                                    # (after Project, 1.2.131)
+    bl_category = 'Hair'
+    bl_label = '3 Draw: Outliner'
+    bl_order = 21                                                   # (after the tool, 1.2.146)
 
     @classmethod
     def poll(cls, context):
-        return session.find_root(context) is not None
+        from . import prefs
+        return prefs.panels_here(context) and session.find_root(context) is not None
 
     def draw(self, context):
         draw_outliner(self.layout, context)
