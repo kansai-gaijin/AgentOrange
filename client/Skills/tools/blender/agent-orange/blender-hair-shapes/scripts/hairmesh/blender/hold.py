@@ -21,16 +21,13 @@ from ..core import rooted
 
 
 def scalp_ground(scene, root, P):
-    """the ground roots are held on (core/rooted.Ground), whether the head shows or not: the scene's hair cap (one made
-    for another head is not used, as in the Draw: ops_draw.draw_rules), else the head. None without a head"""
-    from . import pick, session
+    """the ground roots are held on (core/rooted.Ground), whether the head shows or not: the scene's hair cap when it
+    belongs to the project's head (heads.scene_cap, as in the Draw: ops_draw.draw_rules), else the head. None without
+    a head"""
+    from . import heads, pick
     if P.head is None:
         return None
-    cap = getattr(scene, 'hs_cap', None)
-    head = session.head_object(root)
-    if cap is not None and (cap.get('hs_cap_of') not in (None, getattr(head, 'name', None)) or cap == head):
-        cap = None
-    return pick.draw_ground(root, P, cap)
+    return pick.draw_ground(root, P, heads.scene_cap(scene, root))
 
 
 def root_most_of(scene, P):

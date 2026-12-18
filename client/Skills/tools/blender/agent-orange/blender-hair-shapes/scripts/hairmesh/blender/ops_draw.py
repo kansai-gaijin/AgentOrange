@@ -764,18 +764,16 @@ def head_shown(root, P):
 
 def draw_rules(context, root, P, freehand=False):
     """what the Draw follows beyond the original (ours, Hair from Shapes 1.2.132: core/rooted.Rules). Roots go on the
-    head where it shows, or on the scene's hair cap (Scene.hs_cap, shown or hidden; one made for another head is not
-    used); with the head hidden on nothing, as in the original. A Freehand stroke with Project On Reference keeps its
-    own way to the head (Root Rise under the reference), so it gets no ground. The head's middle (1.2.134) is always
-    given: points off the head hang round it while they can (rooted.hangRun)"""
+    head where it shows, or on the scene's hair cap (Scene.hs_cap, shown or hidden) when it belongs to the project's
+    head (heads.scene_cap, 1.2.160: by its parent and Surface Deform, then its tag); with the head hidden on nothing,
+    as in the original. A Freehand stroke with Project On Reference keeps its own way to the head (Root Rise under the
+    reference), so it gets no ground. The head's middle (1.2.134) is always given: points off the head hang round it
+    while they can (rooted.hangRun)"""
+    from . import heads
     hm = context.scene.hairmesh
     ground = None
     if head_shown(root, P) and not (freehand and reference_of(hm) is not None):
-        cap = getattr(context.scene, 'hs_cap', None)
-        head = session.head_object(root)
-        if cap is not None and (cap.get('hs_cap_of') not in (None, getattr(head, 'name', None)) or cap == head):
-            cap = None
-        ground = pick.draw_ground(root, P, cap)
+        ground = pick.draw_ground(root, P, heads.scene_cap(context.scene, root))
     return rooted.Rules(ground=ground, centre=P.S.center.clone())
 
 

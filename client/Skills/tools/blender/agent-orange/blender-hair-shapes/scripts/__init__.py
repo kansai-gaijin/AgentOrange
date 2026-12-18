@@ -921,6 +921,28 @@ class HS_OT_shape_strands(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _replaced_cap(sc, head, new=None):
+    """The scene's Hair cap that Make Hair Cap deletes and Fit Hair Cap hides as old, or None: only a cap the add-on
+    made for this head by both tests, its tag naming the head and nothing tying it to another mesh: every mesh it is
+    parented or bound to (heads.cap_ties) is the head, or there is none (1.2.160). A cap tied to the head and to
+    another mesh too is not replaced, though heads.cap_of counts it the head's for roots: deleting is kept to the
+    plain case. Never `new` (the mesh being fitted). Up to 1.2.159 the tag alone: a cap of another head that has
+    this head's old name was taken too. A cap whose tag names another (its head renamed) is left as it is, as
+    before: the person's own scalp may be one, and a rename is no reason to delete it"""
+    from .hairmesh.blender import heads
+    old = sc.hs_cap
+    if old is None or old == new or head is None or old.get("hs_cap_of") != head.name:
+        return None
+    if any(t != head for t in heads.cap_ties(old)):
+        return None
+    return old if heads.cap_of(old, head) else None
+
+
+def _kept_note(kept):
+    """Make and Fit Hair Cap's report on a Hair cap they did not replace (_replaced_cap)"""
+    return f"; {kept.name}, the Hair cap before, was left as it was" if kept else ""
+
+
 class HS_OT_make_cap(bpy.types.Operator):
     """The hair cap: the Head's scalp inside a hairline found from its ears, as its own mesh just over the head. It's
     never rendered (no engine shows a cap), so the strands must cover the scalp themselves. It becomes the Hair cap and
@@ -950,7 +972,8 @@ class HS_OT_make_cap(bpy.types.Operator):
         except ValueError as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
-        old = sc.hs_cap if sc.hs_cap is not None and sc.hs_cap.get("hs_cap_of") == head.name else None
+        old = _replaced_cap(sc, head)
+        kept = sc.hs_cap if sc.hs_cap is not None and old is None else None
         cap = hs.hair_cap(head, line, fade=self.fade)
         sc.hs_cap = cap
         hair = hs.use_cap(cap, head)
@@ -961,7 +984,7 @@ class HS_OT_make_cap(bpy.types.Operator):
                 bpy.data.meshes.remove(me)
             cap.name = cap.data.name = "HairCap"
         self.report({"INFO"}, f"{cap.name}: {len(cap.data.polygons)} faces on {head.name}; "
-                              f"{len(hair)} hair object(s) root on it")
+                              f"{len(hair)} hair object(s) root on it{_kept_note(kept)}")
         return {"FINISHED"}
 
 
@@ -988,7 +1011,8 @@ class HS_OT_fit_cap(bpy.types.Operator):
         sc = context.scene
         head, cap = sc.hs_surface, context.active_object
         src = next((o for o in context.selected_objects if o.type == "MESH" and o not in (cap, head)), None)
-        old = sc.hs_cap if sc.hs_cap is not None and sc.hs_cap != cap and sc.hs_cap.get("hs_cap_of") == head.name else None
+        old = _replaced_cap(sc, head, cap)
+        kept = sc.hs_cap if sc.hs_cap is not None and sc.hs_cap != cap and old is None else None
         cap, info = hs.fit_cap(cap, head, from_head=src, offset=self.offset, subdivide=self.subdivide,
                                name="HairCap" if old is None else cap.name)
         if src is not None:
@@ -1000,7 +1024,8 @@ class HS_OT_fit_cap(bpy.types.Operator):
         sc.hs_cap = cap
         hair = hs.use_cap(cap, head)
         fit = f"lined up from {src.name} (mean {info['mean_mm']} mm, scale {info['scale']}); " if info else ""
-        self.report({"INFO"}, f"{cap.name}: {fit}{len(cap.data.polygons)} faces on {head.name}; {len(hair)} hair object(s) root on it")
+        self.report({"INFO"}, f"{cap.name}: {fit}{len(cap.data.polygons)} faces on {head.name}; {len(hair)} hair object(s) root "
+                              f"on it{_kept_note(kept)}")
         return {"FINISHED"}
 
 

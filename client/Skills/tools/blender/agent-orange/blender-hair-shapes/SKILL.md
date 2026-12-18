@@ -2217,7 +2217,8 @@ only adds the root of each converted lock and the strands.
     root on the outline nearest the press.
   - With a **Hair cap** set (the scene's, shown or hidden) roots go on the cap. A root aimed at the
     head outside it (the face, the neck) or past it goes to the cap's point nearest where it was aimed:
-    its edge. A cap made for another head (its `hs_cap_of` names another object) is not used.
+    its edge. A cap made for another head is not used: one parented or bound (Surface Deform, Shrinkwrap) to
+    another mesh, or tied to none and tagged (`hs_cap_of`) with another name (1.2.160).
   - A root moved later slides over the head (or the cap) and stays on it: dragged in Select, moved
     with G, or with the gizmo's move. It keeps the height it had over the surface, up to 1.2 % or the
     Distance from Head if that is more. A dragged root goes where the cursor aims. A root is the first
@@ -2412,6 +2413,24 @@ only adds the root of each converted lock and the strands.
     properties shows Live Preview and not Drag on Head; the pie with nothing selected has no Drag on Head; the
     property can still be set. **Not tried by hand in a window.** To check it: open the Hair tab's 3 Draw: Viewport
     panel (no Drag on Head row) and the Shift+right-click pie with nothing selected.
+- **A renamed head keeps its cap** (1.2.160). The Draw and the roots held at a save (`heads.scene_cap`), and Make and
+  Fit Hair Cap, used the Hair cap only when its `hs_cap_of` tag named the project's head, so renaming the head after
+  Make or Fit Hair Cap put roots back on the skin, and a different head given the old name took the first head's
+  cap. Now `heads.cap_of(cap, head)` goes by what ties the cap first: parented to the head or with a Surface Deform
+  or Shrinkwrap onto it, it is the head's, whatever its tag says; tied only to other meshes and tagged, it is not;
+  else the tag, as before (an untagged cap, the person's own, is used). The cap is only read: nothing is retagged,
+  renamed, shown or edited. Make and Fit Hair Cap replace (delete or hide) the old Hair cap only when it is this
+  head's by both its tag and its ties (`_replaced_cap`): tagged with the head's name and tied to no mesh but the head.
+  A cap whose tag names another head, or which is tied to any other mesh (even when also tied to this head, say
+  parented to it with a Shrinkwrap onto another), is left as it was and the report says so.
+  - Tested in background Blender (`tests/cap_owner.py`, a ball head and a cap made the add-on's way): with the head
+    renamed and the cap disabled in viewports, the ground, the Draw's rules, the Draw operator and a root held at a
+    save all put a root aimed at the forehead on the cap's edge, before and after a save and reload, and neither
+    object changed; with another head given the old name its roots stay on it and Fit Hair Cap leaves the first
+    cap alone; a cap tagged and tied to this head but also to another mesh (Surface Deform or Shrinkwrap on another,
+    or parented to another and bound to this one) is not replaced, and Make Hair Cap keeps it; a table of `cap_of`
+    cases. **Not tried by hand in a window.** To check it: Make Hair Cap, rename the
+    head, draw a hair whose root starts on the forehead (it should go to the hairline).
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Simplify > Keep All** (1.2.68) keeps every sampled point as an anchor, including the extra
     samples at steep edges. Use it for a precise trace. Even the lowest By Tolerance setting fits a

@@ -40,6 +40,55 @@ def made(ob):
     return False
 
 
+CAP_TIES = ('SURFACE_DEFORM', 'SHRINKWRAP')                         # modifiers whose target is the head a cap lies on (Make and Fit Hair Cap bind one)
+
+
+def cap_ties(cap):
+    """the meshes hair cap `cap` is tied to: its parent, and the targets of its Surface Deform and Shrinkwrap
+    modifiers (an armature or an empty is no tie)"""
+    ties = []
+    for t in (cap.parent, *(getattr(m, 'target', None) for m in cap.modifiers if m.type in CAP_TIES)):
+        if t is not None and t.type == 'MESH' and all(t != u for u in ties):
+            ties.append(t)
+    return ties
+
+
+def cap_of(cap, head):
+    """(ours, Hair from Shapes 1.2.160) whether hair cap `cap` is `head`'s scalp, so roots may go on it. A cap the
+    add-on made is tagged `hs_cap_of` with its head's name when made, parented to the head and bound to it (Surface
+    Deform); a name changes and can be taken by another object, a tie does not. So: never the head itself; yes when
+    the cap is tied to `head` (cap_ties), whatever its tag says (the head renamed); no when it is tied only to other
+    meshes and tagged (made for another head, whatever its tag says); else the tag, as up to 1.2.159: untagged (the
+    person's own cap, set as the Hair cap) yes, tagged with `head`'s name yes. With no head: untagged only. Reads
+    the objects alone: nothing is written, and a cap disabled in viewports is judged the same"""
+    if cap is None or (head is not None and cap == head):
+        return False
+    tag = cap.get('hs_cap_of')
+    if head is None:
+        return tag is None
+    ties = cap_ties(cap)
+    if any(t == head for t in ties):
+        return True
+    if tag is None:
+        return True
+    return not ties and tag == head.name
+
+
+def scene_cap(scene, root):
+    """the scene's Hair cap (Scene.hs_cap) when it is the scalp of project `root`'s head (cap_of), else None. The head
+    is the project's (session.head_object), else the Hair tab's Head (Scene.hs_surface: a project made without
+    attaching its head), as ops_curves.hair_head finds it"""
+    from . import session
+    cap = getattr(scene, 'hs_cap', None)
+    if cap is None:
+        return None
+    head = session.head_object(root)
+    if head is None:
+        head = getattr(scene, 'hs_surface', None)
+        head = head if head is not None and head.type == 'MESH' else None
+    return cap if cap_of(cap, head) else None
+
+
 def head_poll(_owner, ob):
     """the Head field's poll: a mesh that can be a head (made() is False)"""
     return ob is not None and ob.type == 'MESH' and not made(ob)
