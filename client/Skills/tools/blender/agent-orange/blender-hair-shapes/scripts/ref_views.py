@@ -47,10 +47,15 @@ def guess_angle(path):
 
 
 def head_of(context):
-    """The head the views aim at: the Head field, else the active mesh."""
+    """The head the views aim at: the Head field, else the head guessed from the active object (1.2.141: never a hair
+    cap or a mesh the add-on made, and a mesh lying on its mesh parent, as a cap on its head, gives way to it)."""
     ob = context.scene.hs_surface
-    if ob is None and context.active_object is not None and context.active_object.type == "MESH":
-        ob = context.active_object
+    if ob is None and context.active_object is not None:
+        try:
+            from .hairmesh.blender import heads
+            ob = heads.guess(context.active_object)
+        except ImportError:
+            ob = context.active_object if context.active_object.type == "MESH" else None
     return ob
 
 

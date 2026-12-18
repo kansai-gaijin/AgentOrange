@@ -182,6 +182,7 @@ def fit_reference(mesh, source, target, name=None):
     bpy.context.scene.collection.objects.link(fitted)
     fitted.matrix_world = transform
     fitted.hide_render = True
+    fitted["hs_made"] = "reference"                                 # (1.2.141: never guessed as a head)
     fitted.hide_set(True)
     return fitted, {"scale": scale, "rms_mm": float(rms * 1000)}
 

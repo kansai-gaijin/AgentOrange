@@ -3038,6 +3038,7 @@ def collision_proxy(context, head, angle=PROXY_ANGLE, floor=0.0):
     ob.matrix_world = m.copy()
     ob.display_type = 'WIRE'
     ob.hide_render = True
+    ob['hs_made'] = 'proxy'                                         # (1.2.141: never guessed as a head, heads.made)
     return ob
 
 

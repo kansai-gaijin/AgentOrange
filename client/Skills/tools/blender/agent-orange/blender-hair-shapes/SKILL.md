@@ -2377,6 +2377,24 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     Material. **Not tried by hand.** To check it: grow hair, open the Check panel, click Hair Inside Head?, read
     the pop-up; click Bare Scalp (red on the cap where no hair is), then the X; select one hair object and click
     Count Strands.
+- **The head, not the cap (1.2.141):** when the add-on guesses the head, it is never a hair cap, a mesh
+  the add-on made, or hair, and a mesh parented to a mesh it lies on (a cap on its head) gives way to that
+  parent. This covers New Project's dialog (its **Head** field is now filled from the active object by
+  that rule, and can be changed there; a note says when the active mesh was a cap and the head under it
+  was proposed instead), the Reference Views' head when the Hair tab's Head is empty, and the Hair tab's
+  **Head** field: its list and eyedropper leave out hair caps (`hs_cap_of`, or any scene's Hair cap),
+  Hair Shapes curves and built meshes, collision proxies (tagged `hs_made` from 1.2.141, or named
+  "... Collision Proxy" before), fitted references and the scene's Reference. "Lies on": at least 80 % of
+  its vertices are within 5 % of its own size of the parent's surface (as stored, no modifiers).
+  - From Python nothing changes: `bpy.ops.hairmesh.new_project()` without `head=` takes the active
+    mesh as before, and `S.project(head)` the head given. `head="Name"` picks the head by name.
+  - Tested in background (`tests/head_pick.py`): a ball head moved off the world's middle, a cap of
+    one's own (no tag) over its top parented to it and active, a hat parented to the head but 40 cm
+    above it, a cap the add-on would tag, a proxy, a fitted reference, a built mesh and a hair object.
+    **Not tried by hand in a window.** To check it by hand: parent a cap mesh to the head, click the
+    cap in the viewport, then Hair > + beside Project: the dialog's Head should name the head, with a
+    note about the cap. Click the Head field's eyedropper and click the cap: it should not take it
+    (Blender keeps the field as it was); click the head: it should.
 - Turn off **Attach Head to Project** in New Project, or use `S.project(head, name, attach_head=False)`,
   to read a head without changing its tags or parent. Keep the project root and the head together
   yourself when moving or appending such a project.

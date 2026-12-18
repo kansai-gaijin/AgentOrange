@@ -250,6 +250,17 @@ def _head_changed(scene, context):
         print(f"Hair from Shapes: {ob.name} is the Head, but not the project's head: {e}")
 
 
+def _head_poll(_scene, ob):
+    """The Head field lists meshes that can be a head (1.2.141: no hair cap, no mesh the add-on made)."""
+    if ob.type != "MESH":
+        return False
+    try:
+        from .hairmesh.blender import heads
+    except ImportError:
+        return True
+    return not heads.made(ob)
+
+
 def _grow_on(context, ob=None):
     """What hair is attached to when baked: the hair cap when there is one, else the head."""
     return context.scene.hs_cap or _surface(context, ob)
@@ -2374,9 +2385,11 @@ def register():
                                              description="The scalp the hair grows from (hair_cap()); roots go on it, "
                                                          "and bakes attach to it")
     bpy.types.Scene.hs_surface = PointerProperty(type=bpy.types.Object, name="Head",
-                                                 poll=lambda _s, o: o.type == "MESH", update=_head_changed,
+                                                 poll=_head_poll, update=_head_changed,
                                                  description="The head the hair grows from (needs a UV map for baking). "
-                                                             "With a Hair Shapes project picked, its head too")
+                                                             "With a Hair Shapes project picked, its head too. The list "
+                                                             "and the eyedropper leave out the hair cap and the meshes "
+                                                             "the add-on made")
     bpy.types.Scene.hs_material = PointerProperty(type=bpy.types.Material, name="Material",
                                                   description="The material new hair gets")
     bpy.types.Scene.hs_viewport = FloatProperty(name="Viewport", default=0.1, min=0.0, max=1.0, update=_viewport_share,

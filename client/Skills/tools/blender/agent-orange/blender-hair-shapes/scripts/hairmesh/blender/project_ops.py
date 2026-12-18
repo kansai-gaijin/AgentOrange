@@ -200,13 +200,26 @@ def use_as_head(context, root, ob):
     return head, proj
 
 
-def _head_candidate(context):
-    """New Project's head: the active mesh, else the Hair tab's Head (Scene.hs_surface) when one is set"""
+def _head_given(context):
+    """New Project's head when it is run without its dialog (from Python): the active mesh, else the Hair tab's Head
+    (Scene.hs_surface) when one is set, as before 1.2.141"""
     ob = context.view_layer.objects.active
     if ob is not None and ob.type == 'MESH':
         return ob
     ob = getattr(context.scene, 'hs_surface', None)
     return ob if ob is not None and ob.type == 'MESH' and ob.name in context.scene.objects else None
+
+
+def _head_candidate(context):
+    """New Project's guess for the head (1.2.141, heads.guess): from the active object, never a hair cap, a mesh the
+    add-on made or hair, and a mesh lying on the mesh it is parented to (a cap on its head) gives way to that parent;
+    else from the Hair tab's Head (Scene.hs_surface) the same way"""
+    from . import heads
+    for ob in (context.view_layer.objects.active, getattr(context.scene, 'hs_surface', None)):
+        got = heads.guess(ob) if ob is not None else None
+        if got is not None and got.name in context.scene.objects:
+            return got
+    return None
 
 
 def start_group(context, root):
@@ -226,13 +239,17 @@ def start_group(context, root):
 
 
 class HAIRMESH_OT_new_project(bpy.types.Operator):
-    """Start a Hair Shapes project in this scene: a root Empty with the project kept as text inside the .blend. The active mesh can be its head (where the hair is drawn)"""
+    """Start a Hair Shapes project in this scene: a root Empty with the project kept as text inside the .blend. Its head (where the hair is drawn) is proposed from the active object, never a hair cap: check it in the dialog"""
     bl_idname = 'hairmesh.new_project'
     bl_label = 'New Hair Shapes Project'
     bl_options = {'REGISTER', 'UNDO'}
 
     name: StringProperty(name='Name', description='Project name (also the name of the text datablocks and of the .hairmesh file on export)', default='hair-project')
-    use_head: BoolProperty(name='Active Mesh Is the Head', description="The active Mesh object's geometry becomes the project's head, in the root's local space", default=True)
+    use_head: BoolProperty(name='Use a Head', description="The head mesh's geometry becomes the project's head (the surface the hair is drawn on), in the root's local space", default=True)
+    head: StringProperty(name='Head', options={'SKIP_SAVE'},
+                         description='The mesh the hair is drawn on. Proposed from the active object: never a hair cap or a mesh the add-on made, '
+                                     'and a mesh lying on the mesh it is parented to (a cap on its head) gives way to that parent. Pick another here if it is wrong. '
+                                     'Empty (from Python): the active mesh')
     attach_head: BoolProperty(name='Attach Head to Project', default=True,
                               description="Tag the head and parent it to the project when possible. Turn off to read the head without changing the object or its hierarchy")
     first_group: BoolProperty(name='Start with a Group', default=False, options={'SKIP_SAVE'},
@@ -246,17 +263,32 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
     def invoke(self, context, event):
         ob = _head_candidate(context)
         self.use_head = ob is not None
+        self.head = ob.name if ob is not None else ''
         if not self.properties.is_property_set('first_group'):
             self.first_group = True                                 # (1.2.137: by hand a project starts with a group, so Build Meshes has one)
         return context.window_manager.invoke_props_dialog(self)
 
+    def _head(self, context):
+        """the head this run uses: the Head picked in the dialog, else (from Python) the active mesh"""
+        if self.head:
+            ob = context.scene.objects.get(self.head)
+            return ob if ob is not None and ob.type == 'MESH' else None
+        return _head_given(context)
+
     def draw(self, context):
         layout = self.layout
         layout.prop(self, 'name')
-        ob = _head_candidate(context)
-        row = layout.row(); row.enabled = bool(ob is not None and ob.type == 'MESH')
-        row.prop(self, 'use_head', text=f'Head: {ob.name}' if ob is not None and ob.type == 'MESH' else 'Head: (no active mesh)')
-        if row.enabled and self.use_head:
+        ob = self._head(context)
+        row = layout.row()
+        row.prop(self, 'use_head', text='')
+        sub = row.row(); sub.enabled = self.use_head
+        sub.prop_search(self, 'head', context.scene, 'objects', text='Head', icon='MESH_DATA')
+        active = context.view_layer.objects.active
+        if self.use_head and ob is None:
+            layout.label(text='Pick the head mesh (the face and scalp), or untick to start without one', icon='INFO')
+        elif self.use_head and active is not None and active != ob and active.type == 'MESH' and _head_candidate(context) == ob:
+            layout.label(text=f'{active.name} (active) is a cap or lies on the head, so {ob.name} is proposed', icon='INFO')
+        if self.use_head and ob is not None:
             layout.prop(self, 'attach_head')
         layout.prop(self, 'first_group')
 
@@ -266,7 +298,7 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
             name = name[:-len('.hairmesh')]
         from . import live
         live.drop_orphans()                                         # (the previews Blender's delete left: the natural step after it, inside this undo step — the review of lot 1.2c; before the active object is read, which may be one of them)
-        ob = _head_candidate(context)
+        ob = self._head(context)
         head_ob = ob if self.use_head and ob is not None else None
         proj = edit.new_project(name + '.hairmesh')
         root, root_col = make_root(context, name, proj, scale=1.0)
