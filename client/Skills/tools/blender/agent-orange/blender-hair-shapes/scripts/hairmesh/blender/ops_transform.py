@@ -203,6 +203,8 @@ class _Transform:
         self.on_head = bool(context.scene.hairmesh.drag_on_head and self.surface_ok)   # (Drag on Head: G as with Alt held, unless an axis or a typed value)
         from .ops_draw import RootKeep
         self.roots_keep = RootKeep(context, v.root, v.P, tg.anchors) if self.mode == 'translate' else None   # (1.2.132: a root moved slides over the head)
+        from .snapping import Snapper
+        self.snapper = Snapper.of(context, v, tg.anchors, self.follow.names) if self.mode == 'translate' else None   # (1.2.150: Blender's snapping)
         from .ops_gizmo import frame
         self.gz_q = frame(v.P, tg, context.scene.hairmesh.gizmo_space)[1]   # (the gizmo's own axes, when it is on: not the constraint's)
         self.cons = None                                             # (axis, local, plane) or None
@@ -298,6 +300,11 @@ class _Transform:
         if self.mode == 'translate':
             if typed is not None:
                 return proxy(st, 'translate', axes[0], typed)
+            # (1.2.150) Blender's snapping: the magnet, turned the other way while Ctrl is held; with nothing found (or
+            # Snap To's Increment) the steps of the view's grid along the axes, as Ctrl gave before
+            sn = getattr(self, 'snapper', None)
+            snap_on = sn.on(ctrl) if sn is not None else ctrl
+            inc = snap_on and (sn is None or 'INCREMENT' in sn.elements())
             if cons and not cons[2]:
                 t = self._param(self.virt)
                 if t is not None and self.t0 is not None:
@@ -308,7 +315,10 @@ class _Transform:
                     d = (self.virt.y - self.m0.y) * self.ps * (1 if self._dir(cons[0]).dot(self.cam) > 0 else -1)
                 else:
                     return None
-                if ctrl:
+                got = self._snapped(event, self._dir(cons[0]).clone().multiplyScalar(d), [self._dir(cons[0])], None, ctrl)
+                if got is not None:
+                    return got
+                if inc:
                     d = snap(d, self.step)
                 return proxy(st, 'translate', cons[0], d)
             hp = self._hit_plane(self.virt) if self.hit0p is not None else None
@@ -319,12 +329,15 @@ class _Transform:
                 if h is None or self.hit0 is None:
                     return None
                 d = h.sub(self.hit0)
-            if ctrl or cons:
+            got = self._snapped(event, d, None, self._dir(cons[0]) if cons else None, ctrl)
+            if got is not None:
+                return got
+            if inc or cons:
                 # the offset in the frame's axes: the excluded axis taken out (a plane), each snapped (Ctrl)
                 pos = st.pos.clone()
                 for k in axes:
                     u = self._dir(k); x = d.dot(u)
-                    pos.addScaledVector(u, snap(x, self.step) if ctrl else x)
+                    pos.addScaledVector(u, snap(x, self.step) if inc else x)
                 return pos, st.quat.clone(), V3(1, 1, 1)
             return st.pos.clone().add(d), st.quat.clone(), V3(1, 1, 1)
         if self.mode == 'rotate':
@@ -345,6 +358,21 @@ class _Transform:
         if not cons:
             return st.pos.clone(), st.quat.clone(), V3(f, f, f)
         return proxy(st, 'scale', cons[0], f, plane=cons[2])
+
+    def _snapped(self, event, d, axes, normal, ctrl):
+        """(1.2.150) the proxy where Blender's snapping puts the move `d` (model space; `axes` / `normal`: the constraint),
+        or None when it snaps to nothing: a vertex, an edge or a face near the cursor (snapping.snapped; the steps of
+        Increment are the caller's)"""
+        sn = getattr(self, 'snapper', None)
+        if sn is None:
+            return None
+        from .snapping import snapped
+        lead = len(self.st.list) - 1 if not self.tg.items else -1
+        got, t = snapped(sn, self.last.x, self.last.y, self.st.starts, d, lead, axes, normal, ctrl, increment=False)
+        drawmod.snap_mark = tuple(sn.mark) if sn.mark is not None else None
+        if got is d:
+            return None
+        return self.st.pos.clone().add(got), self.st.quat.clone(), V3(1, 1, 1)
 
     def _apply(self, context, event, alt=None):
         r = self._compute(event)
@@ -462,7 +490,7 @@ class _Transform:
 
     def _finish(self, context):
         live.header(context.area, None)
-        set_drag(None, None)
+        set_drag(None, None); drawmod.snap_mark = None
         from .ops_gizmo import attach_drag_end
         attach_drag_end()
         drawmod.snap_curve = None; drawmod.weld_cand = None
@@ -543,7 +571,7 @@ class _Transform:
 
     def _cancel(self, context):
         live.header(context.area, None)
-        set_drag(None, None)
+        set_drag(None, None); drawmod.snap_mark = None
         drawmod.snap_curve = None; drawmod.weld_cand = None
         self.undo.restore(); self.follow.reset()
         CM.markAnchorsDirty(self.P, self.anchors); self.P.rev += 1
@@ -573,7 +601,7 @@ class _Transform:
                 self._drop(context, self.P, select_back=r is not None and r.as_pointer() == getattr(self, 'root_ptr', None))
             except Exception:
                 errorlog.record('transform: cancel')                # (never raised: Blender is ending the modal; written, so a model left apart from its text is seen)
-        drawmod.snap_curve = None; drawmod.weld_cand = None
+        drawmod.snap_curve = None; drawmod.weld_cand = None; drawmod.snap_mark = None
         from .ops_gizmo import attach_drag_end
         attach_drag_end()
         set_drag(None, None)

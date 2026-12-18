@@ -208,6 +208,8 @@ class _AnchorDragMixin:
         self.head_ok = P.head is not None and P.head.visible and head_visible(v.root)
         from .ops_draw import RootKeep
         self.roots_keep = RootKeep(context, v.root, P, anchors)     # (1.2.132: a root moved slides over the head)
+        from .snapping import Snapper
+        self.snapper = Snapper.of(context, v, anchors)              # (1.2.150: Blender's snapping)
         # a drag whose locks are slow to rebuild (a big sheet: every curve joined by walls is one lock) holds the root:
         # the curves follow the cursor, the walls follow at the release — as the slide and the sliders do (4.2c)
         moved = set(anchors)
@@ -255,8 +257,24 @@ class _AnchorDragMixin:
             self._after_move(context)
             return
         edit.dragAnchors(P, d, ray)
+        self._snap(P, d, event)
         self._keep_roots(P, d, ray)
         self._after_move(context)
+
+    def _snap(self, P, d, event):
+        """(1.2.150) Blender's snapping: the moved anchors together onto the target near the cursor (snapping.py)"""
+        sn = getattr(self, 'snapper', None)
+        if sn is None or not d.moved:
+            return
+        from ..core.curves import markAnchorsDirty
+        from .snapping import snapped
+        free = d.list[d.lead].pos.clone().sub(d.starts[d.lead])
+        got, _t = snapped(sn, event.mouse_region_x, event.mouse_region_y, d.starts, free, d.lead, ctrl=event.ctrl)
+        drawmod.snap_mark = tuple(sn.mark) if sn.mark is not None else None
+        if got is not free:
+            for a, s in zip(d.list, d.starts):
+                a.pos.copy(s).add(got)
+            markAnchorsDirty(P, d.list); P.rev += 1
 
     def _keep_roots(self, P, d, ray):
         """(1.2.132) the roots dragged back on the head: the one under the cursor where the cursor aims"""
@@ -294,7 +312,7 @@ class _AnchorDragMixin:
         live.hold(v.root.name, False)                               # (the update below builds what the drag held back)
         from .ops_gizmo import attach_drag_end
         attach_drag_end()
-        drawmod.snap_curve = None; drawmod.weld_cand = None
+        drawmod.snap_curve = None; drawmod.weld_cand = None; drawmod.snap_mark = None
         live.header(context.area, None)
         if cancel:
             # Blender's Esc convention (the original has no cancel: a release always commits): back where it started,
@@ -475,7 +493,7 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
         from .ops_gizmo import attach_drag_end
         modal_keys.clear(context)
         pointer.release('select')                                   # (the paint stroke's pointer, if it asked for one)
-        attach_drag_end(); drawmod.overlay = None; drawmod.snap_curve = None; drawmod.weld_cand = None
+        attach_drag_end(); drawmod.overlay = None; drawmod.snap_curve = None; drawmod.weld_cand = None; drawmod.snap_mark = None
         v = getattr(self, 'view', None)
         if v is None:
             return
@@ -516,6 +534,9 @@ class HAIRMESH_OT_select(_AnchorDragMixin, bpy.types.Operator):
             return {'RUNNING_MODAL'}
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
             return self._release(context, event)
+        if event.type in {'LEFT_CTRL', 'RIGHT_CTRL'} and self.mode == 'drag' and event.value in {'PRESS', 'RELEASE'}:
+            self._drag_move(context, event)                         # (1.2.150: Ctrl turns snapping the other way at once)
+            return {'RUNNING_MODAL'}
         if event.type in {'LEFT_ALT', 'RIGHT_ALT'} and self.mode == 'drag' and event.value in {'PRESS', 'RELEASE'}:
             self._drag_move(context, event, alt=event.value == 'PRESS')   # (lot 4.7b item 6: at once, not at the next move)
             return {'RUNNING_MODAL'}

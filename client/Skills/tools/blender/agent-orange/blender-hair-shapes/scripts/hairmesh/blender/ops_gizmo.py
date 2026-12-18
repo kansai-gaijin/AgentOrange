@@ -734,6 +734,8 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         self.follow = MeshFollow(v.root, self.st); self.M = None   # (4.0: the converted meshes inside follow the drag)
         from .ops_draw import RootKeep
         self.roots_keep = RootKeep(context, v.root, v.P, tg.anchors) if self.mode == 'TRANSLATE' else None   # (1.2.132: a root moved slides over the head)
+        from .snapping import Snapper
+        self.snapper = Snapper.of(context, v, tg.anchors, self.follow.names) if self.mode == 'TRANSLATE' else None   # (1.2.150: Blender's snapping)
         set_drag(self.st.pos, self.st.quat, v.root)
         context.window_manager.modal_handler_add(self)
         live.header(context.area, HEADER, KEYS)
@@ -793,6 +795,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
                 if h is None or self.hit0 is None:
                     return
                 self.pos = st.pos.clone().add(h.sub(self.hit0))
+            self._snap(event)
         elif self.mode == 'ROTATE':
             a = self._screen_angle(event)
             d = a - self.a_last
@@ -832,6 +835,21 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             attach_preview(v, v.P, [a for a, _p in self.undo.pos])  # (4.4: the connectors and the Attach dot; a turn or a scale never attaches)
         context.area.tag_redraw()
 
+    def _snap(self, event):
+        """(1.2.150) Blender's snapping on the move: the proxy (and the anchors with it) onto the target near the cursor,
+        along the handle's axis when one was grabbed; the Increment steps from where the move began (snapping.py)"""
+        sn = getattr(self, 'snapper', None)
+        if sn is None:
+            return
+        from .snapping import snapped
+        st = self.st
+        d = self.pos.clone().sub(st.pos)
+        lead = len(st.list) - 1 if not st.items else -1
+        got, _t = snapped(sn, event.mouse_region_x, event.mouse_region_y, st.starts, d, lead, [self.dir] if self.k is not None else None, None, event.ctrl)
+        drawmod.snap_mark = tuple(sn.mark) if sn.mark is not None else None
+        if got is not d:
+            self.pos = st.pos.clone().add(got)
+
     def _scale_from_screen(self, event):
         """port of scaleFromScreen (6627), the screen in the original's convention (y down): the center (uniform):
         exp((dx - dy) / 250); an axis handle: its tip follows the pointer with a lever of at least 60 px"""
@@ -860,7 +878,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
         return sc
 
     def _end(self, context):
-        drawmod.snap_curve = None; drawmod.weld_cand = None
+        drawmod.snap_curve = None; drawmod.weld_cand = None; drawmod.snap_mark = None
         attach_drag_end()
         set_drag(None, None)
         live.header(context.area, None)
@@ -930,7 +948,7 @@ class HAIRMESH_OT_gizmo_drag(bpy.types.Operator):
             self.follow.reset()
         except Exception:
             pass
-        drawmod.snap_curve = None; drawmod.weld_cand = None
+        drawmod.snap_curve = None; drawmod.weld_cand = None; drawmod.snap_mark = None
         attach_drag_end()
         set_drag(None, None)
 

@@ -421,6 +421,7 @@ snap_curve = None                                                   # S.snapCurv
 connectors_on = False                                               # 4.4: every crown's connectors shown while a curve end is dragged (ops_gizmo.attach_preview)
 attach_dot = None                                                   # 4.4: where the dragged end would attach (a world point), or None
 attach_curve = None                                                 # the id of the curve the dragged end would attach to (shown like the connectors, 4.4), or None
+snap_mark = None                                                    # 1.2.150: the target a move of anchors snaps to (a world point; snapping.py), drawn as Blender draws its own: a circle
 weld_cand = None                                                    # S.weldCand: the id of the anchor a dragged anchor would weld into (findWeldCandidate during the drag), or None
 WELD_PX = 16.0                                                      # the candidate's dot (1409)
 overlay = None                                                      # the Select tool's 2D overlay in region pixels: ('box', x0, y0, x1, y1) | ('circle', x, y, r) | ('paint', x, y, r) | ('line', x0, y0, x1, y1) (the Scissors' stroke) | ('gline', ...) (the Guides' line) | ('aline', ...) (the RMB line, 1.1f) | None
@@ -1742,6 +1743,8 @@ def _draw_2d():
     if not owner.visible(ctx) or not tool.is_active(ctx) or not overlays_on(ctx):
         return
     _draw_banner(ctx)
+    if snap_mark is not None:
+        _draw_snap_mark(ctx)
     if overlay is None:
         return
     pts = overlay_points(overlay)
@@ -1787,6 +1790,26 @@ def _draw_2d():
     polyline2d(region, [(x + lw, y - lw) for x, y, _z in [*pts, pts[0]]], OVERLAY_SHADOW, lw, smooth=not straight)
     polyline2d(region, [*pts, pts[0]], OVERLAY_LINE, lw, smooth=not straight)
     gpu.state.blend_set('NONE')
+
+
+def _draw_snap_mark(ctx):
+    """1.2.150: the snap target of a move of anchors (snap_mark), as Blender marks its own: a circle round it, 6 px across
+    at UI scale 1, a dark line under a white one"""
+    try:
+        import gpu
+        from bpy_extras import view3d_utils
+        region, rv3d = ctx.region, ctx.region_data
+        s = view3d_utils.location_3d_to_region_2d(region, rv3d, snap_mark) if rv3d is not None else None
+        if s is None:
+            return
+        ui = pick.ui_scale(ctx); lw = pick.line_scale(ctx); r = 6.0 * ui
+        ring = [(s.x + r * math.cos(k * math.pi / 12), s.y + r * math.sin(k * math.pi / 12)) for k in range(25)]
+        gpu.state.blend_set('ALPHA')
+        polyline2d(region, [(x + lw, y - lw) for x, y in ring], OVERLAY_SHADOW, 2.0 * lw)
+        polyline2d(region, ring, OVERLAY_LINE, 1.5 * lw)
+        gpu.state.blend_set('NONE')
+    except Exception:
+        errorlog.record('draw: the snap target')
 
 
 def register():

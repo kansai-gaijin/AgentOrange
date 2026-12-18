@@ -2241,6 +2241,35 @@ only adds the root of each converted lock and the strands.
     head). From the front, draw a lock that leaves the side of the head and sweeps out past the head's
     outline: while inside the outline it bends round, and as it crosses, the whole lock should flatten
     onto the plane facing you.
+- **Snapping when moving anchors** (1.2.152): the drag in Select, G (and E's extrude) and the gizmo's move snap as
+  Blender's own move of mesh vertices does, from the scene's snapping settings (the magnet in the 3D View's header,
+  Shift+Tab, and its Snap To / Snap Base pop-over).
+  - The magnet on: every move snaps. Ctrl held during the move turns it the other way (on while held with the
+    magnet off). Snap To's Affect > Move must be on (it is by default). R and S do not snap (they keep Ctrl's 5° and
+    0.1 steps).
+  - **Vertex**: the vertices of every mesh shown in the viewport (the head, the hair cap, a reference mesh, any
+    other) and the other Hair Shapes anchors. **Edge**: the meshes' edges, at the point under the cursor.
+    **Face Project** ("Face" in the list): the surface under the cursor. **Face Nearest**: the surface point
+    nearest to where the move puts the anchor. **Edge Center**, **Face Center**, **Origin** too. **Increment**:
+    steps of the view's grid (a power of ten of about 20 px, as G's Ctrl steps before), from where the move began;
+    with Absolute Grid Snap (or **Grid**) the world's grid at that step. Volume and Edge Perpendicular are not
+    followed.
+  - A vertex or an edge counts within 30 px of the cursor (Blender's own distance); one hidden behind a mesh is
+    passed over, unless Blender's X-Ray is on. A vertex wins over an edge, an edge over the face under the cursor;
+    Increment applies when nothing else is in reach. The meshes the add-on builds itself (the live walls, the built
+    lock meshes) are not snapped to.
+  - Snap Base: Closest (the moved anchor nearest to the target), Active (the anchor under the cursor in a drag; the
+    one selected last in G), Median and Center (their middle).
+  - A move locked to an axis (G then X, or the gizmo's arrow) stays on it: the anchor goes as far along the axis as
+    the target. A small circle marks the target while the move snaps.
+  - Ctrl in G used to give the grid steps whatever the magnet said: with the default settings (magnet off, Snap To
+    Increment) it still does; with the magnet on, Ctrl now turns snapping off, as in Blender.
+  - Tested in background Blender (`tests/move.py`) with a stand-in 3D View (a perspective camera's projection
+    matrix) on a made-up ball head, a hair cap and a box beside it: each element above in a drag, Ctrl both ways,
+    a vertex hidden behind the head, G free and along X, the gizmo's view handle. **Not tried by hand in a
+    window.** To check it: turn the magnet on, Snap To Vertex, drag an anchor near a corner of a mesh (it should
+    jump onto it and show a small circle), hold Ctrl (it should follow the cursor again); Snap To Face Project and
+    drag over the head; press G then X with Vertex on and move near a vertex.
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Simplify > Keep All** (1.2.68) keeps every sampled point as an anchor, including the extra
     samples at steep edges. Use it for a precise trace. Even the lowest By Tolerance setting fits a
