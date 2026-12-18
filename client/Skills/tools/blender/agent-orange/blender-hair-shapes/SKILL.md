@@ -2969,6 +2969,27 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     Material. **Not tried by hand.** To check it: grow hair, open the Check panel, click Hair Inside Head?, read
     the pop-up; click Bare Scalp (red on the cap where no hair is), then the X; select one hair object and click
     Count Strands.
+  - **No green on no strands, and This project only** (1.2.161). Hair Inside Head? said "No hair inside the head"
+    (green) when no strand was read at all, e.g. a scene of empty hair objects left by an old project. Its first
+    line is now green only when every checked object gave strands and none goes into the head, is off the cap or
+    runs backwards; else it is red and says how many objects gave none ("Nothing checked: ..." when none did) and
+    names the empty and the unread ones (the first three, then "and N more"). **This project only** (under the
+    Check buttons, `Scene.hs_check_project`, off by default) checks, with no hair selected, only the hair of the
+    project picked in 1 Setup: hair in its collection, shown or hidden, and hair elsewhere that grows from its
+    sections (Gather into Project's rule), not the empties of other projects; hair Gather into Project would bring in
+    is named as not checked. Selected hair still comes first; with no project picked it refuses rather than check
+    the whole scene. Bare Scalp's operator has **Measure only** (`measure_only=True`, `hs.coverage(name=None)`): no
+    attribute, the cap's visibility and the views as they were (a hidden cap is enabled only while it is read, as
+    `hs.coverage` does). Python as before: `check.hair_to_check(context, project=None)`,
+    `check.inside_lines(result, outside=())`, `check.bare(context, write=True)`, `check.LAST["scope"]`
+    ("selected", "project" or "scene"), `check.project_hair(scene)`.
+    - Tested in background Blender (`tests/check.py`): made-up report dicts (empty, unread, off-cap, backwards, 30
+      empties); a scene of 24 empty hair objects (half hidden) and one whose section is gone gives red, alone and
+      beside real hair; This project only checks the project's hidden hair and its loose strays (the same numbers
+      as `hs.report`/`hs.coverage` on them), names an older HairShapes' hair as outside, measures the blockout
+      before any hair, and refuses with no project; Measure only on a hidden, disabled cap leaves selection,
+      visibility and colour attributes as they were. **Not tried by hand in a window.** To check it: in a file
+      with old empty hair objects, click Hair Inside Head? (red), tick This project only and click again.
 - **The head, not the cap (1.2.141):** when the add-on guesses the head, it is never a hair cap, a mesh
   the add-on made, or hair, and a mesh parented to a mesh it lies on (a cap on its head) gives way to that
   parent. This covers New Project's dialog (its **Head** field is now filled from the active object by

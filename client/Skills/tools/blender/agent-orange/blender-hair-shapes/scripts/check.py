@@ -3,30 +3,78 @@
 
   Hair Inside Head?  hs.report(): strands that go into the head, roots off the hair cap, strands that run backwards
   Bare Scalp         hs.coverage(): the share of the hair cap no hair covers, the bare patches, shown in red on the cap
-                     until Clear Bare Scalp
+                     until Clear Bare Scalp; measure_only=True (1.2.161) writes and shows nothing (name=None)
   Check Through Head the Hair Shapes curves and walls that run through the head (hairmesh.through_head, unchanged)
   Count Strands      hs.strand_counts() (hair_shapes.strand_counts, unchanged; its table now also in a pop-up)
   Game Budget        hs.game_budget() (hair_shapes.game_budget, unchanged)
   Give Strays Their Hair's Material  shown when hair has a material and its strays have none (hs.strays_bare, 1.2.158)
 
-The hair checked is the selected hair, else every hair object in the scene. report() and coverage() read the
+The hair checked is the selected hair, else every hair object in the scene, or with This project only (1.2.161,
+the scene's hs_check_project) the hair of the project picked in 1 Setup. report() and coverage() read the
 hair as the viewport shows it: the Viewport share of 1 Setup (renders get all of it). Each button's
 numbers are kept in LAST, so a script (and tests/check.py) can read what the pop-up showed."""
+import sys
+
 import bpy
+from bpy.props import BoolProperty
 
 from . import hair_shapes as hs
 
-LAST = {}                   # "inside": report()'s dict, "bare": coverage()'s, "counts": strand_counts()'s
+LAST = {}                   # "inside": report()'s dict, "bare": coverage()'s, "counts": strand_counts()'s;
+                            # "scope": what the last check read ("selected", "project" or "scene")
+SCOPE = "hs_check_project"  # on the scene (1.2.161): with no hair selected, check only the picked project's hair
 BARE = "hs_bare"            # the colour attribute coverage() writes on the cap (red: bare)
 BARE_KEY = "hs_bare_shown"  # on the scene, while the bare scalp shows: what Clear Bare Scalp puts back
 SHARE_TIP = ("Reads the hair as the viewport shows it, at the Viewport share of 1 Setup (renders get all of "
              "it), so a full head stays quick")
 
 
-def hair_to_check(context):
-    """The selected hair objects, else every hair object (curves) in the scene."""
+def project_hair(scene):
+    """The hair of the project picked in 1 Setup (scene.hs_shapes), hidden or shown: the curves objects in its
+    collection (its Hair collection, its sections) and those elsewhere in the scene that grow from it (their Shapes
+    is one of its sections, or a strands section of one of its drawn groups; a bake by its source: Gather into
+    Project's rule). ValueError when no project is picked."""
+    from . import gather
+    shapes = scene.hs_shapes
+    if shapes is None:
+        raise ValueError("No project picked (1 Setup > Project): pick one, or untick This project only")
+    root = sys.modules[__package__]._project_root(shapes)           # (None: the HairShapes collection, no project)
+    tree = gather._tree(shapes)
+
+    def ours(ob):
+        if any(c in tree for c in ob.users_collection):
+            return True
+        if root is not None:
+            return gather._of_project(ob, tree, root)
+        return any(c in tree for c in hs._shape_collections(gather._source(ob)))
+    return [o for o in scene.objects if o.type == "CURVES" and ours(o)]
+
+
+def scope(context, project=None):
+    """What the checks read: "selected" (hair is selected), "project" (This project only) or "scene"."""
+    if any(o.type == "CURVES" for o in context.selected_objects):
+        return "selected"
+    on = getattr(context.scene, SCOPE, False) if project is None else project
+    return "project" if on else "scene"
+
+
+def hair_to_check(context, project=None):
+    """The selected hair objects; else, with This project only (project=None reads the scene's setting), the picked
+    project's hair (project_hair()); else every hair object (curves) in the scene."""
     sel = [o for o in context.selected_objects if o.type == "CURVES"]
-    return sel or [o for o in context.scene.objects if o.type == "CURVES"]
+    if sel:
+        return sel
+    if scope(context, project) == "project":
+        return project_hair(context.scene)
+    return [o for o in context.scene.objects if o.type == "CURVES"]
+
+
+def outside_hair(context, checked):
+    """With This project only: the hair Gather into Project would bring into the project that was not checked (it
+    grows from a HairShapes collection outside it), so the pop-up can say so."""
+    from . import gather
+    found = gather.outside(context)
+    return [o.name for o in (found[2] if found else []) if o not in checked]
 
 
 def _shapes(context):
@@ -40,7 +88,8 @@ def inside(context):
         raise ValueError("Set the Head first (1 Setup in the Hair tab): the check looks for hair inside it")
     hair = hair_to_check(context)
     if not hair:
-        raise ValueError("No hair to check: Grow Hair first, or select hair objects")
+        raise ValueError("This project has no hair: Grow Hair first, or select hair objects"
+                         if scope(context) == "project" else "No hair to check: Grow Hair first, or select hair objects")
     shapes = _shapes(context)
     return hs.report(hair, surface=head, shapes=shapes if shapes is not None else hs.SHAPES,
                      cap=context.scene.hs_cap)
@@ -59,9 +108,10 @@ def bare_targets(context):
     return scalp, hair
 
 
-def bare(context):
+def bare(context, write=True):
+    """hs.coverage() on bare_targets(); write=False measures only (name=None): nothing is written on the cap."""
     scalp, hair = bare_targets(context)
-    return hs.coverage(scalp, hair=hair, name=BARE)
+    return hs.coverage(scalp, hair=hair, name=BARE if write else None)
 
 
 def _views(context):
@@ -119,13 +169,23 @@ def clear_bare(context):
 
 # ---------------------------------------------------------------- what the pop-ups say
 
-def inside_lines(result):
-    """[(text, icon)] for report()'s dict."""
-    lines, total_in, total_off = [], 0, 0
+def _names(names, most=3):
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
+def inside_lines(result, outside=()):
+    """[(text, icon)] for report()'s dict. The first line is green only when strands were read in every object and
+    none goes into the head, none is off the cap and none runs backwards. outside: names of hair left out (This
+    project only)."""
+    lines, total_in, total_off, total_back, read, empty, unread = [], 0, 0, 0, 0, [], []
     for name, info in result.items():
         if info.get("strands") is None:
-            lines.append((f"{name}: not read ({info.get('unread', 'not evaluated')})", "ERROR"))
+            unread.append(name)
             continue
+        if not info["strands"]:
+            empty.append(name)
+            continue
+        read += info["strands"]
         bits = [f"{info['strands']:,} strands, {info['checked']:,} checked"]
         if "inside" in info:
             total_in += info["inside"]
@@ -134,19 +194,41 @@ def inside_lines(result):
             total_off += info["off_cap"]
             bits.append(f"{info['off_cap']} roots off the cap")
         if info.get("backwards"):
+            total_back += info["backwards"]
             bits.append(f"{info['backwards']} backwards")
         bad = info.get("inside") or info.get("off_cap") or info.get("backwards")
         lines.append((f"{name}: " + ", ".join(bits), "ERROR" if bad else "CHECKMARK"))
-    head = ("No hair inside the head" if not total_in else f"{total_in} strands go into the head: "
-            "Rest On Body or Keep Out Of Head, then check again")
-    lines.insert(0, (head, "CHECKMARK" if not total_in else "ERROR"))
+    missed = len(empty) + len(unread)
+    if not read:
+        head = (f"Nothing checked: no strands read in {len(result)} hair object{'s' if len(result) != 1 else ''}",
+                "ERROR")
+    elif total_in:
+        head = (f"{total_in} strands go into the head: Rest On Body or Keep Out Of Head, then check again", "ERROR")
+    elif missed:
+        head = (f"No hair inside the head in the strands read, but {missed} of {len(result)} hair objects gave none",
+                "ERROR")
+    elif total_off or total_back:
+        head = ("No hair inside the head, but some roots are off the cap or strands run backwards", "ERROR")
+    else:
+        head = ("No hair inside the head", "CHECKMARK")
+    top = [head]
     if total_off:
-        lines.insert(1, (f"{total_off} roots are more than 1 mm off the hair cap", "ERROR"))
-    return lines
+        top.append((f"{total_off} roots are more than 1 mm off the hair cap", "ERROR"))
+    if total_back:
+        top.append((f"{total_back} strands run backwards (tip nearer the section's start than the root)", "ERROR"))
+    if empty:
+        top.append((f"No strands in {len(empty)}: {_names(empty)}", "ERROR"))
+    if unread:
+        top.append((f"Not read (excluded from the view layer) {len(unread)}: {_names(unread)}", "ERROR"))
+    if outside:
+        top.append((f"Not checked, outside this project: {_names(list(outside))} (1 Setup > Gather into Project)",
+                    "INFO"))
+    return top + lines
 
 
-def bare_lines(result):
-    lines = [(f"Bare: {result['bare'] * 100:.1f}% of the scalp (red on it)", "INFO")]
+def bare_lines(result, shown=True, outside=()):
+    """[(text, icon)] for coverage()'s dict; shown=False: measured only, nothing on the cap."""
+    lines = [(f"Bare: {result['bare'] * 100:.1f}% of the scalp" + (" (red on it)" if shown else ""), "INFO")]
     for cm2, _centre, where in result["patches"][:8]:
         lines.append((f"{cm2:.1f} cm2 at {where}", "ERROR"))
     if len(result["patches"]) > 8:
@@ -155,7 +237,9 @@ def bare_lines(result):
         lines.append(("No bare patch over 1 cm2", "CHECKMARK"))
     if result.get("unread"):
         lines.append(("Not read (excluded from the view layer): " + ", ".join(result["unread"]), "ERROR"))
-    lines.append(("Clear Bare Scalp takes the red off", "INFO"))
+    if outside:
+        lines.append((f"Not counted, outside this project: {_names(list(outside))}", "INFO"))
+    lines.append(("Clear Bare Scalp takes the red off" if shown else "Measured only: nothing written or shown", "INFO"))
     return lines
 
 
@@ -182,7 +266,8 @@ def popup(context, title, lines, icon="VIEWZOOM"):
 
 class HS_OT_check_inside(bpy.types.Operator):
     """Check whether hair goes into the head: strands that dip under the skin, roots more than 1 mm off the hair
-    cap, strands that run backwards. The selected hair, else all of it (hs.report)"""
+    cap, strands that run backwards. The selected hair, else all of it, or with This project only the project's
+    (hs.report)"""
     bl_idname = "hair_shapes.check_inside"
     bl_label = "Hair Inside Head?"
 
@@ -196,19 +281,34 @@ class HS_OT_check_inside(bpy.types.Operator):
         except ValueError as e:
             self.report({"WARNING"}, str(e))
             return {"CANCELLED"}
-        LAST["inside"] = result
-        lines = inside_lines(result)
+        LAST["inside"], LAST["scope"] = result, scope(context)
+        lines = inside_lines(result, _outside(context))
         popup(context, "Hair Inside Head?", lines)
         self.report({"WARNING"} if lines[0][1] == "ERROR" else {"INFO"}, lines[0][0])
         return {"FINISHED"}
 
 
+def _outside(context):
+    """The names of the hair left out by This project only that Gather into Project would bring in."""
+    if scope(context) != "project":
+        return []
+    try:
+        return outside_hair(context, set(hair_to_check(context)))
+    except ValueError:
+        return []
+
+
 class HS_OT_check_bare(bpy.types.Operator):
     """Measure how much of the scalp no hair covers, and show it in red on the hair cap (Clear Bare Scalp takes it
-    off). The selected hair, else all of it; before any hair, the sections (hs.coverage)"""
+    off). The selected hair, else all of it, or with This project only the project's; before any hair, the sections
+    (hs.coverage)"""
     bl_idname = "hair_shapes.check_bare"
     bl_label = "Bare Scalp"
     bl_options = {"REGISTER", "UNDO"}
+
+    measure_only: BoolProperty(name="Measure only", default=False,
+                               description="Measure without writing the red on the hair cap or changing how the cap "
+                                           "and the views show (hs.coverage with name=None)")
 
     @classmethod
     def description(cls, _context, _props):
@@ -217,15 +317,16 @@ class HS_OT_check_bare(bpy.types.Operator):
     def execute(self, context):
         try:
             scalp, _hair = bare_targets(context)
-            result = bare(context)
+            result = bare(context, write=not self.measure_only)
         except ValueError as e:
             self.report({"WARNING"}, str(e))
             return {"CANCELLED"}
-        LAST["bare"] = result
-        show_bare(context, scalp)
-        popup(context, "Bare Scalp", bare_lines(result))
+        LAST["bare"], LAST["scope"] = result, scope(context)
+        if not self.measure_only:
+            show_bare(context, scalp)
+        popup(context, "Bare Scalp", bare_lines(result, not self.measure_only, _outside(context)))
         self.report({"INFO"}, f"Bare: {result['bare'] * 100:.1f}% of the scalp, {len(result['patches'])} patches "
-                              "over 1 cm2 (red on the hair cap)")
+                              "over 1 cm2" + (" (measured only)" if self.measure_only else " (red on the hair cap)"))
         return {"FINISHED"}
 
 
@@ -291,7 +392,18 @@ class HS_PT_check(bpy.types.Panel):
         if hasattr(bpy.types, "HAIRMESH_OT_through_head"):
             col.operator("hairmesh.through_head", icon="MOD_MASK")
         n = sum(o.type == "CURVES" for o in context.selected_objects)
-        col.label(text=f"Checks the selected hair ({n})" if n else "Checks all the hair (none selected)", icon="INFO")
+        sc = context.scene
+        if n:
+            col.label(text=f"Checks the selected hair ({n})", icon="INFO")
+        elif getattr(sc, SCOPE, False):
+            try:
+                col.label(text=f"Checks this project's hair ({len(project_hair(sc))})", icon="INFO")
+            except ValueError:
+                col.label(text="No project picked (1 Setup)", icon="ERROR")
+        else:
+            col.label(text="Checks all the hair (none selected)", icon="INFO")
+        if sc.hs_shapes is not None or getattr(sc, SCOPE, False):
+            col.prop(sc, SCOPE)
         col = lay.column(align=True)
         col.operator("hair_shapes.strand_counts", icon="LINENUMBERS_ON")
         col.operator("hair_shapes.game_budget", icon="SORTSIZE")
@@ -303,6 +415,11 @@ CLASSES = (HS_OT_check_inside, HS_OT_check_bare, HS_OT_clear_bare, HS_OT_strays_
 
 
 def register():
+    setattr(bpy.types.Scene, SCOPE, BoolProperty(
+        name="This project only", default=False,
+        description="With no hair selected, Hair Inside Head? and Bare Scalp check only the hair of the project picked "
+                    "in 1 Setup (in its collection or growing from its sections), shown or hidden, not every hair "
+                    "object in the scene"))
     for c in CLASSES:
         bpy.utils.register_class(c)
 
@@ -310,3 +427,4 @@ def register():
 def unregister():
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
+    delattr(bpy.types.Scene, SCOPE)
