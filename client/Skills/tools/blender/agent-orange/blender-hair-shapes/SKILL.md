@@ -1902,6 +1902,45 @@ Build all of this in one collection, `HairShapes`.
     vertices out (G), Tab back: the braid should be drawn again on the new shape; Ctrl+Z twice; Add Gather Point and
     move it with G; Grow Hair.
   - Not in this version: cornrows, French and Dutch braids, Make Editable, and Grow Hair as one button.
+- **Cornrows: a braid lying on the scalp along your curve** (1.2.144): a flat three-strand braid pressed onto the hair
+  cap, taking hair in from the scalp beside it as it goes, as a cornrow does.
+  - By hand: draw a curve over the head where the braid's middle runs, from the hairline back (Shift+A > Curve, or the
+    Draw tool onto the head), keep it selected, Braids and Buns > **Cornrow (on your curve)**. The curve stays as the
+    braid's shape in its own section; move its points (Edit Mode) and the braid is drawn again when you leave Edit Mode
+    (or let go of a drag), as a bun's covering is. Its settings: Hair tab > **Scalp Braid** (Start width, Full width,
+    Pick-up width, **Parting**, Plait length, Seed), and Grow Hair there.
+  - What is drawn: the three strands along the curve laid onto the cap, half sunk (lifted 0.55 of their width), widening
+    from Start to Full width; and a pick-up sheet each side: at each crossing on that side, the hair from the scalp
+    between the braid's edge and the parting line, lying flat and slanting forward into the braid there. The parting
+    line is Pick-up width from the braid's middle, or half-way to the next scalp braid, less half of **Parting** (1.5
+    mm by default: a thin line of scalp shows between rows; 0: the rows touch). Two rows never root the same scalp, and
+    a row's neighbours are drawn again when it moves. Every root is on the cap: pick-ups that would root past its rim
+    (the face, the neck) are left out. Where the curve leaves the cap the pick-ups stop and the braid goes on along the
+    curve as it is.
+  - From Python: `hs.scalp_braid(name, curve_or_points, cap=..., preset="CORNROW", pickup=0.012, parting=0.0015, ...)`
+    (returns the curve; the rows beside it are drawn again), `hs.scalp_braids.draw(curve)`,
+    `hs.scalp_braids.braid_rows(cap, starts, ends)` (straight rows over the scalp), `hs.scalp_braids.path_of(curve)`,
+    then `bpy.ops.hair_shapes.cover_hair(section=...)`. The settings are kept on the curve (`curve.hs_scalp`).
+  - Tested in background Blender (`tests/scalp_braid.py`, a 9 cm sphere head and a cap open at the face and nape):
+    every root (strands and pick-ups) within 1.6 mm of the cap (they sink 1-1.5 mm into it), none on its rim, none
+    past where the curve leaves it; the braid lifted 0.55 of its width; two rows 2 cm apart: no root nearer the other
+    row, the nearest roots of the two 1.5 mm apart (Parting 1.5 mm), 0 mm at Parting 0; Grow Hair (398 guides, roots
+    within 0.5 mm of the cap); the redraw after Edit Mode, and the neighbour's parting following on the next tick; the
+    button; a save and reload. The other tests' verdicts are unchanged.
+  - How it looks was **not judged by eye**: nothing was rendered against a cornrow reference. To judge it, render
+    (Cycles, a close three-quarter view and one from above) six rows from the hairline to the nape on a real head and
+    cap, with Grow Hair on each, beside a photo of cornrows: are the plaits standing out, do the pick-ups read as hair
+    swept into the braid rather than as sheets, is the parting line visible but thin, and does the braid's start at
+    the hairline look rooted.
+  - Cost of one change (background Blender, 4-core laptop CPU, a 28 cm row): while you move points in Edit Mode, the
+    curve alone, under 1 ms (the braid and its hair wait); on leaving Edit Mode the braid drawn again in 40-75 ms, then
+    its hair (Braided Bun's settings, Viewport 0.1, 398 guides) about 1.6 s, 1.7 s in all.
+  - Not yet tried by hand in a window: drawing the curve onto the head, the button, the panel, the redraw after Tab and
+    its undo steps. To check: set the Head and make the Hair cap; draw a curve from the forehead over the top to the
+    nape; Cornrow (on your curve); Grow Hair; draw a second curve 2 cm beside it and make it a cornrow: the first
+    row's pick-ups should stop half-way; Tab into the second curve, move its points, Tab out; Ctrl+Z.
+  - Not in this version: French and Dutch braids (raised), a loose tail where the curve leaves the scalp, a braid
+    round a point (a crown), Make Editable.
 - `hs.scalp_ring(cap, centre, radius, lift, start, sweep)` and `hs.scalp_spiral(cap, centre, r0, r1,
   turns, lift)`: paths over the scalp round a centre, with distances measured along the scalp. Use
   them for a braid that wraps a crown, a bun's base or a halo.

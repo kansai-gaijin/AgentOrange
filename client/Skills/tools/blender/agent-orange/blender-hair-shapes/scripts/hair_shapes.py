@@ -10,6 +10,8 @@ Blockout (all in one collection, HairShapes by default):
                                      the scalp; Flip, mark_root, an Opening for a closed mesh, Swirl); hair() grows over it
   cover(shape, "BRAID" or "ROPE")    a braid or a rope wound round any bun shape (Smooth: none), as bun() round its
                                      ball; bun_braid.gather(shape): its gather point on the scalp, where its hair goes in
+  scalp_braid(name, curve or points, cap, preset)  a braid lying on the scalp that takes hair in as it goes (a
+                                     cornrow): the weave and a pick-up sheet a side, roots only on the cap
   braid_live(name, curve, width, ...)  braid() kept live on your own curve (the AO Braid Weave modifier): move its
                                      points and the braid, its tail and its hair follow
   scalp_ring / scalp_spiral(cap, centre, ...)   paths round a centre over the scalp, for crown braids
@@ -98,6 +100,8 @@ try:  # inside the add-on (a package)
     from .bun_braid import BUN_SHAPE, bun_shape, bun_shape_group, mark_root, preset_mesh  # noqa: F401
     from .bun_braid import BRAID_WEAVE, braid_live, braid_weave_group, weave_modifier  # noqa: F401
     from .bun_braid import cover  # noqa: F401
+    from . import scalp_braids  # noqa: F401  (hs.scalp_braids: cornrows, French and Dutch braids)
+    from .scalp_braids import scalp_braid  # noqa: F401
 except ImportError:  # imported or run as a plain script
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from hair_match import compare, measure, ref_camera, sections  # noqa: E402,F401
@@ -107,6 +111,8 @@ except ImportError:  # imported or run as a plain script
     from bun_braid import BUN_SHAPE, bun_shape, bun_shape_group, mark_root, preset_mesh  # noqa: E402,F401
     from bun_braid import BRAID_WEAVE, braid_live, braid_weave_group, weave_modifier  # noqa: E402,F401
     from bun_braid import cover  # noqa: E402,F401
+    import scalp_braids  # noqa: E402,F401
+    from scalp_braids import scalp_braid  # noqa: E402,F401
 
 SHAPES = "HairShapes"
 CORE = "AO Shapes to Hair"

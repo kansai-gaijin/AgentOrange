@@ -1702,6 +1702,7 @@ class HS_PT_bun(bpy.types.Panel):
 _ARROWS = {}
 _draw_handle = None
 _COVER_CLS = None
+_SCALP_CLS = None
 
 
 @bpy.app.handlers.persistent
@@ -1945,7 +1946,7 @@ def _cover_changed(_scene, depsgraph):
     for u in depsgraph.updates:
         idx = getattr(u.id, "original", u.id)
         if isinstance(idx, bpy.types.Object):
-            if bb.bun_modifier(idx) is not None:
+            if bb.bun_modifier(idx) is not None or hs.scalp_braids.is_scalp_braid(idx):
                 bb.note(idx)
             elif idx.type == "EMPTY" and idx.get(bb.GATHER) is not None:
                 bb.note(idx.get(bb.GATHER))
@@ -1957,6 +1958,10 @@ def _cover_changed(_scene, depsgraph):
                         meshes.setdefault(o.data.name, []).append(o)
             for o in meshes.get(idx.name, ()):
                 bb.note(o)
+        elif isinstance(idx, bpy.types.Curve):
+            for o in bpy.data.objects:
+                if o.data == idx and hs.scalp_braids.is_scalp_braid(o):
+                    bb.note(o)
 
 
 @bpy.app.handlers.persistent
@@ -1980,30 +1985,41 @@ def _cover_update(context, force=False):
     bb = hs.bun_braid
     if _COVER["accept"]:
         _COVER["accept"] = False
-        bb.accept()
+        _accept_all()
         return []
     if not bb.PENDING:
         return []
     live = context.scene.hs_cover_live
     busy = _dragging(context)
     done = []
+    sb = hs.scalp_braids
     for name in sorted(bb.PENDING):
         ob = bpy.data.objects.get(name)
-        if ob is None or bb.bun_modifier(ob) is None or not bb.draws(ob):
+        scalp = sb.is_scalp_braid(ob)
+        if ob is None or not (scalp or (bb.bun_modifier(ob) is not None and bb.draws(ob))):
             bb.PENDING.discard(name)
             continue
         held = ob.mode == "EDIT" or busy
         if held and not (live or force):
             continue
-        if not bb.stale(ob):
+        if not (sb.stale(ob) if scalp else bb.stale(ob)):
             bb.PENDING.discard(name)
             continue
         if held:
-            bb.cover(ob)
+            sb.draw(ob) if scalp else bb.cover(ob)
         else:
             _run_redraw(context, name)
         done.append(name)
     return done
+
+
+def _accept_all():
+    """after an undo, a redo or a load: the bun shapes and scalp braids taken as they are"""
+    bb, sb = hs.bun_braid, hs.scalp_braids
+    bb.accept()
+    for o in bpy.data.objects:
+        if sb.is_scalp_braid(o):
+            bb.SEEN[o.name] = sb.signature(o)
 
 
 def _cover_tick():
@@ -2015,8 +2031,9 @@ def _cover_tick():
 
 
 class HS_OT_cover_redraw(bpy.types.Operator):
-    """Draw the bun's covering again from its shape as it is now (the rope or braid wound round it, its Gathered hair).
-    It is redrawn by itself when you leave Edit Mode or let go of a drag"""
+    """Draw the bun's covering (or the scalp braid) again from its shape as it is now (the rope or braid wound round it,
+    its Gathered hair; a scalp braid's weave and pick-ups). It is redrawn by itself when you leave Edit Mode or let go
+    of a drag"""
     bl_idname = "hair_shapes.cover_redraw"
     bl_label = "Redraw Covering"
     bl_options = {"UNDO", "INTERNAL"}
@@ -2025,16 +2042,17 @@ class HS_OT_cover_redraw(bpy.types.Operator):
     def execute(self, context):
         import time
         ob = bpy.data.objects.get(self.shape) if self.shape else context.active_object
-        if hs.bun_braid.bun_modifier(ob) is None:
-            self.report({"ERROR"}, "Select a bun shape")
+        scalp = hs.scalp_braids.is_scalp_braid(ob)
+        if hs.bun_braid.bun_modifier(ob) is None and not scalp:
+            self.report({"ERROR"}, "Select a bun shape or a scalp braid's curve")
             return {"CANCELLED"}
         t = time.perf_counter()
         try:
-            made = hs.cover(ob)
+            made = hs.scalp_braids.draw(ob) if scalp else hs.cover(ob)
         except ValueError as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
-        self.report({"INFO"}, f"{ob.name}: covering drawn again ({len(made)} strands, "
+        self.report({"INFO"}, f"{ob.name}: {'braid' if scalp else 'covering'} drawn again ({len(made)} pieces, "
                               f"{1000 * (time.perf_counter() - t):.0f} ms)")
         return {"FINISHED"}
 
@@ -2114,18 +2132,105 @@ class HS_OT_cover_hair(_BraidProps, bpy.types.Operator):
         if coll is None:
             self.report({"ERROR"}, f"No section {self.section!r}")
             return {"CANCELLED"}
-        bb = hs.bun_braid
-        shape = next((o for o in coll.objects if bb.bun_modifier(o) is not None), None)
-        sub = bb.covering_collection(shape, make=False) if shape is not None else None
-        strands = [o for o in (sub.objects if sub is not None else ()) if o.type == "CURVE" and o.get(bb.MADE_FOR)]
+        bb, sb = hs.bun_braid, hs.scalp_braids
+        shape = next((o for o in coll.objects if bb.bun_modifier(o) is not None or sb.is_scalp_braid(o)), None)
+        if sb.is_scalp_braid(shape):
+            sub = sb.drawn_collection(shape, make=False)
+        else:
+            sub = bb.covering_collection(shape, make=False) if shape is not None else None
+        strands = [o for o in (sub.objects if sub is not None else ()) if o.get(bb.MADE_FOR)]
+        length = max((sum((q.co - p.co).length for p, q in zip(sp.points, sp.points[1:])) for o in strands
+                      if o.type == "CURVE" for sp in o.data.splines), default=0.0)
         if not strands:
             self.report({"ERROR"}, "Nothing drawn on this bun yet: pick Rope or Braid (or Redraw Covering)")
             return {"CANCELLED"}
-        ob = _braid_hair(context, sub, strands, self)  # reads the strands alone: editing the shape leaves it be
+        ob = _braid_hair(context, sub, strands, self, length=length)  # the strands alone: the shape is left out
         ob.name = f"Hair {coll.name}"
         coll.hide_render = True
         self.report({"INFO"}, f"{ob.name}: grows from {len(strands)} strands; it follows when the covering is redrawn")
         return {"FINISHED"}
+
+
+class HS_OT_scalp_braid(bpy.types.Operator):
+    """A braid lying on the scalp along the active curve, taking hair in as it goes: a cornrow (or a French or Dutch
+    braid, by its preset). Draw the curve over the head first, where the braid's middle runs, from its start at the
+    hairline (Shift+A > Curve, or the Draw tool onto the head). The curve stays as the braid's shape: move its points
+    (Edit Mode) and the braid is drawn again when you leave Edit Mode. Its settings: the Scalp Braid panel"""
+    bl_idname = "hair_shapes.scalp_braid"
+    bl_label = "Scalp Braid"
+    bl_options = {"REGISTER", "UNDO"}
+    preset: EnumProperty(name="Preset", default="CORNROW", items=hs.scalp_braids.PRESETS)
+
+    @classmethod
+    def poll(cls, context):
+        ob = context.active_object
+        if ob is None or ob.type != "CURVE" or not len(ob.data.splines):
+            cls.poll_message_set("Draw a curve over the head first, where the braid's middle runs, and keep it selected")
+            return False
+        if hs.scalp_braids.is_scalp_braid(ob) or hs.bun_braid.weave_modifier(ob) is not None:
+            cls.poll_message_set("This curve is a braid already: its settings are in its panel")
+            return False
+        if context.scene.hs_cap is None and context.scene.hs_surface is None:
+            cls.poll_message_set("Set the Head (and make the Hair cap) first")
+            return False
+        return True
+
+    def execute(self, context):
+        src = context.active_object
+        if context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        coll = _section_collection(context, "Scalp Braid")
+        try:
+            hs.scalp_braid(coll.name, src, cap=context.scene.hs_cap or context.scene.hs_surface, preset=self.preset,
+                           collection=coll.name)
+        except ValueError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        context.view_layer.objects.active = src
+        src.select_set(True)
+        warn = "" if context.scene.hs_cap is not None else " (no Hair cap: the head is used, so hair may root on skin)"
+        self.report({"INFO"}, f"{src.name}: a scalp braid{warn}; move its points and it is drawn again when you leave "
+                              "Edit Mode; Grow Hair in its panel")
+        return {"FINISHED"}
+
+
+class HS_PT_scalp_braid(bpy.types.Panel):
+    """The selected scalp braid's settings (kept on its curve) and its hair."""
+    bl_label = "Scalp Braid"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "Hair"
+    bl_parent_id = "HS_PT_panel"
+
+    @classmethod
+    def poll(cls, context):
+        return hs.scalp_braids.is_scalp_braid(context.active_object)
+
+    def draw(self, context):
+        lay, ob = self.layout, context.active_object
+        st = ob.hs_scalp
+        lay.label(text=f"{ob.name}: move its points (Edit Mode)", icon="CURVE_DATA")
+        col = lay.column(align=True)
+        for name in SCALP_ROWS:
+            if name is None:
+                col.separator()
+            else:
+                col.prop(st, name)
+        if context.scene.hs_cap is None:
+            lay.label(text="No Hair cap: the head is used, hair may root on skin", icon="ERROR")
+        lay.prop(context.scene, "hs_cover_live")
+        row = lay.row()
+        row.label(text="Drawn again when you leave Edit Mode", icon="INFO")
+        row.operator("hair_shapes.cover_redraw", text="", icon="FILE_REFRESH").shape = ob.name
+        coll = _section_of(ob)
+        hair = hs.scalp_braids.hair_of(ob)
+        if hair:
+            lay.label(text=f"{', '.join(o.name for o in hair)}: follows the braid", icon="OUTLINER_OB_CURVES")
+        elif coll is not None:
+            lay.operator("hair_shapes.cover_hair", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
+
+
+SCALP_ROWS = ("width_start", "width_full", "pickup", "parting", "plait", None, "seed")
 
 
 def _cover_rows(context, lay, ob):
@@ -2603,6 +2708,7 @@ class HS_PT_panel(bpy.types.Panel):
         box.label(text="Braids and Buns")
         box.operator_menu_enum("hair_shapes.add_bun", "shape", text="Add Bun", icon="MESH_UVSPHERE")
         box.operator("hair_shapes.braid_live", text="Live Braid along Curve", icon="CURVE_DATA")
+        box.operator("hair_shapes.scalp_braid", text="Cornrow (on your curve)", icon="CURVE_DATA")
         row = box.row(align=True)
         row.operator("hair_shapes.braid", icon="CURVE_DATA")
         row.operator("hair_shapes.bun", text="Braided Bun", icon="MESH_UVSPHERE")
@@ -2640,9 +2746,9 @@ class HS_PT_panel(bpy.types.Panel):
 CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
            HS_OT_bun, HS_OT_braid, HS_OT_add_bun, HS_OT_bun_flip, HS_OT_bun_mark_root, HS_OT_bun_clear_root, HS_OT_braid_live,
-           HS_OT_cover_redraw, HS_OT_bun_gather, HS_OT_bun_gathered, HS_OT_cover_hair,
+           HS_OT_cover_redraw, HS_OT_bun_gather, HS_OT_bun_gathered, HS_OT_cover_hair, HS_OT_scalp_braid,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project, HS_PT_panel,
-           HS_PT_settings, HS_PT_material, HS_PT_bun, HS_PT_braid)
+           HS_PT_settings, HS_PT_material, HS_PT_bun, HS_PT_braid, HS_PT_scalp_braid)
 
 
 def register():
@@ -2683,6 +2789,11 @@ def register():
     bpy.utils.register_class(_COVER_CLS)
     bpy.types.Object.hs_cover = PointerProperty(type=_COVER_CLS, name="Covering",
                                                 description="How the hair lies on a bun shape (Bun Shape panel)")
+    global _SCALP_CLS
+    _SCALP_CLS = hs.scalp_braids.settings_class()
+    bpy.utils.register_class(_SCALP_CLS)
+    bpy.types.Object.hs_scalp = PointerProperty(type=_SCALP_CLS, name="Scalp braid",
+                                                description="A scalp braid's settings (Scalp Braid panel)")
     ref_views.register()  # its panel comes second in the Hair tab (bl_order): after the project and its head
     for c in CLASSES:
         bpy.utils.register_class(c)
@@ -2758,5 +2869,6 @@ def unregister():
     studio.unregister()
     del bpy.types.Scene.hs_shapes, bpy.types.Scene.hs_surface, bpy.types.Scene.hs_material, bpy.types.Scene.hs_viewport
     del bpy.types.Scene.hs_cap, bpy.types.Scene.hs_bun_arrows, bpy.types.Scene.hs_light_edit, bpy.types.Scene.hs_cover_live
-    del bpy.types.Object.hs_cover
+    del bpy.types.Object.hs_cover, bpy.types.Object.hs_scalp
     bpy.utils.unregister_class(_COVER_CLS)
+    bpy.utils.unregister_class(_SCALP_CLS)
