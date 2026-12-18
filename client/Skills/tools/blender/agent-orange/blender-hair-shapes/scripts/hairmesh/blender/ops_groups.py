@@ -17,6 +17,10 @@ collection means nothing to the add-on any more.
   (rename: hairmesh.rename_item of ops_outliner, the one rename of every item — U6, 16/10/2026)
   hairmesh.delete_group                  deleteSelected (8106) on the selected group: it and everything inside; its
                                         parent group is selected afterwards
+  hairmesh.group_selection (name)        ours (1.2.137), Ctrl+G: a new group in the selection's own group (else at the
+                                        root level) with the selected curves, the walls between them and the selected
+                                        groups moved in (groups.groupItems), ticked, selected: one undo step
+  hairmesh.group_ungrouped (name)        ours (1.2.137): the same with every curve, wall and crown in no group
   hairmesh.move_to_group (group)         moveItems (12476, 'into' / 'root') of the selected curves and walls; the
                                         HAIRMESH_MT_move_to_group submenu lists the root and every group; since
                                         16/10/2026 (U3) the curves and the walls between them go together
@@ -232,7 +236,8 @@ class HAIRMESH_OT_select_group(bpy.types.Operator):
         return f'Select the group {name}: its sheet (Display, Conversion, Symmetry) shows in the Selection tab, and new curves go into it'
 
     def invoke(self, context, event):
-        self.extend = self.extend or event.shift
+        from .ops_outliner import click_mods
+        self.extend = self.extend or click_mods(event)[0]           # (1.2.137: the Shift of a quick click too)
         return self.execute(context)
 
     def execute(self, context):
@@ -305,8 +310,116 @@ def move_into(op, P, ids, group, with_walls):
     return gid, moved
 
 
+def picked_ids(P, sel):
+    """the selected items, and the curves of the selected anchors (1.2.137: what Group Selection takes)"""
+    ids = [i for i in sel.items if i in P.items]
+    if sel.anchors:
+        aset = set(sel.anchors)
+        ids += [c.id for c in P.curves() if c.id not in ids and any(a.id in aset for a in c.anchors)]
+    return ids
+
+
+def has_loose_pick(P, sel):
+    """something selected besides groups (a curve, a wall, an anchor...): the Outliner's + groups it then (1.2.137)"""
+    return bool(sel.anchors) or any(i in P.items and P.items[i].type != 'group' for i in sel.items)
+
+
+NOTHING_TO_GROUP = 'Select curves first: click them, or press A until the curves or the walls are selected'
+
+
+def made_text(P, g, moved):
+    """what Group Selection and Group Ungrouped Curves say they did, and what comes next"""
+    n_c = sum(1 for i in moved if P.items[i].type == 'curve')
+    n_w = sum(1 for i in moved if P.items[i].type == 'surface')
+    n_g = sum(1 for i in moved if P.items[i].type == 'group')
+    n_o = len(moved) - n_c - n_w - n_g
+    what = [f'{n} {w}{"" if n == 1 else "s"}' for n, w in ((n_c, 'curve'), (n_w, 'wall'), (n_g, 'group'), (n_o, 'other item')) if n]
+    return f'"{g.name}" made with {" and ".join(what) or "nothing"}; ticked for Build Meshes (D > Build Meshes)'
+
+
+def finish_grouping(op, context, root, P, g, moved):
+    """the end of Group Selection / Group Ungrouped Curves: the new group's Curves mode, its row opened, the group
+    selected (its sheet shows, new curves go into it), one undo step"""
+    mode = new_group_guides(context)
+    if mode != 'auto':
+        G.setGuidesMode(P, g, mode)
+    from . import ops_outliner
+    ops_outliner.forget_open_state(context, g.id)
+    G.panelsRendered(P, g.id)
+    return _finish(context, root, P, Selection([g.id], []), op.report, made_text(P, g, moved), touch=G.movedCurveIds(P, moved))
+
+
+class HAIRMESH_OT_group_selection(bpy.types.Operator):
+    """Make a new group from the selection (Ctrl+G with the Hair Shapes tool): the selected curves, the walls between them and the selected groups go into it. It is made inside their group when they share one, else at the root level, ticked for Build Meshes and selected"""
+    bl_idname = 'hairmesh.group_selection'
+    bl_label = 'New Group from Selection'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    name: StringProperty(name='Name', description='The group name ("Group N" when empty)', default='', options={'SKIP_SAVE'})
+    with_walls: BoolProperty(name='Curves and Walls Together', description=WITH_WALLS_DESC, default=True)
+
+    @classmethod
+    def poll(cls, context):
+        if not _poll(context):
+            return False
+        _r, P, sel = select.current(context)
+        if P is not None and picked_ids(P, sel):
+            return True
+        cls.poll_message_set(NOTHING_TO_GROUP)                      # (the key goes on to Blender's Ctrl+G then)
+        return False
+
+    def execute(self, context):
+        root, P, sel = select.current(context)
+        g, moved, msg = G.groupItems(P, picked_ids(P, sel), self.name.strip() or None, self.with_walls)
+        if g is None or msg:                                        # (nothing changed is saved: the model is read again next time)
+            self.report({'INFO'}, msg or NOTHING_TO_GROUP)
+            return {'CANCELLED'}
+        return finish_grouping(self, context, root, P, g, moved)
+
+
+UNGROUPED_WHY = 'Ungrouped curves make no mesh: Ctrl+G groups the selected curves, or Group Them (D > Build Meshes) puts every ungrouped curve in a new group'
+
+
+def ungrouped_text(P):
+    """the Build Meshes tab's line about the curves and walls in no group (1.2.137), or None when there are none"""
+    ids = G.ungroupedIds(P)
+    n_c = sum(1 for i in ids if P.items[i].type == 'curve')
+    n_w = sum(1 for i in ids if P.items[i].type != 'curve')
+    if not n_w and not n_c:
+        return None
+    what = ' and '.join(f'{n} {w}{"" if n == 1 else "s"}' for n, w in ((n_c, 'curve'), (n_w, 'wall'))  if n)
+    return f'{what} in no group: no mesh'
+
+
+class HAIRMESH_OT_group_ungrouped(bpy.types.Operator):
+    """Put every curve, wall and crown that is in no group (at the root level of the Hair Shapes Outliner) into a new group, ticked for Build Meshes and selected. Groups already made stay as they are"""
+    bl_idname = 'hairmesh.group_ungrouped'
+    bl_label = 'Group Ungrouped Curves'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    name: StringProperty(name='Name', description='The group name ("Group N" when empty)', default='', options={'SKIP_SAVE'})
+
+    @classmethod
+    def poll(cls, context):
+        if not _poll(context):
+            return False
+        _r, P, _s = select.current(context)
+        if P is not None and G.ungroupedIds(P):
+            return True
+        cls.poll_message_set('Every curve is in a group already')
+        return False
+
+    def execute(self, context):
+        root, P, _sel = select.current(context)
+        g, moved, msg = G.groupItems(P, G.ungroupedIds(P), self.name.strip() or None)
+        if g is None or msg:
+            self.report({'INFO'}, msg or 'Every curve is in a group already')
+            return {'CANCELLED'}
+        return finish_grouping(self, context, root, P, g, moved)
+
+
 class HAIRMESH_OT_move_to_group(bpy.types.Operator):
-    """Move the selected curves and walls into this group (-1: the root level), as the outliner's drag does; curves and the walls between them go together"""
+    """Move the selected curves and walls into this group (-1: the root level); curves and the walls between them go together. (The Hair Shapes Outliner has no drag and drop: Blender's panels and pop-ups take no drop of a row. Use this button, Ctrl+G, or Cut and Paste)"""
     bl_idname = 'hairmesh.move_to_group'
     bl_label = 'Move Hair Shapes Selection to Group'
     bl_options = {'REGISTER', 'UNDO'}
@@ -936,7 +1049,7 @@ def tick_parts(P, g, state='ticked', via=None, inside=0, makes=True, walls=None)
 def tick_items(P):
     """the Conversion list's checkboxes, one per hair group in outliner order (convTree), flat"""
     makes = {g.id for g, _n, _k in (plan_of(P) or [])}
-    return [tick_item(P, g, state, via, makes=g.id in makes) for g, _d, state, via in G.convTree(P)] or [('label', 'No groups', 'INFO')]
+    return [tick_item(P, g, state, via, makes=g.id in makes) for g, _d, state, via in G.convTree(P)] or [('label', 'No groups yet: Ctrl+G groups the selected curves', 'INFO')]
 
 
 class HAIRMESH_OT_apply_symmetry(bpy.types.Operator):
@@ -1050,7 +1163,7 @@ class HAIRMESH_OT_snap_mirror_plane(bpy.types.Operator):
         return {'FINISHED'}
 
 
-_CLASSES = (HAIRMESH_OT_apply_symmetry, HAIRMESH_OT_snap_mirror_plane, HAIRMESH_OT_add_group, HAIRMESH_OT_select_group, HAIRMESH_OT_delete_group, HAIRMESH_OT_move_to_group, HAIRMESH_OT_parent_to_last, HAIRMESH_OT_unparent,
+_CLASSES = (HAIRMESH_OT_apply_symmetry, HAIRMESH_OT_snap_mirror_plane, HAIRMESH_OT_add_group, HAIRMESH_OT_select_group, HAIRMESH_OT_delete_group, HAIRMESH_OT_group_selection, HAIRMESH_OT_group_ungrouped, HAIRMESH_OT_move_to_group, HAIRMESH_OT_parent_to_last, HAIRMESH_OT_unparent,
             HAIRMESH_OT_match_project_step, HAIRMESH_OT_detach_group, HAIRMESH_OT_tick_group, HAIRMESH_OT_tick_all, HAIRMESH_OT_tick_top, HAIRMESH_OT_clear_group_color,
             HAIRMESH_OT_step_from_object, HAIRMESH_OT_merge_dist_auto)
 

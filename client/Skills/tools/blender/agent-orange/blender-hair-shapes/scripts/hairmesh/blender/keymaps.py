@@ -102,6 +102,7 @@ TOOL_ITEMS = (
     ('hairmesh.frame_selection', {'type': 'NUMPAD_PERIOD', 'value': 'PRESS'}, {}),            # numpad . : frame the HairMesh selection (frameAll, 6403; F until lot 1.4c, phase 2b)
     ('hairmesh.parent_to_last', {'type': 'P', 'value': 'PRESS'}, {}),                         # P: into the group selected last (parentSelection, 12058)
     ('hairmesh.unparent', {'type': 'P', 'value': 'PRESS', 'shift': True}, {}),                # Shift+P: out of the groups (unparentSelection, 12066)
+    ('hairmesh.group_selection', {'type': 'G', 'value': 'PRESS', 'ctrl': True}, {}),          # Ctrl+G (1.2.137, ours: Blender's habit): a new group from the selection — contextual: with nothing of the Hair Shapes selected, Blender's Ctrl+G
     ('hairmesh.pie', {'type': 'RIGHTMOUSE', 'value': 'PRESS', 'shift': True}, {}),               # Shift+RMB: the context pie ("HairMesh Pie"; 1.1f: our operator keeps the place it opened, for Detect Fill Outline Here)
     ('wm.call_panel', {'type': 'D', 'value': 'PRESS'}, {'name': 'HAIRMESH_PT_popup', 'keep_open': True}),   # D: the HairMesh Menu pop-up (the key HardOps / BoxCutter open their main menu with; "HairMesh Menu" in the keymap list)
     ('wm.call_menu_pie', {'type': 'Q', 'value': 'PRESS'}, {'name': 'HAIRMESH_MT_subtools'}),  # Q: the sub-tool pie (over HardOps's Q, which lives in the 3D View keymap: the tool keymap comes first)

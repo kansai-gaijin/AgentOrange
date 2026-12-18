@@ -140,10 +140,47 @@ def _redraw_all(context):
             area.tag_redraw()
 
 
+# ---------------- the modifiers of a click on a row ----------------
+# (1.2.137) Blender calls the operator of a layout button with the window's event state, the latest input it has
+# RECEIVED (wm_operator_call_internal: event = eventstate; ui_apply_but_funcs_after passes no event), not the click
+# itself; the state is written as each event arrives (wm_event_add_ghostevent). A Shift or Ctrl let go before Blender
+# handled the click (a quick click, input sent by a program) read as never held: every Shift or Ctrl click replaced
+# the selection. A modal tool reads the event's own copy, so Alt while drawing was never hit. When the latest input is
+# the release of that key (or the one before it, another modifier being let go last), the key was held through the
+# click: the button runs on the mouse button's release, so nothing after that release but these came in.
+
+SHIFT_KEYS = ('LEFT_SHIFT', 'RIGHT_SHIFT')
+CTRL_KEYS = ('LEFT_CTRL', 'RIGHT_CTRL')
+MOD_KEYS = SHIFT_KEYS + CTRL_KEYS + ('LEFT_ALT', 'RIGHT_ALT', 'OSKEY')
+
+
+def held_at_click(on, keys, type_, value, type_prev=None, value_prev=None):
+    """whether a modifier (one of `keys`) was held when the button was clicked: on in the event state, or let go
+    just after (the latest input, or the one before a release of another modifier). Pure"""
+    if on:
+        return True
+    if value != 'RELEASE' or type_ not in MOD_KEYS:
+        return False
+    return type_ in keys or (value_prev == 'RELEASE' and type_prev in keys)
+
+
+def click_mods(event):
+    """(shift, ctrl) of the click that ran a layout button's operator (see above)"""
+    t, v = getattr(event, 'type', None), getattr(event, 'value', None)
+    tp, vp = getattr(event, 'type_prev', None), getattr(event, 'value_prev', None)
+    return (held_at_click(bool(event.shift), SHIFT_KEYS, t, v, tp, vp), held_at_click(bool(event.ctrl), CTRL_KEYS, t, v, tp, vp))
+
+
+def row_click(is_group, shift, ctrl):
+    """(extend, contents) of a click on a row's name: Shift adds or takes out; Ctrl on a group selects what is inside
+    it, Ctrl on another row adds or takes out, as Ctrl in Blender's Outliner (1.2.137; before, it replaced). Pure"""
+    return bool(shift or (ctrl and not is_group)), bool(ctrl)
+
+
 # ---------------- operators ----------------
 
 class HAIRMESH_OT_select_item(bpy.types.Operator):
-    """Select this item (the outliner's click: Shift adds or takes out; Ctrl on a group selects everything inside it; a double click renames)"""
+    """Select this item (the outliner's click: Shift or Ctrl adds or takes out; Ctrl on a group selects everything inside it; a double click renames)"""
     bl_idname = 'hairmesh.select_item'
     bl_label = 'Select Hair Shapes Item'
     bl_options = {'REGISTER', 'UNDO'}
@@ -159,8 +196,11 @@ class HAIRMESH_OT_select_item(bpy.types.Operator):
 
     def invoke(self, context, event):
         global _last_click
-        self.extend = self.extend or event.shift
-        self.contents = self.contents or event.ctrl
+        _r, P, _s = select.current(context)
+        it = P.items.get(self.item) if P is not None else None
+        extend, contents = row_click(it is not None and it.type == 'group', *click_mods(event))
+        self.extend = self.extend or extend
+        self.contents = self.contents or contents
         if not self.extend and not self.contents:                   # 1d: the second plain click on the same row within the double-click time
             dbl, _last_click = OL.double_click(self.item, time.monotonic(), _last_click, context.preferences.inputs.mouse_double_click_time / 1000.0)
             self.rename = self.rename or dbl
@@ -232,7 +272,7 @@ class HAIRMESH_OT_outliner_expand(bpy.types.Operator):
         return owner.visible(context)
 
     def invoke(self, context, event):
-        if event.shift:
+        if click_mods(event)[0]:
             expand_all(context)
             return {'FINISHED'}
         return self.execute(context)
@@ -1187,7 +1227,10 @@ def draw_outliner(layout, context, units_x=None, width=None):
     _bar_op(b, 'hairmesh.outliner_move', 'TRIA_UP', move_refusal(context, True) is None).up = True
     _bar_op(b, 'hairmesh.outliner_move', 'TRIA_DOWN', move_refusal(context, False) is None).up = False
     b.separator(factor=0.5)                                         # (G14: joined only within a family — the view's two, New Group, the clipboard's two, Delete)
-    b.operator('hairmesh.add_group', text='', icon='ADD')
+    if P is not None and ops_groups.has_loose_pick(P, sel):          # 1.2.137: with curves or walls selected, + makes a group of them (Ctrl+G);
+        b.operator('hairmesh.group_selection', text='', icon='ADD')  # with nothing, or groups alone, an empty group (in the selected one), as before
+    else:
+        b.operator('hairmesh.add_group', text='', icon='ADD')
     b.separator(factor=0.5)
     _bar_op(b, 'hairmesh.outliner_cut', 'UNLINKED', bool(P is not None and sel.items))
     g = select.selected_group(P, sel) if P is not None else None

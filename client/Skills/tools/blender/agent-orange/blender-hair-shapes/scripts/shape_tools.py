@@ -908,7 +908,7 @@ def group(name, parent=None, *, loop_step=None):
 
 
 def _group_id(P, g):
-    if isinstance(g, int):
+    if g is None or isinstance(g, int):                             # (None: the root level, in no group)
         return g
     for it in P.items.values():
         if it.type == "group" and it.name == g:
@@ -917,7 +917,8 @@ def _group_id(P, g):
 
 
 def curve(grp, points, round=None, smoothing=None):
-    """A curve through world `points`, root first, in group `grp` (id or name), with the look new curves get
+    """A curve through world `points`, root first, in group `grp` (id or name; None: in no group, as the tool draws
+    with nothing selected), with the look new curves get
     (Roundness 60%, Smoothing 50%; set round / smoothing 0..1 to change it). Returns its id."""
     _pkg, get = _mods()
     edit, coords, V3 = get("core.edit"), get("blender.coords"), get("core.vec3").V3
@@ -934,6 +935,28 @@ def curve(grp, points, round=None, smoothing=None):
     get("core.curves").rebuild_dirty(P)
     _commit(root, P, full=False)
     return c.id
+
+
+def group_items(items, name=None, with_walls=True):
+    """A new group holding `items` (ids of curves, walls or groups; group names too), as Group Selection (Ctrl+G) does:
+    made inside the group they all lie in, else at the root level, ticked for conversion. With `with_walls` the walls
+    between the given curves and the curves of the given walls go along. Returns the new group's id."""
+    _pkg, get = _mods()
+    root, P = _current()
+    ids = [i if isinstance(i, int) else _group_id(P, i) for i in items]
+    g, _moved, msg = get("core.groups").groupItems(P, ids, name, with_walls)
+    if g is None or msg:
+        raise ValueError(msg or "nothing to group")
+    _commit(root, P)
+    return g.id
+
+
+def ungrouped():
+    """The ids of the curves, walls and crowns in no group (at the root level): Build Meshes makes no mesh of them.
+    Group them with group_items(ungrouped())."""
+    _pkg, get = _mods()
+    _root, P = _current()
+    return get("core.groups").ungroupedIds(P)
 
 
 def walls(curves, closed=False, segs=3, bulge=0.15, flip=False):

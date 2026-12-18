@@ -209,6 +209,22 @@ def _head_candidate(context):
     return ob if ob is not None and ob.type == 'MESH' and ob.name in context.scene.objects else None
 
 
+def start_group(context, root):
+    """1.2.137: the first group of a project made by hand ("Group 1"), ticked for Build Meshes and selected: the curves
+    drawn next go into it (they follow the selection's group), so Build Meshes has a mesh to make. Returns its id"""
+    from ..core.selection import Selection
+    from . import ops_groups, select
+    P = session.get_project(root)
+    g = groups.createGroup(P, None, None)
+    mode = ops_groups.new_group_guides(context)
+    if mode != 'auto':
+        groups.setGuidesMode(P, g, mode)
+    select.store(context.scene.hairmesh, Selection([g.id], []))
+    session.save_project(root, P)
+    ops_groups.sync_collections(context, root, P)
+    return g.id
+
+
 class HAIRMESH_OT_new_project(bpy.types.Operator):
     """Start a Hair Shapes project in this scene: a root Empty with the project kept as text inside the .blend. The active mesh can be its head (where the hair is drawn)"""
     bl_idname = 'hairmesh.new_project'
@@ -219,6 +235,9 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
     use_head: BoolProperty(name='Active Mesh Is the Head', description="The active Mesh object's geometry becomes the project's head, in the root's local space", default=True)
     attach_head: BoolProperty(name='Attach Head to Project', default=True,
                               description="Tag the head and parent it to the project when possible. Turn off to read the head without changing the object or its hierarchy")
+    first_group: BoolProperty(name='Start with a Group', default=False, options={'SKIP_SAVE'},
+                              description='Make "Group 1", ticked for Build Meshes and selected, so the first curves drawn go into it. '
+                                          'On when New Project is clicked; off from Python, which makes its own groups')
 
     @classmethod
     def poll(cls, context):
@@ -227,6 +246,8 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
     def invoke(self, context, event):
         ob = _head_candidate(context)
         self.use_head = ob is not None
+        if not self.properties.is_property_set('first_group'):
+            self.first_group = True                                 # (1.2.137: by hand a project starts with a group, so Build Meshes has one)
         return context.window_manager.invoke_props_dialog(self)
 
     def draw(self, context):
@@ -237,6 +258,7 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
         row.prop(self, 'use_head', text=f'Head: {ob.name}' if ob is not None and ob.type == 'MESH' else 'Head: (no active mesh)')
         if row.enabled and self.use_head:
             layout.prop(self, 'attach_head')
+        layout.prop(self, 'first_group')
 
     def execute(self, context):
         name = self.name.strip() or 'hair-project'
@@ -257,6 +279,8 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
             o.select_set(False)
         root.select_set(True)
         context.view_layer.objects.active = root
+        if self.first_group:
+            start_group(context, root)
         hair_tab_follows(context, root, head_ob if head_ob is not None and proj.head else None)
         self.report({'INFO'}, f'Hair Shapes: new project "{name}"{" with head " + head_ob.name if head_ob is not None and proj.head else ""}; kept in text "{root["hairmesh_text"]}"')
         tool.activate(context, self.report)                         # the tool switches on (in the screen's 3D View when called from elsewhere; nothing in -b)

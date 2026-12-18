@@ -37,10 +37,16 @@ def collection_of_group(root_col, gid):
 def nothing_to_convert(P):
     """why Convert would make no mesh, in the original's words (startConversion 14243: "Tick the groups to convert";
     10023: "The ticked groups contain no walls" — walls, in the port), else None"""
+    from ..core import groups as G
+    from .ops_groups import UNGROUPED_WHY
     if not [g for g in P.settings.convChecked if g in P.items]:
+        if G.ungroupedIds(P):                                       # (1.2.137: curves drawn outside any group, what to do next)
+            return UNGROUPED_WHY
+        if not G.groupsOf(P):
+            return 'No groups yet: draw curves, F for walls, then Ctrl+G groups the selected curves'
         return 'Tick the groups to convert (the Build Meshes tab)'
     if not CV.conversionPlan(P):
-        return 'The ticked groups contain no walls'
+        return UNGROUPED_WHY if G.ungroupedIds(P) else 'The ticked groups contain no walls'
     return None
 
 

@@ -261,6 +261,44 @@ def itemsToMoveTogether(P, ids, target_id=None, zone='into'):
     return out
 
 
+def sharedParent(P, ids):
+    """ours (1.2.137): the group the items `ids` all lie in (their common parent), or None when they lie in different
+    groups or at the root level. Pure."""
+    parents = {P.items[i].parent for i in ids if i in P.items}
+    return parents.pop() if len(parents) == 1 else None
+
+
+def groupable(P, ids):
+    """ours (1.2.137): the items of `ids` a new group can hold, in their order — not the head, not the Guides or
+    Meshes group, and not an item whose group is in `ids` too (it goes along with that group). Pure."""
+    ids = [i for i in dict.fromkeys(ids) if i in P.items]
+    ok = [i for i in ids if P.items[i].type != 'head' and not (P.items[i].type == 'group' and (P.items[i].guidesGroup or P.items[i].meshesGroup))]
+    return [i for i in ok if not any(o != i and isDescendant(P, i, o) for o in ok)]
+
+
+def ungroupedIds(P):
+    """ours (1.2.137): the curves, walls and crowns at the root level, in no group, in file order. Build Meshes makes a
+    mesh per ticked group, so these make none (a disc's rings and the junction curves are left out). Pure."""
+    return [it.id for it in P.items.values() if it.parent is None
+            and ((it.type == 'curve' and not it.ring and not it.junc) or it.type in ('surface', 'crown'))]
+
+
+def groupItems(P, ids, name=None, with_walls=True):
+    """ours (1.2.137), Group Selection (Ctrl+G): a new group made in the group the items share (else at the root
+    level), ticked for conversion as every new group (createGroup), and the items moved into it — with `with_walls`
+    the walls between the moved curves and the curves of the moved walls too (itemsToMoveTogether, as Move to Group).
+    Returns (the group, the ids moved, None), or (None, [], why) with nothing changed. Pure."""
+    ids = groupable(P, ids)
+    if not ids:
+        return None, [], 'Select curves, walls or groups first'
+    parent = sharedParent(P, ids)
+    g = createGroup(P, parent, name)
+    if with_walls:
+        ids = itemsToMoveTogether(P, ids, g.id, 'into')
+    moved, msg = moveItems(P, ids, g.id, 'into')
+    return g, moved, msg
+
+
 def descendantIds(P, g):
     """every item id inside a group, at any depth (groups included)"""
     out = []

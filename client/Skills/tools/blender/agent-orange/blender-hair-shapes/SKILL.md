@@ -1887,7 +1887,8 @@ The easiest polygonal hair shapes: curves over the head, walls between them. **H
 by Riel (a port of Stylized HairMesh Creator by catarackta, GPL-3.0-or-later), inside this add-on.
 Its own curves, walls, crowns, guides, symmetry and conversion are used as they are; Hair from Shapes
 only adds the root of each converted lock and the strands.
-- **By hand:** sidebar > Hair > **+** beside Project (New Project, with the head active or set as Head),
+- **By hand:** sidebar > Hair > **+** beside Project (New Project, with the head active or set as Head; it
+  starts with Group 1, selected, and the curves drawn next go into it: see Groups by hand below),
   then the Hair Shapes tool (Shift+Alt+H): **2** draws a curve (click along the head root first, Enter), **F** makes
   walls between the selected curves (Alt+F closes them into a volume lock). In the Select sub-tool (1),
   Alt+A then A twice selects every curve in the order drawn, the order F needs. The new walls stay
@@ -2265,6 +2266,37 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
                  clumps={"size": 0.006, "factor": 0.7, "shape": 0.8},  # real clumps, gathering at the tips
                  strays=True)                              # + "Strays <group>": loose hairs
 ```
+- **Groups by hand (1.2.137).** Build Meshes makes one mesh per ticked group; curves and walls in no group make none.
+  - **New Project** (the + beside Project) starts with **Group 1**, ticked and selected (its dialog's **Start with a
+    Group**). New curves go into the group of the selection, so the curves drawn next and F's walls land in it.
+    From Python (`S.project`, `bpy.ops.hairmesh.new_project(...)`) there is no Group 1, as before.
+  - **Ctrl+G** (Hair Shapes tool, something selected) or **New Group from Selection** at the top of D > Selection >
+    Move to Group: a new group with the selected curves (anchors stand for their curves), the walls between them
+    and the selected groups. It is made inside their group when they all lie in one, else at the root level, ticked
+    for Build Meshes and selected. One undo step. With nothing of the Hair Shapes selected, Ctrl+G stays Blender's.
+  - The Hair Shapes Outliner's **+**: with curves or walls selected it does the same as Ctrl+G. With nothing
+    selected, or only groups, it makes an empty group (inside the selected group), as before.
+  - Curves drawn with nothing selected stay in no group. The Build Meshes tab then says "4 curves and 3 walls in no
+    group: no mesh" with **Group Them** beside it (all of them into a new group), and Build Meshes says what to do
+    instead of "Tick the groups". Groups already made are never changed by this.
+  - In the Outliner, Shift+click on a name adds or takes out, Ctrl+click adds or takes out too (as in Blender's
+    Outliner; before 1.2.137 it replaced the selection), Ctrl+click on a group selects what is inside it. Before, a
+    Shift or Ctrl let go before Blender handled the click read as not held: Blender hands a button's operator the
+    window's latest input state, not the click. The operator now also counts the key's release that came in just
+    after the click. There is no drag and drop of rows: Blender's panels and pop-ups take no drop. Use the row's
+    Move here button, Ctrl+G, or Cut and Paste.
+  - From code: `S.group_items([curve ids, wall ids or group names], name="Back")` makes the new group the same way
+    and returns its id; `S.ungrouped()` lists the ids in no group, so `S.group_items(S.ungrouped())` is Group Them;
+    `S.curve(None, pts)` draws a curve in no group.
+  - Tested in background Blender on a made-up ball head (`tests/grouping.py`): the moves, the ticks and the selection,
+    + with and without a selection, Build Meshes before and after Group Them, New Project with Group 1 and curves
+    drawn into it with the Draw's scripted form, Shift and Ctrl as the row's operator reads them, and an older file
+    saved and reopened (its curves in no group stay there). Blender's undo needs a window, so the undo itself was
+    not run: the test checks that the operator is one undo step that saves the project once. **Not tried by hand in a
+    window.** To check it by hand: New Project, draw three curves (2), F, D > Build Meshes > Build Meshes (one mesh,
+    "Group 1 mesh"). Draw two more curves after Alt+A, select them, Ctrl+G, then Ctrl+Z (the curves are back in no
+    group). Press O, click a curve's name, Shift+click another, Ctrl+click a third, Ctrl+click a group. Select a few
+    curves and click the Outliner's +. Open a .blend made before 1.2.137 and check its groups are unchanged.
 - **One project (1.2.129):** the Hair tab's **Project** dropdown is the Hair Shapes project (a file with a
   HairShapes collection and no project lists "HairShapes (lock sections)"). New Project (either tab) and Set
   Head fill the add-on's `hs_shapes` (the project's collection, "Hair Shapes: <name>") and `hs_surface` (its

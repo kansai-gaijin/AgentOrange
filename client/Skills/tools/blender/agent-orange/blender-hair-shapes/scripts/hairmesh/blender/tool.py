@@ -508,6 +508,8 @@ ACT = {
     'snap_mirror': ('hairmesh.snap_mirror_plane', 'Snap to Mirror Plane', 'Snap to Plane', 'SNAP_MIDPOINT', {}),   # (ours, lot 1.2e)
     # 4.0 (D4.3): the original's F and P / Shift+P (8007, 8014-8015), contextual keys of the tool
     'frame': ('hairmesh.frame_selection', 'Frame Selection (Numpad .)', 'Frame (Numpad .)', 'ZOOM_SELECTED', {}),   # (lot 1.4c, phase 2b: F makes walls)
+    'group_selection': ('hairmesh.group_selection', 'New Group from Selection (Ctrl+G)', 'Group (Ctrl+G)', 'COLLECTION_NEW', {}),   # 1.2.137, ours
+    'group_ungrouped': ('hairmesh.group_ungrouped', 'Group Ungrouped Curves', 'Group Them', 'COLLECTION_NEW', {}),   # 1.2.137, ours: the Build Meshes tab
     'parent_last': ('hairmesh.parent_to_last', 'Parent to Last Selected Group (P)', 'Parent (P)', 'CON_CHILDOF', {}),
     'unparent': ('hairmesh.unparent', 'Unparent to Root (Shift+P)', 'Unparent (Shift+P)', 'UNLINKED', {}),
     'move_up': ('hairmesh.outliner_move', 'Move Up in the Outliner', 'Move Up', 'TRIA_UP', {'up': True}),
@@ -1888,6 +1890,9 @@ def conversion_below(context, P, room=ROOM):
             tips_ok = False
             tip.append(E.GRADUAL_WHY)
     below = [[('label', ' · '.join(said), 'OUTLINER_OB_MESH'), why_item('\n'.join(tip))]]
+    loose = ops_groups.ungrouped_text(P)
+    if loose:                                                       # (1.2.137: curves drawn outside any group make no mesh: one click groups them)
+        below = label_buttons(context, ('label', loose, 'ERROR'), act('group_ungrouped', short=True), room=room) + below
     d = dim(not idle)                                               # (a value nothing reads: dimmed, still editable for the walls to come)
     # (G13: each value named outside its field, one to a row; a field joined to the buttons that fill it — the Loop Step to
     # its eyedropper, Merge Distance to Pick and Auto —; the two checkboxes on one row, apart; G15: gaps between the families)
@@ -2160,12 +2165,12 @@ def move_to_group_menu_items(context):
     if P is None:
         return [('label', 'No Hair Shapes project', 'INFO')]
     if not sel.items:
-        return [('label', 'Select curves, walls or groups first', 'INFO')]
+        return [('label', 'Select curves, walls or groups first (then Ctrl+G groups them)', 'INFO')]
     last = select.last_item(P, sel)
     # 4.0: P / Shift+P first (greyed with the reason when the selection does not serve: their poll); lot 1.3b: Move Up /
     # Move Down, the order among the items of the group (dimmed with the reason in the tooltip when there is no row to pass)
     from .ops_outliner import move_refusal
-    return [act('parent_last'), act('unparent'), dim_op(act('move_up'), move_refusal(context, True) is None), dim_op(act('move_down'), move_refusal(context, False) is None),
+    return [act('group_selection'), act('parent_last'), act('unparent'), dim_op(act('move_up'), move_refusal(context, True) is None), dim_op(act('move_down'), move_refusal(context, False) is None),
             *ops_groups.move_to_group_items(P, last.parent if last is not None else None)]
 
 
