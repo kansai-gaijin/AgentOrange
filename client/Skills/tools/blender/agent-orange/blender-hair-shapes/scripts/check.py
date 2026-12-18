@@ -7,6 +7,7 @@
   Check Through Head the Hair Shapes curves and walls that run through the head (hairmesh.through_head, unchanged)
   Count Strands      hs.strand_counts() (hair_shapes.strand_counts, unchanged; its table now also in a pop-up)
   Game Budget        hs.game_budget() (hair_shapes.game_budget, unchanged)
+  Give Strays Their Hair's Material  shown when hair has a material and its strays have none (hs.strays_bare, 1.2.158)
 
 The hair checked is the selected hair, else every hair object in the scene. report() and coverage() read the
 hair as the viewport shows it: the Viewport share of 1 Setup (renders get all of it). Each button's
@@ -240,6 +241,22 @@ class HS_OT_clear_bare(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class HS_OT_strays_material(bpy.types.Operator):
+    """Strays with no material render as bright white-grey specks over the hair: each gets its hair's material"""
+    bl_idname = "hair_shapes.strays_material"
+    bl_label = "Give Strays Their Hair's Material"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        done = []
+        for h, s in hs.strays_bare():
+            hs.use_material(s, hs.hair_material_of(h))
+            done.append(s.name)
+        self.report({"INFO"}, f"Material from their hair on {', '.join(done)}" if done else "Every strays object has a "
+                              "material")
+        return {"FINISHED"}
+
+
 class HS_PT_check(bpy.types.Panel):
     """Checks on the hair: inside the head, bare scalp, through the head, how many strands, a game's budget."""
     bl_label = "6 Check"
@@ -259,6 +276,12 @@ class HS_PT_check(bpy.types.Panel):
         if not any(o.type == "CURVES" for o in context.scene.objects) and not (coll is not None and coll.children):
             lay.label(text="Nothing to check yet: draw sections, grow hair", icon="INFO")
             return
+        bare = hs.strays_bare(o for o in context.scene.objects if o.type == "CURVES")
+        if bare:                                                    # (1.2.158) they render white-grey over the hair
+            box = lay.box().column(align=True)
+            box.label(text=f"{len(bare)} strays with no material", icon="ERROR")
+            box.label(text="They render white over the hair")
+            box.operator(HS_OT_strays_material.bl_idname, icon="MATERIAL")
         col = lay.column(align=True)
         col.operator(HS_OT_check_inside.bl_idname, icon="VIEWZOOM")
         row = col.row(align=True)
@@ -276,7 +299,7 @@ class HS_PT_check(bpy.types.Panel):
             col.label(text="These two: select hair first", icon="INFO")
 
 
-CLASSES = (HS_OT_check_inside, HS_OT_check_bare, HS_OT_clear_bare, HS_PT_check)
+CLASSES = (HS_OT_check_inside, HS_OT_check_bare, HS_OT_clear_bare, HS_OT_strays_material, HS_PT_check)
 
 
 def register():

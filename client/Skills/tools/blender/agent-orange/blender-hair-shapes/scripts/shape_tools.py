@@ -1122,5 +1122,7 @@ def strands(groups=None, material=None, parent=None, cap=None, layers=True, dens
             # the strays curl like the hair, or a little (straight hair's flyaways) when it doesn't curl
             kw = {**STRAYS, "strand_radius": hair_args.get("strand_radius", 0.00005),
                   "curl": max(hair_args.get("curl", 0.0), 0.0015), **(strays if isinstance(strays, dict) else {})}
-            hs.strays(f"Strays {gname}", collection=coll.name, material=material, parent=parent, cap=cap, **kw)
+            # (1.2.158) the material of the group's hair when it has one: kept strands with strays added later
+            hs.strays(f"Strays {gname}", collection=coll.name, material=hs.hair_material_of(ob) or material,
+                      parent=parent, cap=cap, **kw)
     return out

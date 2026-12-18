@@ -3123,6 +3123,32 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
 - **Changing an existing hair's material:** Shapes to Hair sets the material inside the modifier
   stack, over the material slot, so a new slot material changes nothing. Use
   `hs.use_material(hair, mat)`, or the Hair Material panel's field and New.
+- **Strays get their hair's material** (1.2.158). A section's hair and its strays ("Strays <group>") are two
+  objects; strays left without a material render as bright white-grey specks over the hair. Now:
+  - New Hair Material (+) and the panel's material field (Pick Hair Material, `hair_shapes.pick_material`, a search
+    list) put the material on the hair and on its strays, also when only the hair is selected.
+  - Strays picked on their own (the strays active, without their hair) get a material of their own and keep it
+    when their hair's material changes or the hair grows again; picked together with their hair, they follow it
+    again. The panel says which: "Its strays get it too", "Strays: they follow their hair", "Their own material".
+  - Grow Hair, Convert Section and the Strands button, growing a section again (also from the redo panel with
+    other settings), keep the material its hair had (and the strays' own), else new hair's material as before;
+    strays added to kept hair get the hair's material. Before, a section grown again got the material for new hair
+    (1 Setup), none when that was empty, and its old material was left with no users.
+    Update Material and Make Controllable rebuild a material in place, so nothing to pass on there.
+  - The 6 Check panel shows "N strays with no material" with **Give Strays Their Hair's Material**
+    (`hair_shapes.strays_material`) when any hair has a material and its strays have none (an older file).
+  - Python: `hs.strays_of(hair)`, `hs.hair_of(strays)`, `hs.is_strays(ob)` (a `hs_strays` tag from 1.2.158, else
+    the name "Strays ..."), `hs.strays_follow(hair, mat=None)` (puts the hair's material on its strays, not on
+    strays with their own), `hs.set_own_material(strays, mat)` (None: follow the hair again), `hs.own_material`,
+    `hs.strays_bare(objs=None)` -> [(hair, strays)], `hs.kept_materials(obs)` / `hs.give_materials(obs, hair_mat,
+    own)` around growing again. `hs.use_material` alone is unchanged: it sets one object.
+  - Tested in background Blender (`tests/strays_material.py`, a ball head, a drawn group and a lock section): grown
+    with no material for new hair, New Hair Material with only the hair selected gives both the same material (also
+    on the evaluated strands); grown again, also with Children Clumps and another Spread, both keep it; strays' own material survives a pick and a regrow; the
+    Check fix on strays with none and no tag. **Not tried by hand in a window**, nor rendered in Cycles. To check
+    it: New Project, draw curves, 4 Grow Hair, select only "Hair Group 1", 5 Style > Hair Material > +, then click
+    "Strays Group 1": it should show the same material; render in Cycles (no white-grey specks); Grow Hair again
+    and look at both once more.
 - **A hair material from before 1.2.13** (or made by hand around a Principled Hair BSDF):
   `hs.make_controllable(mat)` (the panel's Make Controllable) rebuilds it in place with the same
   colours and gloss, so every hair that has it keeps it, now with the panel's settings.
@@ -3497,7 +3523,7 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
     Clumps, Brightness, Seed, the Root to tip ramp (a stop's alpha is how much it covers) with Gradient length,
     Strands (`tip_share`) and Stagger, and the gloss (model, roughness, reflection...). New makes one, or a copy
     of the one shown, and puts it on the active hair and every other hair selected with it (both side locks at
-    once); the name field under it names the copy. Make Controllable rebuilds an older hair material with these
+    once) and on their strays (1.2.158); the name field under it names the copy. Make Controllable rebuilds an older hair material with these
     settings, keeping its look; Update Material gives a hair material from before 1.2.27 Strands and Stagger.
     Every setting is a node of the material (two colour ramps and three small node groups), so the Shader
     Editor shows the same numbers.

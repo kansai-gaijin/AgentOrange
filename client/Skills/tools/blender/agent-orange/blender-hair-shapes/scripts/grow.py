@@ -415,8 +415,9 @@ class HS_OT_grow_hair(bpy.types.Operator):
         old = hs.grown_from(coll)
         if old and not one:
             return [], []
+        had, own = hs.kept_materials(old)                           # (1.2.158) grown again: the same material
         _remove_hair(old)
-        sc, surf, mat = context.scene, addon._surface(context), context.scene.hs_material
+        sc, surf, mat = context.scene, addon._surface(context), had or context.scene.hs_material
         hs.preview(coll.name, on=False)
         ob = hs.hair(f"Hair {coll.name}", coll.name, material=mat, parent=surf, viewport=sc.hs_viewport, cap=sc.hs_cap,
                      **self._args("lock", coll))
@@ -424,6 +425,8 @@ class HS_OT_grow_hair(bpy.types.Operator):
         if self.strays:                                             # they curl like the section, or a little
             out.append(hs.strays(f"Strays {coll.name}", coll.name, material=mat, parent=surf, cap=sc.hs_cap,
                                  curl=max(self.curl, 0.0015)))
+            if own is not None:
+                hs.set_own_material(out[-1], own)
         coll.hide_render = True
         _wire(o for o in coll.all_objects if o.type == "MESH")
         return out, []
@@ -457,8 +460,10 @@ class HS_OT_grow_hair(bpy.types.Operator):
             if not names:
                 return None
             have = [n for n in names if (o := bpy.data.objects.get(f"Hair {n}")) is not None and o.get("hs_section")]
+            kept = {}
             if one:
                 for n in names:
+                    kept[n] = addon._group_materials(n)             # (1.2.158) grown again: the same materials
                     addon._drop_strands(n)
             elif len(have) == len(names):
                 return [], made
@@ -466,6 +471,8 @@ class HS_OT_grow_hair(bpy.types.Operator):
             got = shape_tools.strands(groups=names, material=context.scene.hs_material, parent=addon._surface(context),
                                       cap=context.scene.hs_cap, viewport=context.scene.hs_viewport,
                                       strays=self.strays, **args)
+            for n, k in kept.items():
+                hs.give_materials(addon._group_hair(n), *k)
         out = [o for n, o in got.items() if one or n not in have]
         out += [s for n in names if (s := bpy.data.objects.get(f"Strays {n}")) is not None and (one or n not in have)]
         _wire(obs)

@@ -23,7 +23,8 @@ Open Hair Studio (studio.py) adds a workspace laid out for them. What they hold,
   Bake       guides (comb them, the children stay live), strands (everything real), unbake
   Use        follow the head (cut-scenes in Blender), export a groom (.abc) for a game engine
   Hair Material  the active hair's material (or the one new hair gets): strand colours each strand or clump picks
-             from, a root-to-tip gradient over them, gloss; New makes one (hs.hair_material)
+             from, a root-to-tip gradient over them, gloss; New makes one (hs.hair_material); the hair's strays
+             get it too (1.2.158)
 """
 import sys
 
@@ -120,6 +121,16 @@ def _strand_groups(_self, context):
     _GROUP_ITEMS[:] = [(ALL_GROUPS, "All groups", "Every converted group that has no strands yet gets them")] + [
         (n, n, f"Strands on {n} alone, made again with these settings if it has them") for n in names]
     return _GROUP_ITEMS
+
+
+def _group_hair(gname):
+    """A group's strands and strays objects (Hair <group>, Strays <group>) that exist."""
+    return [o for n in (f"Hair {gname}", f"Strays {gname}") if (o := bpy.data.objects.get(n)) is not None]
+
+
+def _group_materials(gname):
+    """(the strands' material, the strays' own) of a group, before _drop_strands(): made again, they keep them."""
+    return hs.kept_materials(_group_hair(gname))
 
 
 def _drop_strands(gname):
@@ -554,7 +565,8 @@ class HS_OT_convert(bpy.types.Operator):
             return {"CANCELLED"}
         surf = _surface(context)
         hs.preview(coll.name, on=False)
-        mat = context.scene.hs_material
+        had, own = hs.kept_materials(hs.grown_from(coll))           # (1.2.158) its hair's material, else new hair's
+        mat = had or context.scene.hs_material
         style = self.style
         if style == "AUTO":
             style = "LAYERS" if any(o.type == "MESH" for o in coll.all_objects) else "CLUMPS"
@@ -567,8 +579,10 @@ class HS_OT_convert(bpy.types.Operator):
                      cap=context.scene.hs_cap, taper=self.taper, clumps=clumps, fade=self.fade,
                      thin=_thin(self.thin, self.thin_bias, self.clump_lengths if clumps else 0.0))
         if self.strays:  # they curl like the section, or a little (straight hair's flyaways)
-            hs.strays(f"Strays {coll.name}", coll.name, material=mat, parent=surf, cap=context.scene.hs_cap,
-                      curl=max(self.curl, 0.0015))
+            st = hs.strays(f"Strays {coll.name}", coll.name, material=mat, parent=surf, cap=context.scene.hs_cap,
+                           curl=max(self.curl, 0.0015))
+            if own is not None:
+                hs.set_own_material(st, own)
         coll.hide_render = True
         context.view_layer.objects.active = ob
         return {"FINISHED"}
@@ -873,9 +887,10 @@ class HS_OT_shape_strands(bpy.types.Operator):
 
     def execute(self, context):
         from . import shape_tools
-        groups = None
+        groups, kept = None, None
         if self.group and self.group != ALL_GROUPS:
             groups = [self.group]
+            kept = _group_materials(self.group)
             _drop_strands(self.group)
         clumps = None
         if self.clump_size > 0 and self.clumping > 0:
@@ -900,6 +915,8 @@ class HS_OT_shape_strands(bpy.types.Operator):
         except RuntimeError as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
+        if kept is not None:
+            hs.give_materials(_group_hair(self.group), *kept)
         self.report({"INFO"}, f"Strands on {len(made)} group(s): " + ", ".join(made))
         return {"FINISHED"}
 
@@ -2526,12 +2543,59 @@ def _shown_material(context):
     return None, context.scene.hs_material
 
 
+def _put_material(targets, mat):
+    """`mat` on these hair objects, and on their strays (1.2.158: strays left without it render white-grey over the
+    hair). Strays picked without their hair get it as their own: they keep it when their hair's material changes."""
+    for ob in targets:
+        hs.use_material(ob, mat)
+    for ob in targets:
+        if hs.is_strays(ob):
+            hs.set_own_material(ob, None if any(h in targets for h in hs.hair_of(ob)) else mat)
+        else:
+            hs.strays_follow(ob, mat)
+
+
+def _material_items(_self, _context):
+    _MATERIAL_ITEMS[:] = [(m.name, m.name, "") for m in sorted(bpy.data.materials, key=lambda m: m.name.lower())
+                          if not m.is_grease_pencil] or [("", "(no materials yet: use +)", "")]
+    return _MATERIAL_ITEMS
+
+
+_MATERIAL_ITEMS = []
+
+
+class HS_OT_pick_material(bpy.types.Operator):
+    bl_idname = "hair_shapes.pick_material"
+    bl_label = "Pick Hair Material"
+    bl_description = ("Pick the material this hair renders with. Its strays get it too; strays picked on their own "
+                      "get one of their own and keep it")
+    bl_options = {"REGISTER", "UNDO"}
+    bl_property = "material"
+    material: EnumProperty(name="Material", items=_material_items)
+
+    @classmethod
+    def poll(cls, context):
+        return context.active_object is not None and context.active_object.type == "CURVES"
+
+    def invoke(self, context, _event):
+        context.window_manager.invoke_search_popup(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        mat = bpy.data.materials.get(self.material)
+        if mat is None:
+            return {"CANCELLED"}
+        _put_material([context.active_object], mat)
+        return {"FINISHED"}
+
+
 class HS_OT_new_material(bpy.types.Operator):
     bl_idname = "hair_shapes.new_material"
     bl_label = "New Hair Material"
     bl_description = ("A hair material with the Hair Material settings (strand colours, root to tip, gloss): a copy of "
                       "the one shown when it has them, else brown hair. It goes on the selected hair (the active one and "
-                      "every other hair object selected with it: both side locks at once), or new hair gets it")
+                      "every other hair object selected with it: both side locks at once) and on their strays, or new "
+                      "hair gets it")
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -2547,8 +2611,7 @@ class HS_OT_new_material(bpy.types.Operator):
             context.scene.hs_material = mat
         else:
             # hs.use_material, not Blender's Link Materials: Shapes to Hair's own Material input is what renders
-            for ob in [hair] + [o for o in context.selected_objects if o.type == "CURVES" and o is not hair]:
-                hs.use_material(ob, mat)
+            _put_material([hair] + [o for o in context.selected_objects if o.type == "CURVES" and o is not hair], mat)
         return {"FINISHED"}
 
 
@@ -2604,15 +2667,18 @@ class HS_PT_material(bpy.types.Panel):
             # Shapes to Hair sets the material inside the modifier stack, over the slot: change it there
             col.label(text=hair.name, icon="OUTLINER_OB_CURVES")
             row = col.row(align=True)
-            held = next(hs.material_inputs(hair), None)
-            if held is not None:
-                row.prop(held, "value", text="")
-            else:
-                row.prop(hair, "active_material", text="")
+            # (1.2.158) picked through the add-on, not Shapes to Hair's own field, so the strays get it too
+            row.operator("hair_shapes.pick_material", text=mat.name if mat is not None else "Pick a material",
+                         icon="MATERIAL")
             row.operator("hair_shapes.new_material", text="", icon="DUPLICATE" if mat is not None else "ADD")
             if mat is not None:
                 # the field above only picks one: a copy made here is named here ("Royal blue.001" says nothing)
                 col.prop(mat, "name", text="", icon="GREASEPENCIL")
+            if hs.is_strays(hair):
+                col.label(text="Their own material" if hs.own_material(hair) is not None
+                          else "Strays: they follow their hair", icon="INFO")
+            elif hs.strays_of(hair):
+                col.label(text="Its strays get it too", icon="INFO")
         if not hs.is_hair_material(mat):
             if mat is not None and mat.node_tree and any(n.bl_idname == "ShaderNodeBsdfHairPrincipled" for n in mat.node_tree.nodes):
                 lay.operator("hair_shapes.make_controllable", icon="NODETREE")
@@ -2979,7 +3045,7 @@ CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_sha
            HS_OT_bun, HS_OT_braid, HS_OT_add_bun, HS_OT_bun_flip, HS_OT_bun_mark_root, HS_OT_bun_clear_root, HS_OT_braid_live,
            HS_OT_cover_redraw, HS_OT_bun_gather, HS_OT_bun_gathered, HS_OT_cover_hair, HS_OT_scalp_braid,
            HS_OT_scalp_braid_around, HS_OT_make_editable,
-           HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project,
+           HS_HairMaterial, HS_OT_pick_material, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project,
            HS_PT_project_file, HS_PT_panel, HS_PT_grow, HS_PT_style, HS_PT_settings, HS_PT_material, HS_PT_finish,
            HS_PT_bun, HS_PT_braid, HS_PT_scalp_braid)
 CLASSES += grow.CLASSES                                             # Grow Hair (grow.py, 1.2.147)

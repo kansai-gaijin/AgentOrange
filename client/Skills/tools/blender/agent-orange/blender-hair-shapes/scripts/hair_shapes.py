@@ -44,6 +44,8 @@ Hair:
                                      the strands, staggered), plus an EEVEE output; the Hair Material panel edits it
   use_material(hair, mat) / hair_material_of(hair)   a hair object's material: Shapes to Hair sets it inside the
                                      modifier stack, over the material slot, so set it with use_material
+  strays_of(hair) / strays_follow(hair)   a hair object's strays, and its material put on them (1.2.158)
+  strays_bare(objs)                  hair with a material whose strays have none (they render white-grey)
   make_controllable(mat)             an older hair material rebuilt in place as a hair_material(), same look
   update_hair_material(mat)          a hair_material() from before 1.2.27 rebuilt with the newer settings, same look
   update_keep_out(hair)              update existing Keep Out Of Head modifiers, keeping their inputs
@@ -2581,6 +2583,7 @@ def strays(name, collection=SHAPES, amount=2, spread=0.006, frizz=0.004, noise=0
         md = _modifier(ob, keep_share_group(), {"Share": share, "Seed": seed}, name="Keep Share")
         names = [m.name for m in ob.modifiers]
         ob.modifiers.move(names.index("Keep Share"), 1)  # right after the guides, before the rest works on them
+    ob[STRAYS_TAG] = True
     return ob
 
 
@@ -4162,6 +4165,115 @@ def use_material(ob, mat):
         ob.data.materials[0] = mat
     else:
         ob.data.materials.append(mat)
+
+
+# A section's hair and its strays (strays()) are two objects. A material the add-on puts on the hair goes on the
+# strays too (1.2.158): left without one they render white-grey over the hair. Strays keep a material of their own
+# only when a person gave it to them on purpose (the Hair Material panel with the strays picked), noted as OWN.
+STRAYS_TAG = "hs_strays"          # on a strays() object (older files: an object named "Strays ...")
+OWN_MATERIAL = "hs_own_material"  # on strays: the material a person gave them on purpose; while they have it, they keep it
+
+
+def is_strays(ob):
+    """A strays() object: loose hairs beside a section's hair."""
+    return ob is not None and ob.type == "CURVES" and (bool(ob.get(STRAYS_TAG)) or ob.name.startswith("Strays "))
+
+
+def _sections_of_hair():
+    """{curves object: the sections its Shapes to Hair reads}, every curves object in one pass."""
+    return {o: set(_shape_collections(o)) for o in bpy.data.objects if o.type == "CURVES"}
+
+
+def strays_of(hair, _sections=None):
+    """The strays that go with a hair object: those growing from the same section, and "Strays X" beside "Hair X"."""
+    if hair is None or hair.type != "CURVES" or is_strays(hair):
+        return []
+    sec = _sections if _sections is not None else _sections_of_hair()
+    colls = sec.get(hair) or set()
+    out = [o for o, c in sec.items() if o is not hair and is_strays(o) and colls & c]
+    if hair.name.startswith("Hair "):
+        named = bpy.data.objects.get("Strays " + hair.name[5:])
+        if named is not None and is_strays(named) and named not in out:
+            out.append(named)
+    return out
+
+
+def hair_of(strays_ob):
+    """The hair objects the strays go with (the other way round from strays_of())."""
+    if not is_strays(strays_ob):
+        return []
+    colls = set(_shape_collections(strays_ob))
+    out = [o for o in bpy.data.objects if o.type == "CURVES" and not is_strays(o)
+           and colls.intersection(_shape_collections(o))]
+    if strays_ob.name.startswith("Strays "):
+        named = bpy.data.objects.get("Hair " + strays_ob.name[7:])
+        if named is not None and named.type == "CURVES" and named not in out:
+            out.append(named)
+    return out
+
+
+def own_material(strays_ob):
+    """The material a person gave these strays on purpose, while they still have it; else None."""
+    mat = hair_material_of(strays_ob)
+    return mat if mat is not None and strays_ob.get(OWN_MATERIAL) == mat else None
+
+
+def set_own_material(strays_ob, mat):
+    """Strays get `mat` and keep it when their hair's material changes (None: they follow their hair again)."""
+    if mat is None:
+        if OWN_MATERIAL in strays_ob:
+            del strays_ob[OWN_MATERIAL]
+        return
+    use_material(strays_ob, mat)
+    strays_ob[OWN_MATERIAL] = mat
+
+
+def strays_follow(hair, mat=None):
+    """Puts the hair object's material (or `mat`) on its strays, except strays with a material of their own (one a
+    person gave them on purpose). Returns the strays changed."""
+    mat = mat or hair_material_of(hair)
+    if mat is None:
+        return []
+    out = []
+    for s in strays_of(hair):
+        if own_material(s) is None and hair_material_of(s) != mat:
+            use_material(s, mat)
+            out.append(s)
+    return out
+
+
+def strays_bare(objs=None):
+    """[(hair, strays)] where the hair has a material and its strays have none: in a render the strays show as bright
+    white-grey specks over the hair. objs: the hair objects to look at (default: all)."""
+    objs = [o for o in (bpy.data.objects if objs is None else objs) if o.type == "CURVES" and not is_strays(o)
+            and hair_material_of(o) is not None]
+    if not objs:
+        return []
+    sec, out = _sections_of_hair(), []
+    for h in objs:
+        out += [(h, s) for s in strays_of(h, sec) if hair_material_of(s) is None]
+    return out
+
+
+def kept_materials(obs):
+    """Before a section's hair is grown again: (the hair's material, the strays' own material) of its hair and
+    strays objects (None where they have none), for give_materials() on the new ones."""
+    hair_mat = next((m for o in obs if not is_strays(o) and (m := hair_material_of(o)) is not None), None)
+    own = next((m for o in obs if is_strays(o) and (m := own_material(o)) is not None), None)
+    return hair_mat, own
+
+
+def give_materials(obs, hair_mat, own=None):
+    """After a section's hair is grown again: the hair objects get hair_mat (when not None), the strays their own
+    material (own) or else the hair's."""
+    for o in obs:
+        if is_strays(o):
+            if own is not None:
+                set_own_material(o, own)
+            elif hair_mat is not None:
+                use_material(o, hair_mat)
+        elif hair_mat is not None:
+            use_material(o, hair_mat)
 
 
 def hair_input(node, name):
