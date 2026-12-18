@@ -10,16 +10,16 @@ Open Hair Studio (studio.py) adds a workspace laid out for them. What they hold,
   Hair cap   the scalp the hair roots on, never rendered: + (Make Hair Cap) finds a hairline from the ears;
              Fit Hair Cap (shrinkwrap icon) puts a cap made for another head (a MetaHuman groom scalp) on this one
   Hair Shapes  draw locks on the head (curves, walls, crowns: HairMesh by Riel, a port of Stylized HairMesh
-             Creator by catarackta), or on a mesh of the hairstyle (Freehand, Project On Reference), then
-             strands on every converted group
+             Creator by catarackta), or on a mesh of the hairstyle (Freehand, Project On Reference)
   Braids and Buns  a three-strand braid along a drawn curve, or a braided bun where the 3D cursor is, each a
              section with live strands; Add Bun: a bun as a shape to model (a preset or your mesh), its hair by
              Grow Hair in its Bun Shape panel (a Covering: Smooth, or a Rope or Braid wound round it; a gather
              point on the scalp); Live Braid: a braid that stays on your curve (its Braid panel),
              Light while editing: guides only while you drag
   Shapes     tubes on or off, stack the sections (the collection's children, the first nearest the scalp)
-  Convert    a lock section picked from its menu to live hair, with its settings in the redo panel;
-             Cards to Hair: imported hair cards, a section and hair each (a re-import keeps the hair)
+  Grow Hair  hair from a section of either kind (grow.py): a drawn one has its meshes built first when its curves
+             or walls changed; the hair goes in the project's Hair collection, settings in the redo panel
+  Hair Cards  Cards to Hair: imported hair cards, a section and hair each (a re-import keeps the hair)
   Bake       guides (comb them, the children stay live), strands (everything real), unbake
   Use        follow the head (cut-scenes in Blender), export a groom (.abc) for a game engine
   Hair Material  the active hair's material (or the one new hair gets): strand colours each strand or clump picks
@@ -207,8 +207,9 @@ def _drawn(coll):
 
 
 def _lock_sections(shapes):
-    """(the lock sections under the shapes collection, the drawn ones), each in the Outliner's order."""
-    kids = list(shapes.children) if shapes is not None else []
+    """(the lock sections under the shapes collection, the drawn ones), each in the Outliner's order (never the
+    project's Hair collection, where Grow Hair puts the hair)."""
+    kids = [c for c in shapes.children if not c.get("hs_hair_collection")] if shapes is not None else []
     return [c for c in kids if not _drawn(c)], [c for c in kids if _drawn(c)]
 
 
@@ -380,8 +381,8 @@ class HS_OT_stack(bpy.types.Operator):
         if coll is None or surf is None:
             self.report({"ERROR"}, "Set the shapes collection and the head (surface) first")
             return {"CANCELLED"}
-        order = [c.name for c in coll.children]
         locks, drawn = _lock_sections(coll)
+        order = [c.name for c in coll.children if c in locks or c in drawn]
         if drawn and not locks:
             self.report({"ERROR"}, "Stack lifts lock sections (braids, buns, cards, tube locks); drawn sections are "
                                    "built from their curves: edit those in the Hair Shapes tool")
@@ -403,7 +404,8 @@ def _section_choices(_self, context):
     _SECTION_ITEMS[:] = [(c.name, f"{c.name} (drawn)", f"{c.name}: a Hair Shapes group, with its curves, walls, "
                           "meshes and the hair that grows from them") if _drawn(c) else
                          (c.name, c.name, f"{c.name}: its shapes and the hair that grows from them")
-                         for c in (shapes.children if shapes is not None else ())] or [
+                         for c in (shapes.children if shapes is not None else ())
+                         if not c.get("hs_hair_collection")] or [
         ("NONE", "No sections", "Nothing under the shapes collection")]
     return _SECTION_ITEMS
 
@@ -542,7 +544,7 @@ class HS_OT_convert(bpy.types.Operator):
         else:
             coll = context.view_layer.active_layer_collection.collection
         if coll is not None and _drawn(coll):
-            self.report({"ERROR"}, f"{coll.name} is drawn with Hair Shapes: grow its hair with Strands from Hair Shapes")
+            self.report({"ERROR"}, f"{coll.name} is drawn with Hair Shapes: grow its hair with Grow Hair")
             return {"CANCELLED"}
         if coll is not None and _project_root(coll) is not None:
             self.report({"ERROR"}, f"{coll.name} is a whole Hair Shapes project: pick one of its sections")
@@ -587,7 +589,7 @@ class HS_MT_convert_section(bpy.types.Menu):
             lay.operator("hair_shapes.convert", text=c.name).section = c.name
         if drawn:
             lay.separator()
-            lay.label(text="Drawn sections: Strands from Hair Shapes", icon="INFO")
+            lay.label(text="Drawn sections: Grow Hair", icon="INFO")
         elif not locks and shapes is None:
             lay.label(text="No sections yet", icon="INFO")
 
@@ -1898,7 +1900,9 @@ def _hair_rows(context, lay, ob):
                            f"{'covering' if covered else 'shape'}", icon="OUTLINER_OB_CURVES")
         elif covered:
             lay.operator("hair_shapes.cover_hair", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
-        else:
+        elif coll in grow.sections(_shapes(context)):
+            lay.operator("hair_shapes.grow_hair", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
+        else:                                                       # (a section Grow Hair does not list: nested deeper)
             lay.operator("hair_shapes.convert", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
     lay.prop(context.scene, "hs_light_edit")
 
@@ -2715,7 +2719,7 @@ class HS_PT_settings(bpy.types.Panel):
 def _sections(context):
     """The sections of the active project (or of HairShapes): drawn groups and lock sections alike."""
     coll = _shapes(context)
-    return list(coll.children) if coll is not None else []
+    return grow.sections(coll) if coll is not None else []         # (1.2.147: never the project's Hair collection)
 
 
 def _any_hair(context):
@@ -2832,14 +2836,7 @@ class HS_PT_grow(bpy.types.Panel):
         if not _sections(context):
             _first(lay, "No section yet (3 Draw)")
             return
-        col = lay.column(align=True)
-        if _tools_on:
-            col.operator_menu_enum("hair_shapes.shape_strands", "group", text="Strands from Hair Shapes",
-                                   icon="OUTLINER_OB_CURVES")
-            col.label(text="Drawn locks: Build Meshes first", icon="INFO")
-        col = lay.column(align=True)
-        col.menu("HS_MT_convert_section", text="Convert Section", icon="OUTLINER_OB_CURVES")
-        col.label(text="Braids, buns, cards, tube locks", icon="INFO")
+        grow.draw_grow(context, lay)                                # (1.2.147: in place of Convert Section and Strands)
 
 
 class HS_PT_style(bpy.types.Panel):
@@ -2902,6 +2899,8 @@ class HS_PT_finish(bpy.types.Panel):
             lay.label(text="Select the hair to bake or export", icon="INFO")
 
 
+from . import grow  # noqa: E402  (it reads this module's settings and helpers, defined above)
+
 CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
            HS_OT_bun, HS_OT_braid, HS_OT_add_bun, HS_OT_bun_flip, HS_OT_bun_mark_root, HS_OT_bun_clear_root, HS_OT_braid_live,
@@ -2910,6 +2909,7 @@ CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_sha
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project,
            HS_PT_project_file, HS_PT_panel, HS_PT_grow, HS_PT_style, HS_PT_settings, HS_PT_material, HS_PT_finish,
            HS_PT_bun, HS_PT_braid, HS_PT_scalp_braid)
+CLASSES += grow.CLASSES                                             # Grow Hair (grow.py, 1.2.147)
 
 
 def register():

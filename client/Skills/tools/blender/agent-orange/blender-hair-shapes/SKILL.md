@@ -2020,8 +2020,10 @@ only adds the root of each converted lock and the strands.
   Alt+A then A twice selects every curve in the order drawn, the order F needs. The new walls stay
   selected: Width Segments and Bulge (D, Selection) set them all at once. **D** > Build Meshes >
   **Build Meshes**, Confirm (called Conversion > Convert before 1.2.131; the operator is still
-  `hairmesh.convert`). Then **Strands from Hair Shapes** (Hair tab, 4 Grow Hair): one live hair object per group. Pick **All groups**
-  (the groups without strands get them) or one group (its strands are made again with the settings, so
+  `hairmesh.convert`). Then **Grow Hair** (Hair tab, 4 Grow Hair, since 1.2.147; Strands from
+  Hair Shapes before): one live hair object per group. Grow Hair builds the meshes itself when the group's
+  curves or walls changed, so Build Meshes by hand is only for looking at the meshes first. Pick **All
+  sections** (the sections without hair get it) or one section (its hair is made again with the settings, so
   a fringe and a hanging lock each get their own). Its settings (the Adjust Last Operation panel)
   include Clump size, Clumping, Clump shape and Tip spread, Frizz, Noise and Add strays; without them
   the hair reads as clean CG plastic. Trim, Thin tips, Thin bias, Clump lengths and Tip fade set how the
@@ -2483,6 +2485,47 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   Hair Shapes Outliner lists only its own groups, its collection tree (`sync_collections`) leaves a braid's
   collection and objects where they are, and after a save and reload the braid is still under the project
   and its hair still grows. The panels were not tried by hand in a window.
+- **Grow Hair (1.2.147):** one button for both kinds of section, in the Hair tab's 4 Grow Hair panel where
+  Convert Section and Strands from Hair Shapes were (both stay registered, `hair_shapes.convert` and
+  `hair_shapes.shape_strands`, with the same output; only the panel no longer shows them).
+  - Its menu lists **All sections**, then every section of the project, the drawn ones marked "(drawn)".
+  - A drawn section (a Hair Shapes group): its meshes are built first (Build Meshes and Confirm, on that group
+    alone) when it has none yet, when walls were added that no mesh covers, or when a mesh's walls changed since it
+    was built (the test the Build Meshes tab uses, `meshes.changed`). Then strands grow as Strands from Hair Shapes
+    grew them. A sub-group built as a mesh of its own keeps its own mesh. A mesh with no record of what it was built
+    from counts as changed: after a file is opened (the record lasts one session) the first Grow Hair builds the
+    section again, and a crown's mesh always. A Build Meshes preview (orange) waiting for Confirm stops it, saying so.
+  - A lock section (tube locks, strips, cards, a bun shape, a braid): its hair grows straight away, as Convert
+    Section grew it. A bun with a Rope or Braid covering and a scalp braid grow from what is drawn on them, through
+    their own Grow Hair (`hair_shapes.cover_hair`, Braided Bun's settings; tested on a Rope-covered bun).
+  - One section: its hair (`Hair <section>`, `Strays <section>`) is made again with the settings. All sections:
+    the sections without hair get it; the others keep theirs, and drawn ones whose walls changed are built again
+    (their hair follows).
+  - The settings are one set (the redo panel): the Look, Children, guides, Layers, Clumps, ends and strands. The
+    ones the two old buttons set differently keep each kind's own value: **Children: By kind** (Layers on drawn
+    sections and on lock sections with a mesh, Clumps on curve locks), **Smoothness: By kind** (drawn 0, lock 2) and
+    **Clumping: By kind** (drawn 0.7, lock 0.55). Untick By kind to set one yourself; a Look sets Clumping itself
+    and Children to Layers. Strays stay as each old button made them.
+  - The hair goes into the project's **Hair** collection (a child of "Hair Shapes: <name>", tagged
+    `hs_hair_collection`; Stack, Tubes, Hide and Delete Section never list it). Without a project (a lone
+    HairShapes) it stays at the top of the scene. `hs.hair()`, `S.strands()` and the old buttons still put new
+    hair at the top of the scene.
+  - So that the hair shows in Solid view, the meshes and mesh shapes it grew from are drawn as wireframes
+    (Object > Viewport Display > Display As puts one back). Before, a converted mesh drawn solid hid the strands
+    inside it at Viewport 0.1.
+  - Python: `bpy.ops.hair_shapes.grow_hair(section="Bangs", ...)` (`section="__ALL__"` for all);
+    `grow.build_plan(root, P, group_id)` says what it would build and why; `grow.hair_collection(project)`.
+  - Tested in background (`tests/grow.py`, a made-up ball head): on a drawn group, on curve locks and on a bun the
+    modifier stack (every input) and `strand_counts` equal the old buttons' with the same settings; a group never
+    built, one with a new wall and one with a moved curve are built first, one without edits is not; a live
+    hanging braid and a bun grow through it; All keeps the hair it finds; the hair is in the Hair collection. `tests/panels.py` now expects Grow Hair in the
+    Hair tab where it expected Strands from Hair Shapes and Convert Section's menu (the two it replaces). A
+    scripted move of one group's points (a whole-project redraw) also marked an untouched group as changed, so All
+    built it again (the same mesh, some time lost); the Build Meshes tab counts it changed too. **Not tried by
+    hand in a window.** To check by hand: New Project, draw three curves, F, then 4 Grow Hair > Grow Hair >
+    Group 1 (drawn): the mesh is built, the hair grows and shows, the mesh is a wireframe. Move a curve's point,
+    Grow Hair again (the info bar says "meshes built"); open the redo panel and change Look, Children and By kind.
+    Add Bun, Grow Hair on it; All sections; look at the Hair collection in the Outliner.
 - **Panel order (1.2.131):** the Hair tab runs Project (Project, Head, Hair cap, Material, Viewport),
   Reference Views, Sections and Hair (Hair Shapes, Braids, Shapes, Convert, Bake, Use), then Hair
   Settings and Hair Material for the selected hair. The Hair Shapes tab runs Project, Outliner,
@@ -2497,7 +2540,7 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   | 3 Draw | The Hair Shapes tool switch, its sub-tools, the D pop-up | Hair Shapes > Project |
   | 3 Draw: Outliner, Selection (Anchors, Curve, Wall, Group, Scissors), Viewport | as before | Hair Shapes tab |
   | 3 Draw: Braids, Buns, Cards | Add Bun, Live Braid, Scalp Braid (on your curve), Scalp Braid around a Point, Braid along Curve, Braided Bun, Cards to Hair, Flip Roots; sub-panels Bun Shape, Braid, Scalp Braid | Sections and Hair |
-  | 4 Grow Hair | Strands from Hair Shapes, Convert Section | Sections and Hair |
+  | 4 Grow Hair | Grow Hair (since 1.2.147; Strands from Hair Shapes and Convert Section before) | Sections and Hair |
   | 4 Grow: Build Meshes | as before (closed) | Hair Shapes > Build Meshes |
   | 5 Style | Tubes On / Off, Hide, Stack Sections, Delete Section | Sections and Hair's Shapes box |
   | 5 Style: Hair Settings, Hair Material | as before | Hair tab |
@@ -3194,9 +3237,9 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
 - **For a person, the add-on:** `scripts/` is also a Blender extension, "Hair from Shapes".
   - Build it with `blender --command extension build --source-dir <this skill>/scripts --output-dir <dir>`.
   - Install the .zip from Preferences > Get Extensions > Install from Disk.
-  - The sidebar (N) gets a Hair tab with tubes on and off, Hide (the shapes), Stack Sections, Delete Section, Convert Section (a menu of the
-    lock sections since 1.2.130, no longer the Outliner's active collection; a drawn section grows its hair
-    with Strands from Hair Shapes; its settings in the redo panel), Bake Guides, Bake Strands, Unbake, Follow Head and Export Groom.
+  - The sidebar (N) gets a Hair tab with tubes on and off, Hide (the shapes), Stack Sections, Delete Section, Grow Hair
+    (1.2.147: a menu of every section, drawn or lock, in place of Convert Section and Strands from Hair Shapes;
+    its settings in the redo panel), Bake Guides, Bake Strands, Unbake, Follow Head and Export Groom.
   - Its **Hair Material** panel edits the active hair's material (with no hair active, the one new hair gets):
     the strand colours (a colour ramp: each strand picks a stop, the gap after a stop is its share), Streaks,
     Clumps, Brightness, Seed, the Root to tip ramp (a stop's alpha is how much it covers) with Gradient length,

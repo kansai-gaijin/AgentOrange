@@ -29,7 +29,6 @@ HEAD = .09
 # printed it: every one must still be offered by a panel of the Hair tab.
 OFFERED = [
     'HAIRMESH_PT_popup',
-    'HS_MT_convert_section',
     'hair_shapes.add_bun',
     'hair_shapes.bake',
     'hair_shapes.bake_guides',
@@ -46,6 +45,7 @@ OFFERED = [
     'hair_shapes.flip_roots',
     'hair_shapes.follow',
     'hair_shapes.game_budget',
+    'hair_shapes.grow_hair',                   # (1.2.147: in place of Convert Section and Strands from Hair Shapes)
     'hair_shapes.hide_shapes',
     'hair_shapes.make_cap',
     'hair_shapes.new_material',
@@ -53,7 +53,6 @@ OFFERED = [
     'hair_shapes.reference_views',
     'hair_shapes.scalp_braid',
     'hair_shapes.scalp_braid_around',
-    'hair_shapes.shape_strands',
     'hair_shapes.stack',
     'hair_shapes.strand_counts',
     'hair_shapes.tubes',
@@ -227,7 +226,7 @@ def test_order():
 def test_stages_wait():
     """on an empty scene the later stages say what comes first instead of offering their buttons"""
     found = offered({"Hair"})
-    for op in ("HS_MT_convert_section", "hair_shapes.stack", "hair_shapes.bake", "hair_shapes.export_groom",
+    for op in ("hair_shapes.grow_hair", "hair_shapes.stack", "hair_shapes.bake", "hair_shapes.export_groom",
                "hair_shapes.check_inside"):
         assert op not in found, op
     for op in ("hair_shapes.use_project", "hair_shapes.reference_views", "hairmesh.toggle_tool", "hair_shapes.braid"):
