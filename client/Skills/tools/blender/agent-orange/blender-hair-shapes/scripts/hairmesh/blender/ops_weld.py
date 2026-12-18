@@ -29,7 +29,7 @@ from ..core import curves as CM, edit, effects as E, weld as W
 from ..core.js import index_of
 from ..core.selection import Selection
 from . import owner, select, session
-from .ops_draw import head_visible, target_group
+from .ops_draw import head_visible, home_group, sync_made, target_group  # noqa: F401 (target_group: importable from here as before)
 
 pending = None                                                      # the weld a released drag asks about: {'a', 'b', 'choice', 'title'} (S.weldCand + the open pie)
 
@@ -227,13 +227,15 @@ class HAIRMESH_OT_curve_between(bpy.types.Operator):
             self.report({'ERROR'}, 'Select exactly two anchors (or pass a and b)')
             return {'CANCELLED'}
         CM.rebuild_dirty(P)
-        r = W.curveBetween(P, a, b, target_group=target_group(context, P), head_visible=head_visible(root))
+        made = []                                                   # (1.2.151: into a group, never the root level: home_group)
+        home = home_group(context, P, near=[c for x in (a, b) for c in edit.curvesWith(P, x) if not c.ring], made=made)
+        r = W.curveBetween(P, a, b, target_group=home, head_visible=head_visible(root))
         if r is None:
             return {'CANCELLED'}
         c, shared = r
         msg = (f'Curve created between the anchors — it shares the trunk{"s" if len(shared) > 1 else ""} of {" and ".join(shared)}' if shared
                else 'Curve created between the anchors')
-        return _finish(context, root, P, Selection([c.id], []), self.report, msg)
+        return _finish(context, root, P, Selection([c.id], []), self.report, msg, after_save=lambda: sync_made(context, root, P, made))
 
 
 class HAIRMESH_OT_curve_through(bpy.types.Operator):
@@ -250,11 +252,15 @@ class HAIRMESH_OT_curve_through(bpy.types.Operator):
         root, P, sel = select.current(context)
         anchors = select.anchors_of(P, sel)
         CM.rebuild_dirty(P)
-        c = W.curveThroughAnchors(P, anchors) if anchors else None
+        made = []
+        ok = len([a for i, a in enumerate(anchors) if i == 0 or a.pos.distanceToSquared(anchors[i - 1].pos) > 1e-12]) >= 2
+        home = home_group(context, P, near=[c for x in anchors for c in edit.curvesWith(P, x) if not c.ring], made=made) if ok else None   # (1.2.151: into a group)
+        c = W.curveThroughAnchors(P, anchors, home) if ok else None
         if c is None:
             self.report({'INFO'}, 'Pick at least two anchors in different places')
             return {'CANCELLED'}
-        return _finish(context, root, P, Selection([c.id], []), self.report, f'{c.name}: a new curve through {len(c.anchors)} anchors (not joined to anything)')
+        return _finish(context, root, P, Selection([c.id], []), self.report, f'{c.name}: a new curve through {len(c.anchors)} anchors (not joined to anything)',
+                       after_save=lambda: sync_made(context, root, P, made))
 
 
 class HAIRMESH_OT_rotate_junction(bpy.types.Operator):

@@ -5,7 +5,9 @@ operator. Each click places an anchor on the head under the cursor (lifted a lit
 head, on a plane facing the view through the last anchor (here since 1.2.142: by runs, hanging round the head while the
 run can, else on that plane, core/rooted.hangRun); a ghost line follows the cursor; Enter or a right click
 finishes, Esc finishes and goes back to Select. The curve is born in the group of the selection (the
-original's targetGroup: a selected group, else the group of the last selected item) and selected. A curve with fewer than 2 points is discarded.
+original's targetGroup: a selected group, else the group of the last selected item) and selected; since Hair from Shapes
+1.2.151 never at the root level: with nothing of a group selected, the group of the curve drawn last, and a project
+with no group gets "Group 1" with its first curve (home_group). A curve with fewer than 2 points is discarded.
 The Draw page of the D is ours (the original's Draw has no panel, renderToolPanel 12918): where the next curve goes and
 how its anchors are born, and its mode: Anchors, the flow above, or Freehand (ours, core/freehand.py): a modal that lives one
 stroke, from the press to the release. It collects points and shows them; the fit, the curve and the walls' preview
@@ -98,6 +100,28 @@ TIMES = {'move': [], 'release': []}                                  # seconds, 
 from .pick import head_visible, model_cam, model_ray  # noqa: E402,F401
 
 
+def home_group(context, P, near=(), made=None, create=True):
+    """(Hair from Shapes 1.2.151) the group a curve made by hand goes into (groups.homeGroup: the selection's group,
+    else the group of the curves it comes from, else the group of the curve drawn last), never the root level. In a
+    project with no group, "Group 1" is made here (project_ops.first_group, ticked for Build Meshes), its id appended to
+    `made`: the caller syncs the collections after its save (sync_made). `create` False: None then, nothing made"""
+    from ..core import groups as G
+    g = G.homeGroup(P, select.load(context.scene.hairmesh).prune(P).items, near)
+    if g is None and create:
+        from .project_ops import first_group
+        g = first_group(context, P)
+        if made is not None:
+            made.append(g)
+    return g
+
+
+def sync_made(context, root, P, made):
+    """after the save of an operator whose home_group made a group: its collection under the project's"""
+    if made:
+        from .ops_groups import sync_collections
+        sync_collections(context, root, P)
+
+
 def target_group(context, P):
     """targetGroup (6748): the group of the last selected item (a selected group itself), else the root level. Since
     15/10/2026 (U1) the selection holds groups too, chosen in the Hair Shapes Outliner; the active collection does not
@@ -122,14 +146,14 @@ def simplify_text(hm):
 
 
 class HAIRMESH_OT_draw_curve(bpy.types.Operator):
-    """Draw a hair curve: in Anchors each click places an anchor on the head (off it, hanging from the last one round the head; the first one always on the head), Enter or right click finishes, Esc finishes and goes back to Select; in Freehand drag a stroke, the release makes the curve. Its ends join no other curve"""
+    """Draw a hair curve: in Anchors each click places an anchor on the head (off it, hanging from the last one round the head; the first one always on the head), Enter or right click finishes, Esc finishes and goes back to Select; in Freehand drag a stroke, the release makes the curve. It goes into the selected group, else the group of the curve drawn last (a project with no group gets "Group 1"). Its ends join no other curve"""
     bl_idname = 'hairmesh.draw_curve'
     bl_label = 'Draw Hair Shapes Curve'
     bl_options = {'REGISTER', 'UNDO'}
 
     points_json: StringProperty(name='Points', description='Non-modal form: a JSON list of [x, y, z] points in the model space (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
     stroke_json: StringProperty(name='Stroke', description='Non-modal form of a Freehand stroke: a JSON {"pts": [[x, y, z]...], "normals": [[x, y, z] or null...]} on the surface, in the model space (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
-    group: IntProperty(name='Group', description='Non-modal form: the group id the curve goes into (-1: the active collection)', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
+    group: IntProperty(name='Group', description='Non-modal form: the group id the curve goes into (-1: as by hand, the selected group, else the group of the last curve drawn; Group 1 made in a project with no group)', default=-1, options={'HIDDEN', 'SKIP_SAVE'})
     ends_json: StringProperty(name='Ends', description='Non-modal form: what the first and the last anchor of the curve fall on, a JSON {"first": ["weld", anchor id] or ["attach", curve id] or null, "last": the same} (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
     lock_json: StringProperty(name='Lock', description='Non-modal form of the Lock mode: a JSON {"anchors": [ids selected before], "width": px, "pixel": model units per pixel, "view": [x, y, z] the view direction} (tests, scripts)', default='', options={'HIDDEN', 'SKIP_SAVE'})
     stroke = None                                                   # the Freehand's stroke in course (core/freehand.py); None: Anchors, or no stroke
@@ -162,7 +186,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         self.ui = pick.ui_scale(context)
         self.state = edit.DrawState()
         self.ends = {}                                              # anchor id -> what that click fell on (end_pick): the first and the last are joined on finish
-        self.parent = target_group(context, self.P)
+        self.made = []
+        self.parent = home_group(context, self.P, made=self.made)    # (1.2.151: never the root level; Group 1 made in a project with none)
         edit.touchGroup(self.P, self.parent)                        # the target group gets its conv defaults, as its panel would in the app
         self.rules = draw_rules(context, self.root, self.P)          # (1.2.132: the root on the head)
         context.window_manager.modal_handler_add(self)
@@ -333,8 +358,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
             context.area.tag_redraw()
         if c is None:
             self.report({'INFO'}, 'A curve needs at least 2 points')
-            if getattr(self, 'mode', None) == 'LOCK':
-                session.forget_model(self.root.name)                # (a lock's first click may have placed its root: the text holds the state before)
+            if getattr(self, 'mode', None) == 'LOCK' or getattr(self, 'made', None):
+                session.forget_model(self.root.name)                # (a lock's first click may have placed its root, a Group 1 made for it: the text holds the state before)
             return {'CANCELLED'}
         ends = getattr(self, 'ends', None) or {}
         first, last = ends.get(c.anchors[0].id), ends.get(c.anchors[len(c.anchors) - 1].id)
@@ -343,6 +368,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
     def _done(self, context, c, said=()):
         hm = context.scene.hairmesh
         session.save_project(self.root, self.P)
+        sync_made(context, self.root, self.P, getattr(self, 'made', None))   # (1.2.151: the Group 1 made for it, as a collection)
         hm.sel_curves = json.dumps([c.id]); hm.sel_anchors = '[]'  # the new curve is the selection (4656)
         from . import tool
         tool.show_selection(context)                                # (its sheet in sight under the Draw page: item 14 of lot 1.2c)
@@ -354,7 +380,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
     def _stroke_start(self, context, event):
         hm = context.scene.hairmesh
         self.root_name = self.root.name
-        self.parent = target_group(context, self.P)
+        self.parent = home_group(context, self.P, create=False)    # (1.2.151: a Group 1 waits for the release, _stroke_made)
         self.world = []                                             # what the overlay shows, in world space
         self.lift = stroke_lift(hm, self.P)
         self.rise = self.P.S.scale * (f32(hm.draw_rise) / 100)       # (Root Rise, ours 1.2.14: freehand.liftedAnchors)
@@ -506,6 +532,9 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
 
     def _stroke_made(self, context, pts, normals, hm, t0, gaps=None):
         with slow.part('the stroke made a curve'):
+            if self.parent is None:                                 # (1.2.151: a project with no group: Group 1, made with the curve)
+                self.made = []
+                self.parent = home_group(context, self.P, made=self.made)
             edit.touchGroup(self.P, self.parent)
             rise, deeper, sharp, rose = getattr(self, 'rise', 0.0), getattr(self, 'deeper', 0.0), hm.draw_anchors == 'SHARP', {}
 
@@ -556,7 +585,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         self.first = 0                                              # (no modal stroke: ends by ends_json alone)
         if self.stroke_json:
             d = json.loads(self.stroke_json)
-            self.parent = self.group if self.group >= 0 else target_group(context, self.P)
+            self.parent = self.group if self.group >= 0 else home_group(context, self.P, create=False)
             self.lift = stroke_lift(context.scene.hairmesh, self.P, d.get('gaps') is not None)
             self.rise = self.P.S.scale * (f32(context.scene.hairmesh.draw_rise) / 100)
             self.deeper = stroke_deeper(context.scene.hairmesh, self.P, d.get('gaps') is not None)
@@ -566,7 +595,8 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
                 pts, normals, self.turned = freehand.settle(pts, normals, rules.ground)
             return self._stroke_curve(context, pts, normals, d.get('gaps'))
         self.state = edit.DrawState()
-        parent = self.group if self.group >= 0 else target_group(context, self.P)
+        self.made = []
+        parent = self.group if self.group >= 0 else home_group(context, self.P, made=self.made)
         if parent is not None and parent not in self.P.items:
             self.report({'ERROR'}, f'No group {parent} in the project')
             return {'CANCELLED'}
@@ -591,7 +621,7 @@ class HAIRMESH_OT_draw_curve(bpy.types.Operator):
         c = edit.finishDrawing(self.P, self.state)
         if c is None:
             self.report({'INFO'}, 'A curve needs at least 2 points')
-            if lock is not None:
+            if lock is not None or self.made:
                 session.forget_model(self.root.name)
             return {'CANCELLED'}
         return self._done(context, c, self._given_ends(c))
@@ -1146,10 +1176,10 @@ def project_text(hm, root, P):
 
 
 def target_menu_items(context):
-    """Change Group ▸: the root level and every group, as Move to Group's list, the current one marked. A conscious
-    exception to the rule "no selection buttons" (lot 4.3): new curves go to the group of the selection, as in the
-    original, there is no destination of its own, so changing it IS selecting that group; the root level clears the
-    selection"""
+    """Change Group ▸: every group, as Move to Group's list, the current one marked. A conscious exception to the rule
+    "no selection buttons" (lot 4.3): new curves go to the group of the selection, as in the original, there is no
+    destination of its own, so changing it IS selecting that group. No root level since 1.2.151: a curve made by hand
+    always goes into a group (home_group)"""
     from .ops_groups import group_tree
     _r, P, _s = select.current(context)
     if P is None:
@@ -1157,13 +1187,12 @@ def target_menu_items(context):
     tree = group_tree(P)
     if not tree:
         return [('label', 'No groups', 'INFO')]
-    cur = target_group(context, P)
-    return [('op', 'hairmesh.select', '(root level)' + ('  ●' if cur is None else ''), 'OUTLINER_COLLECTION', {'deselect_all': True}),
-            *(('op', 'hairmesh.select', '    ' * depth + g.name + ('  ●' if g.id == cur else ''), 'OUTLINER_COLLECTION', {'item': g.id}) for g, depth in tree)]
+    cur = home_group(context, P, create=False)
+    return [*(('op', 'hairmesh.select', '    ' * depth + g.name + ('  ●' if g.id == cur else ''), 'OUTLINER_COLLECTION', {'item': g.id}) for g, depth in tree)]
 
 
 class HAIRMESH_MT_draw_target(bpy.types.Menu):
-    """Pick the group new curves go into: it becomes the selection, as new curves follow the selection (the root level clears it)"""
+    """Pick the group new curves go into: it becomes the selection, as new curves follow the selection"""
     bl_idname = 'HAIRMESH_MT_draw_target'
     bl_label = 'Change Group'
 
@@ -1182,11 +1211,11 @@ def draw_tool_rows(context, P, room):
     """The Draw page of the D (the Selection tab, before the selection): where the next curve goes, with Change Group
     (dimmed with no group to pick) beside it, and how its anchors are born, as buttons (G6); the mode, and what only Freehand reads when it is on (G4)"""
     from .tool import APART, GAP, align_fields, buttons, cols_fit, dim, enum, field, fitted, item_need, text, why_or_slot
-    gid = target_group(context, P)
+    gid = home_group(context, P, create=False)
     g = P.items.get(gid) if gid is not None else None
     # (G6, G13: every name in one column of names, the modes at the width of their texts; the group a label, Change Group
     # apart beside it; G15: a gap between where the curve goes and how it is made)
-    where = ('label', g.name if g is not None else '(root level)', 'OUTLINER_COLLECTION')
+    where = ('label', g.name if g is not None else 'Group 1 (made with the first curve)', 'OUTLINER_COLLECTION')
     change = ('menu', HAIRMESH_MT_draw_target.bl_idname, 'Change Group', 'OUTLINER_COLLECTION', *dim(bool(P.groups())))
     born, mode = enum('draw_anchors'), enum('draw_mode')
     per = max(item_need(context, born) / 2, item_need(context, mode) / 3)   # (one width for every button of the two rows: Sharp ends where Freehand does — the owner's call on the capture)

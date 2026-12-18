@@ -204,11 +204,15 @@ class HAIRMESH_OT_average_curve(bpy.types.Operator):
             self.report({'INFO'}, 'Select exactly two curves first')
             return {'CANCELLED'}
         CM.rebuild_dirty(P)
-        c = WL.averageCurve(P, cs[0], cs[1])
-        if c is None:
+        if len(cs[0].samples) < 2 or len(cs[1].samples) < 2:
             self.report({'INFO'}, 'The curves have no samples yet')
             return {'CANCELLED'}
-        return _finish(context, root, P, Selection([c.id], []), self.report, 'Average curve created')
+        from .ops_draw import home_group, sync_made
+        made = []                                                   # (1.2.151: into the curves' group, never the root level)
+        parent = cs[0].parent if cs[0].parent is not None else home_group(context, P, near=cs, made=made)
+        c = WL.averageCurve(P, cs[0], cs[1], parent)
+        return _finish(context, root, P, Selection([c.id], []), self.report, 'Average curve created',
+                       after_save=lambda: sync_made(context, root, P, made))
 
 
 class HAIRMESH_OT_segments_to_curves(bpy.types.Operator):

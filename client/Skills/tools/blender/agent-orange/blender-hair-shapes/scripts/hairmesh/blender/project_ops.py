@@ -222,20 +222,30 @@ def _head_candidate(context):
     return None
 
 
+def first_group(context, P):
+    """the group a project with none gets ("Group 1" in a new project), at the root level and ticked for Build Meshes,
+    in memory: the caller saves the project and syncs the collections (ops_groups.sync_collections). Its id. New Project
+    makes it (start_group), and since 1.2.151 the first curve made by hand in a project with no group
+    (ops_draw.home_group)"""
+    from . import ops_groups
+    g = groups.createGroup(P, None, None)
+    mode = ops_groups.new_group_guides(context)
+    if mode != 'auto':
+        groups.setGuidesMode(P, g, mode)
+    return g.id
+
+
 def start_group(context, root):
     """1.2.137: the first group of a project made by hand ("Group 1"), ticked for Build Meshes and selected: the curves
     drawn next go into it (they follow the selection's group), so Build Meshes has a mesh to make. Returns its id"""
     from ..core.selection import Selection
     from . import ops_groups, select
     P = session.get_project(root)
-    g = groups.createGroup(P, None, None)
-    mode = ops_groups.new_group_guides(context)
-    if mode != 'auto':
-        groups.setGuidesMode(P, g, mode)
-    select.store(context.scene.hairmesh, Selection([g.id], []))
+    gid = first_group(context, P)
+    select.store(context.scene.hairmesh, Selection([gid], []))
     session.save_project(root, P)
     ops_groups.sync_collections(context, root, P)
-    return g.id
+    return gid
 
 
 class HAIRMESH_OT_new_project(bpy.types.Operator):
@@ -254,7 +264,7 @@ class HAIRMESH_OT_new_project(bpy.types.Operator):
                               description="Tag the head and parent it to the project when possible. Turn off to read the head without changing the object or its hierarchy")
     first_group: BoolProperty(name='Start with a Group', default=False, options={'SKIP_SAVE'},
                               description='Make "Group 1", ticked for Build Meshes and selected, so the first curves drawn go into it. '
-                                          'On when New Project is clicked; off from Python, which makes its own groups')
+                                          'Off: Group 1 is made with the first curve drawn. On when New Project is clicked; off from Python, which makes its own groups')
 
     @classmethod
     def poll(cls, context):

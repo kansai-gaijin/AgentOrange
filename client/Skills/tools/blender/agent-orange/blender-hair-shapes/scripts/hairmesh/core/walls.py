@@ -315,8 +315,9 @@ def segmentsToCurves(P, lst):
 
 # A new curve halfway between two curves: both are sampled at the same arc-length fractions (as many anchors as the
 # denser curve) and averaged. Ends the two curves share (e.g. a welded tip) stay shared.
-def averageCurve(P, c1, c2):
-    # port of averageCurve (hair-modeler.clean.html:9389); None when a curve has no samples yet
+def averageCurve(P, c1, c2, parent=-1):
+    # port of averageCurve (hair-modeler.clean.html:9389); None when a curve has no samples yet. `parent` (ours, Hair
+    # from Shapes 1.2.151): the group the new curve goes into (-1: c1's, the original's)
     if len(c1.samples) < 2 or len(c2.samples) < 2:
         return None
     n = max(len(c1.anchors), len(c2.anchors))
@@ -325,7 +326,7 @@ def averageCurve(P, c1, c2):
     a2 = list(c2.anchors)
     if P1[0].distanceTo(P2[0]) + P1[n - 1].distanceTo(P2[n - 1]) > P1[0].distanceTo(P2[n - 1]) + P1[n - 1].distanceTo(P2[0]):
         P2.reverse(); a2.reverse()
-    c = makeCurve(P, c1.parent)
+    c = makeCurve(P, c1.parent if parent == -1 else parent)
     c.name = 'Average curve'
     for i in range(n):
         c.anchors.append(newAnchor(P, P1[i].clone().add(P2[i]).multiplyScalar(0.5)))
@@ -334,7 +335,9 @@ def averageCurve(P, c1, c2):
         c.anchors[0] = a1[0]
     if a1[len(a1) - 1] is a2[len(a2) - 1]:
         c.anchors[n - 1] = a1[len(a1) - 1]
-    arr = P.childrenOf(c.parent); arr.remove(c.id); arr.insert(arr.index(c1.id) + 1, c.id)
+    arr = P.childrenOf(c.parent)
+    if c1.id in arr:                                                # (right after c1 when they share a group)
+        arr.remove(c.id); arr.insert(arr.index(c1.id) + 1, c.id)
     c.dirty = True
     P.rev += 1
     return c

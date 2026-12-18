@@ -2065,7 +2065,8 @@ by Riel (a port of Stylized HairMesh Creator by catarackta, GPL-3.0-or-later), i
 Its own curves, walls, crowns, guides, symmetry and conversion are used as they are; Hair from Shapes
 only adds the root of each converted lock and the strands.
 - **By hand:** sidebar > Hair > **+** beside Project (New Project, with the head active or set as Head; it
-  starts with Group 1, selected, and the curves drawn next go into it: see Groups by hand below),
+  starts with Group 1, selected, and the curves drawn next go into it: see Groups by hand and Curves always in a
+  group below),
   then the Hair Shapes tool (Shift+Alt+H): **2** draws a curve (click along the head root first, Enter), **F** makes
   walls between the selected curves (Alt+F closes them into a volume lock). In the Select sub-tool (1),
   Alt+A then A twice selects every curve in the order drawn, the order F needs. The new walls stay
@@ -2508,7 +2509,8 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     for Build Meshes and selected. One undo step. With nothing of the Hair Shapes selected, Ctrl+G stays Blender's.
   - The Hair Shapes Outliner's **+**: with curves or walls selected it does the same as Ctrl+G. With nothing
     selected, or only groups, it makes an empty group (inside the selected group), as before.
-  - Curves drawn with nothing selected stay in no group. The Build Meshes tab then says "4 curves and 3 walls in no
+  - Until 1.2.151, curves drawn with nothing selected stayed in no group (since then they never do: see Curves always
+    in a group below). The Build Meshes tab then says "4 curves and 3 walls in no
     group: no mesh" with **Group Them** beside it (all of them into a new group), and Build Meshes says what to do
     instead of "Tick the groups". Groups already made are never changed by this.
   - In the Outliner, Shift+click on a name adds or takes out, Ctrl+click adds or takes out too (as in Blender's
@@ -2529,6 +2531,36 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     "Group 1 mesh"). Draw two more curves after Alt+A, select them, Ctrl+G, then Ctrl+Z (the curves are back in no
     group). Press O, click a curve's name, Shift+click another, Ctrl+click a third, Ctrl+click a group. Select a few
     curves and click the Outliner's +. Open a .blend made before 1.2.137 and check its groups are unchanged.
+- **Curves always in a group (1.2.151).** A curve made by hand never lands at the root level any more.
+  - Why curves missed Group 1 before: a new curve went into the group of the *selection*, and only New Project's
+    dialog (Start with a Group, on when its + is clicked) made Group 1. So a curve went to the root level whenever the
+    project had no group (a project made before 1.2.137 or from Python, an imported one without groups, or New
+    Project with the box unticked) and whenever nothing of a group was selected: after Alt+A, a click on nothing, the
+    selected curve deleted, or a switch of project with the Project dropdown (the selection belongs to the scene, so the other
+    project's ids name nothing here). The Project dropdown, its +, the Hair Shapes Project panel and Hair Studio's
+    1 Setup all run the same New Project, so they behaved alike.
+  - Now: a selected group, or the group of the selected item, as before; else the group of the curve drawn last;
+    else the first group. A project with no group gets **Group 1** (ticked for Build Meshes, its own collection) with
+    its first curve, in that curve's undo step; a drawing that ends with no curve leaves no Group 1.
+  - It holds for Draw (Anchors, Lock, Freehand), Create Curve Through / Between the Anchors and Average. Curves made
+    from others stay with them, in their group: Split, Segments to Curves, Duplicate, Apply Symmetry, a Lock's sides,
+    crowns, X-junctions. Their walls go with them.
+  - The Draw page's "New Curves Go To" shows that group ("Group 1 (made with the first curve)" when there is none
+    yet); Change Group no longer offers "(root level)".
+  - Older files: curves and walls in no group stay there (Build Meshes' Group Them still gathers them); selected,
+    they no longer pull new curves to the root level. From code nothing changed: `S.curve(None, pts)` still draws in
+    no group, `S.curve(group, pts)` and `draw_curve(group=id)` in that group; `draw_curve` without `group` now follows
+    the rule above. New: `groups.homeGroup(P, selected_ids, near_curves)` (None: no group yet) and
+    `ops_draw.home_group(context, P)`, which makes Group 1.
+  - Tested in background Blender (`tests/by_hand.py`): a project from Python with no group, curves drawn (points and
+    a Freehand stroke) with nothing selected, with another group selected, with a curve in no group selected; Curve
+    Through, Curve Between and Average from curves in no group; a drawing of one point; New Project by hand with its
+    selection lost; two projects switched with the Project dropdown. **Not tried by hand in a window.** To check it by
+    hand: open a file whose project has no group (or untick Start with a Group in New Project), draw a curve (2):
+    the Outliner (O) shows Group 1 with the curve in it. Alt+A, draw another (same group). Add a group, click it in
+    the Outliner, draw (into it), Alt+A, draw (still into it). Make a second project with the + and draw there, then
+    pick the first one in the Project dropdown and draw (into its own group). Ctrl+Z after the first curve takes
+    Group 1 away with it.
 - **No Weld Ends or Attach Ends (1.2.150).** The add-on makes real hair, not stylized meshes, so anchors no longer
   weld or attach by themselves. The Viewport tab has no Attach Ends or Weld Ends checkbox any more.
   - Dragging an anchor (Select, G, the gizmo) never lights another anchor, never opens the weld pie on the release

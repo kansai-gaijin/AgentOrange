@@ -28,6 +28,7 @@ def mod(name):
     return importlib.import_module(f"{_pkg.__name__}.{name}")
 
 
+ops_groups = mod("blender.ops_groups")
 session, select, tool, ops_gizmo, ops_draw, ops_weld = (mod("blender.session"), mod("blender.select"), mod("blender.tool"),
                                                          mod("blender.ops_gizmo"), mod("blender.ops_draw"), mod("blender.ops_weld"))
 coords, V3, AT, CM, G = mod("blender.coords"), mod("core.vec3").V3, mod("core.attach"), mod("core.curves"), mod("core.groups")
@@ -170,9 +171,135 @@ def test_attached_before_slides():
     print("an end attached before slides along its curve:", round(t0, 3), "->", round(a.att.t, 3))
 
 
+# ---------------- 1.2.151: curves made by hand always go into a group ----------------
+
+def draw_points(root, pts, **kw):
+    return bpy.ops.hairmesh.draw_curve(points_json=json.dumps([list(model(root, p).toArray()) for p in pts]), **kw)
+
+
+def newest():
+    return max(project().curves(), key=lambda c: c.id)
+
+
+def counting_saves(fn):
+    saves = []
+    real = session.save_project
+    session.save_project = lambda *a, **kw: (saves.append(1), real(*a, **kw))[1]
+    try:
+        return fn(), len(saves)
+    finally:
+        session.save_project = real
+
+
+def test_always_in_group():
+    """a project with no group (made from Python, before 1.2.137, or with Start with a Group unticked): the first curve
+    drawn makes Group 1; nothing selected, the group of the curve drawn last; a selected group, that one; never the
+    root level, whatever made the curve (Draw, Freehand, Curve Through, Curve Between, Average)"""
+    root = fresh()
+    pick([])
+    P = project()
+    assert ops_draw.home_group(bpy.context, P, create=False) is None
+    rows = json.dumps(ops_draw.draw_tool_rows(bpy.context, P, tool.ROOM), default=str)
+    assert "Group 1 (made with the first curve)" in rows and "(root level)" not in rows, rows[:300]
+    r, saves = counting_saves(lambda: draw_points(root, line(-.3)))
+    assert r == {"FINISHED"} and saves == 1, (r, saves)              # (one undo step: Group 1 and the curve together)
+    P = project()
+    gs = G.groupsOf(P)
+    assert [g.name for g in gs] == ["Group 1"] and gs[0].id in P.settings.convChecked, [g.name for g in gs]
+    gid = gs[0].id
+    assert newest().parent == gid
+    col = ops_groups.collection_of(ops_groups.root_collection(bpy.context, root), gid)
+    assert col is not None and col.name == "Group 1", col
+    # nothing selected again (Alt+A, a click on nothing): the group of the curve drawn last
+    pick([])
+    assert draw_points(root, line(-.1)) == {"FINISHED"} and newest().parent == gid
+    assert not any("(root level)" in str(it) for it in ops_draw.target_menu_items(bpy.context))
+    # another group, not selected: still the group of the curve drawn last; selected: that one, and then it is the last
+    back = shapes.group("Back")
+    pick([])
+    assert draw_points(root, line(.1)) == {"FINISHED"} and newest().parent == gid
+    pick([back])
+    assert draw_points(root, line(2.9)) == {"FINISHED"} and newest().parent == back
+    pick([])
+    assert draw_points(root, line(3.1)) == {"FINISHED"} and newest().parent == back
+    # a curve in no group (from Python, or an older file) stays there; selected, a new curve still goes into a group
+    loose = shapes.curve(None, line(1.5))
+    loose2 = shapes.curve(None, line(1.2))
+    assert project().items[loose].parent is None and project().items[loose2].parent is None
+    pick([loose])
+    assert draw_points(root, line(1.7)) == {"FINISHED"} and newest().parent == back
+    # Freehand (the stroke's scripted form)
+    pick([])
+    pts = [model(root, p) for p in line(3.3)]
+    normals = [p.clone().sub(model(root, CENTRE)).normalize() for p in pts]
+    stroke = json.dumps({"pts": [[p.x, p.y, p.z] for p in pts], "normals": [[n.x, n.y, n.z] for n in normals]})
+    assert bpy.ops.hairmesh.draw_curve(stroke_json=stroke) == {"FINISHED"} and newest().parent == back
+    # Curve Through and Curve Between, from the anchors of curves in no group
+    P = project()
+    A, B = P.items[loose], P.items[loose2]
+    pick([], [A.anchors[0].id, A.anchors[3].id, B.anchors[5].id])
+    assert bpy.ops.hairmesh.curve_through() == {"FINISHED"} and newest().parent == back
+    P = project()
+    A, B = P.items[loose], P.items[loose2]
+    assert bpy.ops.hairmesh.curve_between(a=A.anchors[-1].id, b=B.anchors[-1].id) == {"FINISHED"} and newest().parent == back
+    # Average of two curves in no group (no wall between them)
+    pick([loose, loose2])
+    assert bpy.ops.hairmesh.average_curve() == {"FINISHED"} and newest().parent == back
+    P = project()
+    assert P.items[loose].parent is None and P.items[loose2].parent is None   # (the curves in no group stay there)
+    assert set(G.ungroupedIds(P)) == {loose, loose2}                 # (Group Them still gathers them)
+    # from Python: S.curve(None, ...) in no group, draw_curve(group=...) in that group, as before
+    assert project().items[shapes.curve(None, line(.5))].parent is None
+    assert draw_points(root, line(.7), group=gid) == {"FINISHED"} and newest().parent == gid
+    print("always in a group: Group 1 made, then", project().items[back].name, "by the selection and the last curve")
+
+
+def test_cancelled_and_new_project():
+    """a drawing that makes no curve leaves no Group 1 behind; New Project by hand still starts with Group 1 and the
+    curves go into it"""
+    root = fresh("cancel")
+    pick([])
+    assert draw_points(root, line(0.)[:1]) == {"CANCELLED"}
+    assert not G.groupsOf(project())
+    clear()
+    head = ball("Head", HEAD)
+    bpy.context.view_layer.objects.active = head
+    assert bpy.ops.hairmesh.new_project(name="by hand", use_head=True, first_group=True) == {"FINISHED"}
+    root, P = shapes._current()
+    gid = G.groupsOf(P)[0].id
+    pick([])                                                        # (the Group 1 selection lost: a click on nothing)
+    assert draw_points(root, line(0.)) == {"FINISHED"} and newest().parent == gid
+    assert [g.name for g in G.groupsOf(project())] == ["Group 1"]
+
+
+def test_switched_project():
+    """the selection is the scene's: after the Project dropdown switches to another project, the old ids name nothing
+    there (or something else) and a new curve still goes into one of this project's groups"""
+    root1 = fresh("one")
+    pick([])
+    assert draw_points(root1, line(0.)) == {"FINISHED"}
+    g1 = G.groupsOf(project())[0].id
+    pick([g1, newest().id])
+    head2 = ball("Head 2", HEAD)
+    root2 = shapes.project(head2, "two")
+    assert session.find_root(bpy.context) == root2
+    assert draw_points(root2, line(.4)) == {"FINISHED"}
+    P2 = project()
+    assert [g.name for g in G.groupsOf(P2)] == ["Group 1"] and newest().parent == G.groupsOf(P2)[0].id
+    coll1 = next(c for c in bpy.data.collections if c.get("hairmesh_root") == root1.name)
+    assert bpy.ops.hair_shapes.use_project(project=coll1.name) == {"FINISHED"}
+    assert session.find_root(bpy.context) == root1
+    assert draw_points(root1, line(.2)) == {"FINISHED"}
+    assert newest().parent == g1 and len(G.groupsOf(project())) == 1
+    print("switched projects: each new curve in its own project's group")
+
+
 def main():
     test_no_weld_attach()
     test_attached_before_slides()
+    test_always_in_group()
+    test_cancelled_and_new_project()
+    test_switched_project()
     print("by_hand: all passed")
 
 

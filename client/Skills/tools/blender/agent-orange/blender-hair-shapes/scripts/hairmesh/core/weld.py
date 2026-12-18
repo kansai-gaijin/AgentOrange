@@ -422,14 +422,15 @@ def splitAtAnchor(P, J, silent=False):
 
 # ======================= new curves from anchors (5487-5531) =======================
 
-def curveThroughAnchors(P, lst):
+def curveThroughAnchors(P, lst, parent=None):
     """port of curveThroughAnchors (hair-modeler.clean.html:8245): a new free curve through the selected anchors in
-    the order they were picked: new anchors at their places, welded to nothing, at the top level. Returns the curve,
-    or None with fewer than two distinct places ("Pick at least two anchors in different places")."""
+    the order they were picked: new anchors at their places, welded to nothing, in group `parent` (None: the top
+    level, the original's; the operator passes a group since Hair from Shapes 1.2.151). Returns the curve, or None
+    with fewer than two distinct places ("Pick at least two anchors in different places")."""
     pts = [a for i, a in enumerate(lst) if i == 0 or a.pos.distanceToSquared(lst[i - 1].pos) > 1e-12]
     if len(pts) < 2:
         return None
-    c = newCurveLook(makeCurve(P, None))                            # 1.0.2 (curveThroughAnchors, 8245)
+    c = newCurveLook(makeCurve(P, parent))                          # 1.0.2 (curveThroughAnchors, 8245)
     for a in pts:
         n = newAnchor(P, a.pos.clone()); n.smooth = a.smooth; c.anchors.append(n)
     c.dirty = True
@@ -457,12 +458,12 @@ def curveBetween(P, a, b, target_group=None, head_visible=True):
     anchor keeps it off the head). As long as the curves it joins, with common trunks: it starts at the root of the
     curve whose anchor lies nearer its root, runs along it to that anchor, across to the other anchor and on along
     the other curve to its end. `target_group` is the original's targetGroup() (the group of the selection), used
-    when neither anchor has a hair curve. Returns (curve, [names of the curves whose trunks it shares]), or None
+    when neither anchor has a hair curve, or (Hair from Shapes 1.2.151) when the curve it goes with lies in no group. Returns (curve, [names of the curves whose trunks it shares]), or None
     when a is b."""
     if a is b:
         return None
     host = next((c for c in curvesWith(P, a) if not c.ring), None) or next((c for c in curvesWith(P, b) if not c.ring), None)
-    c = newCurveLook(makeCurve(P, host.parent if host else target_group))   # 1.0.2 (curveBetween, 8253)
+    c = newCurveLook(makeCurve(P, host.parent if host is not None and host.parent is not None else target_group))   # 1.0.2 (curveBetween, 8253)
     mid = a.pos.clone().add(b.pos).multiplyScalar(0.5)
     if P.head is not None and P.head.visible and head_visible:
         d = mid.clone().sub(P.S.center)

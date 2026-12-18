@@ -847,6 +847,31 @@ def targetGroup(P, sel_items):
     return it.id if it.type == 'group' else it.parent
 
 
+def homeGroup(P, sel_items=(), near=()):
+    """(ours, Hair from Shapes 1.2.151) the group a curve made by hand goes into, never the root level while the project
+    has a hair group: the group of the selection (targetGroup: a selected group, the group of the last selected item,
+    the isolated group); else the group of the first curve of `near` (the curves it is made from) that lies in one; else
+    the group of the curve drawn last (the newest hair curve in a hair group); else the first hair group. None when the
+    project has no hair group: the caller makes one (project_ops.first_group)"""
+    g = targetGroup(P, sel_items)
+    if g is not None:
+        return g
+    for c in near:
+        if c is not None and c.parent is not None and c.parent in P.items:
+            return c.parent
+    gs = groupsOf(P)
+    if not gs:
+        return None
+    hair = {x.id for x in gs}
+    last = None
+    for c in P.curves():
+        if c.parent in hair and not (c.ring or c.junc or getattr(c, 'path', None)) and (last is None or c.id > last.id):
+            last = c
+    if last is not None:
+        return last.parent
+    return next((x.id for x in gs if x.parent is None), gs[0].id)
+
+
 def shownGuides(P, act, loose):
     """The guides the viewport draws (the guide branch of syncVisuals, 11966-11969, S.showGuides being always on
     here): visible — their own eye and their groups' — and shown by their group's mode (guidesShown: Auto, Show,
