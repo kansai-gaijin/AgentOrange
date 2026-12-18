@@ -9,8 +9,14 @@ front, from 45 degrees and from the side.
 off the head lands on the head's point nearest to the cursor's ray, a stroke drawn from its tip in the air onto the head
 is turned round, and a root moved later goes back on the head.
 
-1.2.134: off the head a point hangs from the one before it round the head's middle (rooted.hangPoint), the same from
-every view: the same lock drawn from the three views, before and after (test_views prints the table)."""
+1.2.134: off the head a point hangs from the one before it round the head's middle, the same from every view: the same
+lock drawn from the three views, before and after (test_views prints the table).
+
+1.2.142: the points off the head go by runs (rooted.hangRun): a run hangs round the head while every point of it can (the
+cursor inside the outline of the upright cylinder through where it left the head, not above that point), else the whole
+run lies on the plane facing the view, as before 1.2.133. test_views also draws a fin standing up (straight, and sweeping
+back) 2 cm right of the middle, a spike out from the side and a fringe sweeping forward; test_run checks the turn of a
+run from round the head to the plane, its earlier points moved with it."""
 import json
 import math
 import sys
@@ -312,6 +318,30 @@ def apart(a, b):
     return max(max(to_line(p, b) for p in a), max(to_line(p, a) for p in b))
 
 
+def sph(az, el, r=HEAD):
+    a, e = math.radians(az), math.radians(el)
+    return CENTRE + Vector((r * math.cos(e) * math.sin(a), -r * math.cos(e) * math.cos(a), r * math.sin(e)))
+
+
+def standing(shape):
+    """(lock, index of its last point on the head) for the locks that do not hang: `finup` and `finback`, a lock 2 cm
+    right of the middle up the front of the top, then 8 cm straight up (and 5 cm back as it rises); `spike`, up the side
+    60 degrees round from the front to 20 degrees above the middle, then 7 cm out and 3 cm up; `fringe`, down the front
+    15 degrees round from 60 to 28 degrees above the middle, then 4.5 cm forward and 5 cm down, in front of the face"""
+    if shape in ('finup', 'finback'):
+        on = [CENTRE + Vector((.02, y, math.sqrt(HEAD ** 2 - .02 ** 2 - y * y))) for y in (-.06 + .001 * k for k in range(31))]
+        back = .05 if shape == 'finback' else 0.
+        off = [on[-1] + Vector((0., back * f * f, .08 * f)) for f in (k / 100 for k in range(1, 101))]
+    elif shape == 'spike':
+        on = [sph(60, 5 + k) for k in range(16)]
+        out = Vector((math.sin(math.radians(60)), -math.cos(math.radians(60)), 0.)) * .07 + Vector((0., 0., .03))
+        off = [on[-1] + out * (k / 80) for k in range(1, 81)]
+    else:
+        on = [sph(15, 60 - k) for k in range(33)]
+        off = [on[-1] + Vector((0., -.045 * f, -.05 * f)) for f in (k / 70 for k in range(1, 71))]
+    return on + off, len(on) - 1
+
+
 def intended(shape, steps=150):
     """a lock 45 degrees round from the front: on the head from 30 degrees above its middle down to 45 below, then
     15 cm off the head: `straight` down, `round` hanging round the head's middle at the same distance while it turns
@@ -362,26 +392,34 @@ def test_views(m):
     round the head must come out at most half as far apart as before, and one hanging straight down within 8 mm
     both before and after (the 7 mm left is the head behind the lock, which a stroke drawn in front of the head lands
     on from the 45 degree view). A lock that sweeps out or forward is not on the rule's surface: it comes out farther
-    apart than before (it keeps its distance from the head's middle); Alt draws it on the plane facing the view"""
+    apart than before (it keeps its distance from the head's middle); Alt draws it on the plane facing the view.
+    1.2.142 (runs): the lock that sweeps out, the fins, the spike and the fringe come out as on the plane facing the view
+    (each run of theirs goes up or out past the outline), within 0.5 mm of before; the fin standing straight up drawn
+    from the side within 3 mm of the lock (1.2.134 curled it round the head). The lock that sweeps forward stays inside
+    the outline from the front and from 45 degrees, so it hangs round the head there: up to 8 mm further apart than
+    before"""
     root, P = shapes._current()
     ground = m.pick.draw_ground(root, P)
     rules = m.rooted.Rules(ground=ground, centre=P.S.center.clone())
     hits = [lambda ray: m.pick.head_hit(P, ray)]
     views = {name: Camera(m, root, a) for name, a in (('front', 0.), ('45', 45.), ('side', 90.))}
     print("VIEWS  shape     mode      before: front-45 front-side 45-side  off the lock   after: front-45 front-side 45-side  off the lock (mm)")
-    worst = {}
-    for shape in ('straight', 'round', 'out', 'forward'):
-        lock, k_leave = intended(shape)
+    worst, side = {}, {}
+    for shape in ('straight', 'round', 'out', 'forward', 'finup', 'finback', 'spike', 'fringe'):
+        lock, k_leave = intended(shape) if shape in ('straight', 'round', 'out', 'forward') else standing(shape)
+        n_off = len(lock) - 1 - k_leave
+        clicks = ([0, 25, 50, k_leave] + list(range(k_leave + 30, len(lock) - 1, 30)) + [len(lock) - 1]
+                  if shape in ('straight', 'round', 'out', 'forward') else
+                  sorted(set([0, k_leave // 2, k_leave] + list(range(k_leave + n_off // 5, len(lock) - 1, n_off // 5)) + [len(lock) - 1])))
         for mode in ('freehand', 'anchors'):
             row = []
             for rr in (None, rules):
                 got = {}
                 for name, cam in views.items():
                     if mode == 'freehand':
-                        pts = stroke_of(m, cam, screen_path(cam, lock), hits, rr, P, place=m.draw.hang_place(rr) if rr else None)[0]
+                        pts = stroke_of(m, cam, screen_path(cam, lock), hits, rr, P, place=m.draw.hang_place(rr, cam.cam()) if rr else None)[0]
                     else:
                         state = m.edit.DrawState()
-                        clicks = [0, 25, 50, k_leave] + list(range(k_leave + 30, len(lock) - 1, 30)) + [len(lock) - 1]
                         for q in (lock[i] for i in clicks):
                             m.edit.addDrawPoint(P, state, cam.ray(*cam.screen(q)), cam.cam(), model(m, root, CENTRE), rules=rr)
                         c = m.edit.finishDrawing(P, state)
@@ -393,12 +431,65 @@ def test_views(m):
                 row.append((pairs, off))
             (b, bo), (a, ao) = row
             worst[shape, mode] = (max(b), max(a))
+            if shape == 'finup':
+                side[mode] = max(to_line(p, lock) for p in got['side'])
             print(f"VIEWS  {shape:9} {mode:9} " + " ".join(f"{x * 1000:9.1f}" for x in b) + f" {bo * 1000:12.1f}      "
                   + " ".join(f"{x * 1000:9.1f}" for x in a) + f" {ao * 1000:12.1f}")
     for mode in ('freehand', 'anchors'):
         b, a = worst['round', mode]
         assert a < b / 2, (mode, b, a)                                  # (a lock hanging round the head: far closer)
         assert max(worst['straight', mode]) < .008, (mode, worst['straight', mode])   # (hanging straight down: close both ways)
+        for shape in ('out', 'finup', 'finback', 'spike', 'fringe'):
+            b, a = worst[shape, mode]
+            assert a <= b + .0005, (shape, mode, b, a)                  # (as on the plane facing the view)
+        b, a = worst['forward', mode]
+        assert a <= b + .008, (mode, b, a)
+        assert side[mode] < .003, (mode, side[mode])                    # (the fin standing up, drawn from the side: as drawn)
+    print(f"VIEWS  the fin standing up, drawn from the side: {side['freehand'] * 1000:.1f} mm off it (Freehand), "
+          f"{side['anchors'] * 1000:.1f} mm (Anchors)")
+
+
+def test_run(m):
+    """1.2.142: a run that hangs round the head while the cursor stays inside the outline, then goes out past it,
+    lies on the plane facing the view, its points before the turn moved there too: as a Freehand stroke (strokePoint,
+    then settle) and as Anchors clicks (addDrawPoint moves the earlier anchors). The same run kept inside hangs round
+    the head: every point as far from the head's upright middle line as where it left the head"""
+    root, P = shapes._current()
+    ground = m.pick.draw_ground(root, P)
+    rules = m.rooted.Rules(ground=ground, centre=P.S.center.clone())
+    hits = [lambda ray: m.pick.head_hit(P, ray)]
+    cam = Camera(m, root, 0.)
+    leave = sph(45, -45)
+    r0 = math.hypot(leave.x - CENTRE.x, leave.y - CENTRE.y)
+    on = [sph(45, -45 + 20 - k) for k in range(21)]
+    inside = [leave + Vector((-.0005 * k, 0., -.002 * k)) for k in range(1, 41)]     # (in towards the middle and down: round the head)
+    past = inside + [inside[-1] + Vector((.0025 * k, 0., -.001 * k)) for k in range(1, 41)]   # (then out past the outline)
+    axis = lambda p: math.hypot(p.x - CENTRE.x, p.y - CENTRE.y)  # noqa: E731
+    cd = cam.cam()
+    for path, wraps in ((on + inside, True), (on + past, False)):
+        pts, normals, _t = stroke_of(m, cam, screen_path(cam, path), hits, rules, P, place=m.draw.hang_place(rules, cd))
+        k = next(i for i, n in enumerate(normals) if n is None)
+        air = [world(m, root, p) for p in pts[k:]]
+        base = world(m, root, pts[k - 1])
+        if wraps:
+            assert all(abs(axis(p) - axis(base)) < 1e-4 for p in air), [round(axis(p), 4) for p in air[:5]]
+        else:
+            fwd = cam.fwd
+            assert all(abs((p - base).dot(fwd)) < 1e-4 for p in air), [round((p - base).dot(fwd), 4) for p in air[:5]]
+        # the same with Anchors: clicks on the head, then every 10th point of the run
+        state = m.edit.DrawState()
+        idx = [0, 10, 20] + list(range(30, len(path), 10))
+        for i in idx:
+            m.edit.addDrawPoint(P, state, cam.ray(*cam.screen(path[i])), cd, model(m, root, CENTRE), rules=rules)
+        c = m.edit.finishDrawing(P, state)
+        an = [world(m, root, a.pos) for a in c.anchors]
+        base = an[2]
+        if wraps:
+            assert all(abs(axis(p) - axis(base)) < 1e-4 for p in an[3:])
+        else:
+            assert all(abs((p - base).dot(cam.fwd)) < 1e-4 for p in an[3:]), [round((p - base).dot(cam.fwd), 4) for p in an[3:]]
+        m.edit.deleteItem(P, c.id)
+    assert r0 > 0
 
 
 if __name__ == "__main__":
@@ -415,4 +506,5 @@ if __name__ == "__main__":
     test_operator(m, root, P, cap)
     test_moved(m)
     test_views(m)
+    test_run(m)
     print("Draw checks passed")

@@ -11,16 +11,24 @@ the neck) or past it goes to the cap's point nearest to where it was aimed, its 
 gizmo's move) slides over that surface (keepRoots), at the height over it it had, no more than a drawn root's.
 
 Off the head (1.2.134) the original put a point on the plane facing the camera through the curve's last anchor, so the
-same stroke drawn from the front and from the side made two curves. Now a point off the head lies as far from the head's
-upright middle line as the point before it: the hair hangs straight down round the head, on the upright cylinder about
-that line through the point before it, and above that point on the dome that closes the cylinder (hangPoint). Where the
-cursor's ray passes outside that surface, the point is the one of the ray nearest to it. The surface is the same from
-every view, so a stroke that follows it makes the same curve from any of them."""
+same stroke drawn from the front and from the side made two curves. 1.2.134 put every point off the head as far from the
+head's upright middle line as the point before it (hangPoint, kept for scripts): a lock wrapping round the head came out
+the same from every view, but one that stands up (a mohawk fin drawn from the side) curled round the head, and one that
+sweeps out or forward came out further apart from view to view than on the plane.
+
+Since 1.2.142 the points off the head go by runs (hangRun): the points in the air one after another, from the point
+before them (where the lock left the head, `leave`). A run hangs round the head, on the upright cylinder about the
+middle line through `leave` (wrapPoint), as long as every one of its points can: the cursor stays inside that cylinder's
+outline and does not go up past `leave`. A run that goes up, or out past the outline, lies on the plane facing the view
+through `leave`, every point of it, as before 1.2.133 (a lock that stands up or sweeps out is drawn as seen). A wrap and
+a sweep out look the same on screen until the stroke passes the outline; a lock that wraps never does."""
 import math
 from dataclasses import dataclass
 from typing import Any
 
-from .vec3 import Vec3
+from .vec3 import V3, Vec3
+
+RISE = 0.1                                                          # a run still hangs with its points up to this share of the cylinder's radius above where it left the head (a hand's wobble)
 
 NEAR_STEPS = 64                                                     # rayNearest: samples along the ray across the head's sphere
 NEAR_HALVE = 30                                                     # then golden-section steps around the best one
@@ -107,7 +115,7 @@ def rootAt(ground, ray):
 
 
 def hangPoint(ray, base, centre):
-    """where a point off the head goes (1.2.134): on the surface `base` stands on, the points as far from the upright
+    """where a point off the head went in 1.2.134 to 1.2.141 (the Draw now uses hangRun): on the surface `base` stands on, the points as far from the upright
     line through `centre` (the head's middle; y is up) as `base` — the cylinder below base's height, the half sphere
     about the line's point at that height above it. The first such point along the ray; for a ray that passes outside,
     its point nearest to the line below base's height (nearest to its top where the ray runs along it). None for a ray
@@ -144,6 +152,71 @@ def hangPoint(ray, base, centre):
             t = -dd
         best = max(t, 0.0)
     return o.clone().addScaledVector(d, best)
+
+
+def wrapPoint(ray, leave, prev, centre):
+    """where a point of a run off the head goes while the run hangs round the head (1.2.142): on the upright cylinder
+    about the line through `centre` (the head's middle; y is up) through `leave`, at most RISE of its radius above
+    `leave`, the crossing of the ray nearest to `prev` (the run's point before, `leave` for its first). None when the
+    ray passes outside the cylinder, meets it only higher, runs straight up or down, or has no length"""
+    o, d = ray.origin, ray.direction.clone()
+    if d.lengthSq() <= 0:
+        return None
+    d.normalize()
+    cx, cz = centre.x, centre.z
+    r = math.hypot(leave.x - cx, leave.z - cz)
+    a = d.x * d.x + d.z * d.z
+    if a <= 1e-12 or r <= 0:
+        return None
+    ox, oz = o.x - cx, o.z - cz
+    b = ox * d.x + oz * d.z
+    q = b * b - a * (ox * ox + oz * oz - r * r)
+    if q < 0:
+        return None
+    top = leave.y + RISE * r
+    best, bd = None, math.inf
+    for t in ((-b - math.sqrt(q)) / a, (-b + math.sqrt(q)) / a):
+        if t > 0 and o.y + t * d.y <= top:
+            p = o.clone().addScaledVector(d, t)
+            g = p.distanceTo(prev)
+            if g < bd:
+                best, bd = p, g
+    return best
+
+
+def facing(ray, base, cam_dir):
+    """where the ray meets the plane facing the view (`cam_dir`, the camera's forward direction) through `base`, as the
+    original placed a point in the air (edit.planeHit); None when it misses"""
+    from .raycast import Plane
+    return ray.intersectPlane(Plane().setFromNormalAndCoplanarPoint(cam_dir, base), V3())
+
+
+def hangRun(rays, leave, centre, cam_dir=None):
+    """(points, wraps): where a run of points off the head goes (1.2.142), one point a ray, the run having left the head
+    at `leave`. wraps True: every ray has its point round the head (wrapPoint, each nearest the one before); False:
+    every point on the plane facing the view through `leave` (facing; each through the one before, the same plane for
+    one view; None where a ray misses it). `cam_dir` None: each ray's own direction (a script's stroke)"""
+    pts, prev = [], leave
+    for ray in rays:
+        q = wrapPoint(ray, leave, prev, centre)
+        if q is None:
+            break
+        pts.append(q); prev = q
+    else:
+        return pts, True
+    return planeRun(rays, leave, cam_dir), False
+
+
+def planeRun(rays, leave, cam_dir=None):
+    """the points of a run on the plane facing the view through `leave` (facing), each through the one before: one plane
+    for one view. `cam_dir` None: each ray's own direction"""
+    pts, prev = [], leave
+    for ray in rays:
+        q = facing(ray, prev, cam_dir if cam_dir is not None else ray.direction.clone().normalize())
+        pts.append(q)
+        if q is not None:
+            prev = q
+    return pts
 
 
 def lifted(got, lift):

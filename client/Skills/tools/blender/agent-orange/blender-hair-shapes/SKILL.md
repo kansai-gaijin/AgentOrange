@@ -1998,7 +1998,8 @@ only adds the root of each converted lock and the strands.
     A lock hanging straight down: 7 mm both before and after (the head behind it, which a stroke drawn
     in front of the head lands on from the 45° view). A lock that sweeps out from the head or forward
     is not on the rule's surface: it keeps its distance from the middle line, and its three curves
-    were 41 to 54 mm apart before and 69 to 96 mm after. Draw such a lock with Alt.
+    were 41 to 54 mm apart before and 69 to 96 mm after. Draw such a lock with Alt. (Changed in 1.2.142:
+    see the next point.)
   - Hold **Alt** while drawing for the old way: the part off the head hangs on the plane facing the
     view through the last point on the head, and lands on nothing. The side-lock and curl recipes
     below use it and are unchanged.
@@ -2010,6 +2011,56 @@ only adds the root of each converted lock and the strands.
     lock from the side that leaves the cheek and hangs past the jaw, then orbit to the front (it should
     hang straight down beside the face, not swing in or out). Draw the same lock from the front and
     compare. Draw one with Alt held from the cheek (it should follow the view, as before).
+- **Off the head: round the head, or as drawn** (1.2.142): Anchors, Lock and Freehand.
+  - How to predict a point: the points off the head go together, from where the lock left the head.
+    While you draw down and stay inside the head's outline at the height the lock left it, the lock hangs
+    round the head (every point as far from the head's upright middle line as where it left, as in
+    1.2.134). Once the stroke goes up past where it left, or out past that outline, the whole part off
+    the head lies on the plane facing you through where it left, as with Alt: a fin, a spike or a lock
+    that sweeps out is drawn as you see it. Freehand moves the points already drawn when the stroke
+    crosses; Anchors moves the run's earlier anchors at the click that crosses. A wrap and a sweep out
+    look the same on screen until the stroke passes the outline, and a wrap never passes it.
+  - Why: 1.2.134 put every point off the head round the head, on a cylinder closed by a dome. A mohawk
+    fin drawn upright from the side curled round the head (in a by-hand try it needed Alt on every
+    point), and a lock sweeping out or forward came out further apart from view to view than on the
+    plane facing the view.
+  - Measured in `tests/draw.py` (made-up ball head 9 cm across, cameras 60 cm away at the front, 45°
+    and the side; the same lock drawn in each view): how far apart the three curves are at most, in mm,
+    Freehand / Anchors. "Plane" is before 1.2.133 (and Alt); 1.2.134's column was measured with its rule
+    put back in the same test.
+
+    | Lock | Plane | 1.2.134 | 1.2.142 |
+    |---|---|---|---|
+    | hangs straight down | 7.4 / 1.8 | 7.4 / 3.6 | 7.4 / 3.6 |
+    | wraps round the head | 34.9 / 35.9 | 9.1 / 8.1 | 9.1 / 8.1 |
+    | sweeps out | 40.9 / 39.1 | 96.1 / 96.1 | 40.9 / 39.1 |
+    | sweeps forward (45° round) | 53.9 / 53.2 | 69.3 / 67.1 | 59.9 / 57.5 |
+    | fin standing up (2 cm right of the middle) | 26.3 / 0.8 | 27.0 / 29.9 | 26.3 / 0.8 |
+    | fin sweeping back | 77.0 / 52.3 | 75.1 / 29.4 | 77.0 / 52.3 |
+    | spike out from the side | 77.6 / 75.4 | 89.4 / 90.5 | 77.6 / 75.4 |
+    | fringe sweeping forward over the face | 50.3 / 56.4 | 48.7 / 55.1 | 50.3 / 56.4 |
+
+    The fin standing up drawn from the side is 0.9 mm (Freehand) and 2.2 mm (Anchors) off the fin;
+    1.2.134 had it 5 and 15 mm off. Most of what is left in the table is what one view can't show: a
+    lock coming straight at the camera, or a lock hidden behind the head from that side.
+  - Not better everywhere: the lock that sweeps forward stays inside the outline from the front and from
+    45°, so it hangs round the head there: up to 6 mm further apart than on the plane. Draw it from the
+    side, or with Alt. A fin that sweeps back over the crown came out closer from view to view in
+    1.2.134 with Anchors (its dome bent the fin back on its own); now it is as on the plane, exact from
+    the side.
+  - Hold **Alt** (Freehand) for the plane facing you through the last point on the head at any time;
+    the points drawn with it land on nothing. Anchors has no Alt.
+  - Unchanged: roots on the head or the scalp, welding, attaching, Ctrl, locks between anchors,
+    Distance from Head and Root Rise, the Freehand fit. From Python, `rooted.hangPoint` (1.2.134's rule)
+    is still there; the Draw uses `rooted.hangRun`.
+  - Tested in background Blender only (`tests/draw.py`, also a run that turns from round the head to
+    the plane, Freehand and Anchors). **Not tried by hand in a window.** To check it by hand: from the
+    side, draw a mohawk fin upright from the top (Anchors: click on the scalp, then in the air above),
+    orbit to the front (it should stand straight up, not curl). From the front, draw a lock from the
+    side of the head that hangs and turns in under the jaw, orbit to the side (it should hang round the
+    head). From the front, draw a lock that leaves the side of the head and sweeps out past the head's
+    outline: while inside the outline it bends round, and as it crosses, the whole lock should flatten
+    onto the plane facing you.
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Simplify > Keep All** (1.2.68) keeps every sampled point as an anchor, including the extra
     samples at steep edges. Use it for a precise trace. Even the lowest By Tolerance setting fits a
@@ -2184,7 +2235,8 @@ only adds the root of each converted lock and the strands.
   - Hold **Ctrl** while drawing side by side: otherwise a stroke's ends weld into the curves they touch.
   - Hold **Alt** from where a lock leaves the head (a side lock at the cheekbone): the rest of the
     stroke hangs in the air, on the plane facing the view through the last point on the head (without
-    Alt, since 1.2.134, it hangs straight down round the head, the same from every view), at the
+    Alt, since 1.2.142, it hangs round the head while it stays inside the head's outline, else lies on
+    that same plane), at the
     stroke's Distance from Head. Without Alt the stroke lands on whatever the cursor passes over (the
     jaw, the neck, a shoulder). Press it before the cursor leaves the cheek: one more sample without it
     lands on the head behind the lock, becomes that last point, and the whole hanging part goes on a

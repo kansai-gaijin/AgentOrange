@@ -91,6 +91,9 @@ class Stroke:
     rays: list = field(default_factory=list)                        # (ours, 1.2.132) each point's ray, for settle
     held: list = field(default_factory=list)                        # (ours, 1.2.132) each point: placed in the air with Alt held
     drawn: float = 0.0                                              # (ours, 1.2.132) the screen path so far, in pixels
+    runFrom: int = -1                                               # (ours, 1.2.142) the first point of the run in the air the last point belongs to, -1: none (rooted.hangRun)
+    runLeave: Vec3 | None = None                                    # where that run left the head
+    runWraps: bool = True                                           # it hangs round the head so far (else it is on the plane facing the view)
 
 
 def farEnough(stroke, x, y, min_px=MIN_PX):
@@ -241,11 +244,13 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
     kept in stroke.gaps (None in the air).
     `rules` (ours, Hair from Shapes 1.2.132, rooted.Rules): with a ground, a stroke's first point in the air stands on it,
     where a root aimed there would (rooted.rootAt: a mark for now, settle makes it the root), and the points in the air
-    after it go on from it, not from the pivot. And (1.2.134) a point in the air (not with Alt, `hang`, which keeps the
-    plane facing the view) hangs from the point before it round the head's middle (rooted.hangPoint): from the last hit
-    as the lift will lift it, or from the last point in the air, the same from every view."""
+    after it go on from it, not from the pivot. And (1.2.142) the points in the air (not with Alt, `hang`, which keeps the
+    plane facing the view) go by runs (rooted.hangRun, hang_on): from the last hit as the lift will lift it, or from the
+    point before them, a run hangs round the head while it can, else lies on the plane facing the view; the point that
+    turns a run from the one to the other moves the run's earlier points onto the plane too."""
     h = strokeHit(stroke, ray, cam_dir, hits, jump, hang)
     ground = rules.ground if rules is not None else None
+    in_run = False
     if h is not None:
         p = h[0].clone()
         n = h[1] if h[1] is not None else ray.direction.clone().multiplyScalar(-1)
@@ -267,12 +272,14 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
         else:
             base = stroke.last
         if falls:
-            from .rooted import hangPoint
-            p = hangPoint(ray, base, rules.centre)
+            p = hang_on(stroke, ray, base, rules.centre, cam_dir)
+            in_run = True
         else:
             p = edit.planeHit(ray, base, cam_dir)
         n = None
     if p is not None:
+        if not in_run:
+            stroke.runFrom = -1                                     # (a point on a surface, the root, or one held with Alt ends the run)
         if stroke.pts:
             stroke.length += p.distanceTo(stroke.pts[len(stroke.pts) - 1])
         if n is not None:
@@ -286,14 +293,40 @@ def strokePoint(stroke, ray, cam_dir, pivot, hits, jump=0.0, hang=False, gap_of=
     return p
 
 
+def hang_on(stroke, ray, base, centre, cam_dir):
+    """the point in the air for `ray` in a run (1.2.142, rooted.hangRun): the stroke's last point is in the run, or this
+    one begins it from `base` (the run leaves the head there). While the run can hang round the head this point does
+    (rooted.wrapPoint); the first point that cannot puts the run, its earlier points too (from their rays), on the plane
+    facing the view through where it left, and the points after it go there. Returns the point (None: nothing to add)"""
+    from .rooted import facing, planeRun, wrapPoint
+    k = len(stroke.pts)
+    if stroke.runFrom < 0 or stroke.runFrom > k or stroke.runLeave is None:
+        stroke.runFrom, stroke.runLeave, stroke.runWraps = k, base.clone(), True
+    leave = stroke.runLeave
+    if stroke.runWraps:
+        q = wrapPoint(ray, leave, stroke.pts[k - 1] if k > stroke.runFrom else leave, centre)
+        if q is not None:
+            return q
+        stroke.runWraps = False
+        if k > stroke.runFrom:
+            again = planeRun(stroke.rays[stroke.runFrom:k], leave, cam_dir)
+            for i, q in enumerate(again):
+                if q is not None:
+                    stroke.pts[stroke.runFrom + i] = q
+            stroke.length = sum(stroke.pts[i].distanceTo(stroke.pts[i - 1]) for i in range(1, k))
+    return facing(ray, stroke.pts[k - 1] if k > stroke.runFrom else leave, cam_dir)
+
+
 def settle(pts, normals, ground, place=None, rays=None, held=None, lift=0.0, rise=0.0):
     """(points, normals, turned): a finished stroke with its root on the ground (ours, Hair from Shapes 1.2.132). A stroke
     that starts in the air and ends on a surface was drawn from its tip: it is turned round, its root the end on the
     surface. The root, its first point, goes on the ground (rooted.rootAt from its ray, or the ground's point nearest to
     it), with the ground's normal. Where the root came from the air or the stroke was turned, each point in the air
     (not one placed with Alt, `held`) is placed again from its ray (`rays`) by place(ray, base), base the point before it
-    as the lift will put it (strokePoint): in this order the part in the air hangs from the root's end. `rays` None (a
-    script's stroke): the points as given. The lists are new; `pts` and `normals` are not changed"""
+    as the lift will put it (strokePoint): in this order the part in the air hangs from the root's end. A `place` with a
+    `run` (1.2.142, ops_draw.hang_place) places each run of such points at once, run(rays, leave) -> points, leave the
+    point before the run as the lift puts it (rooted.hangRun). `rays` None (a script's stroke): the points as given. The
+    lists are new; `pts` and `normals` are not changed"""
     from .rooted import onto, rootAt
     pts, normals = list(pts), list(normals)
     if ground is None or not pts:
@@ -309,15 +342,31 @@ def settle(pts, normals, ground, place=None, rays=None, held=None, lift=0.0, ris
         pts[0], normals[0] = got
     if not again or place is None:
         return pts, normals, turned
+    run = getattr(place, 'run', None)
     s = 0.0
-    for i in range(1, len(pts)):
-        if normals[i] is None and not held[i] and rays[i] is not None:
+    i = 1
+    while i < len(pts):
+        free = lambda k: normals[k] is None and not held[k] and rays[k] is not None   # noqa: E731
+        if run is not None and free(i):
+            j = i
+            while j < len(pts) and free(j):
+                j += 1
+            leave = pts[i - 1] if normals[i - 1] is None else lifted(pts[i - 1], normals[i - 1], lift * riseShare(s, rise))
+            for k, q in enumerate(run(rays[i:j], leave)):
+                if q is not None:
+                    pts[i + k] = q
+            for k in range(i, j):
+                s += pts[k].distanceTo(pts[k - 1])
+            i = j
+            continue
+        if free(i):
             j = i - 1
             base = pts[j] if normals[j] is None else lifted(pts[j], normals[j], lift * riseShare(s, rise))
             q = place(rays[i], base)
             if q is not None:
                 pts[i] = q
         s += pts[i].distanceTo(pts[i - 1])
+        i += 1
     return pts, normals, turned
 
 

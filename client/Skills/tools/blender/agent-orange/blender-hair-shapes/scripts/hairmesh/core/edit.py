@@ -315,6 +315,8 @@ class DrawState:
     started from anchors, 7200), for the caller to show and clear."""
     curve: M.Curve | None = None
     msg: str | None = None
+    hang: list = field(default_factory=list)                        # (ours, 1.2.142) the run in the air the last anchor ends: (anchor, its click's ray) each (rooted.hangRun)
+    hangLeave: Vec3 | None = None                                    # where that run left the head
 
 
 def head_trimesh(P):
@@ -358,22 +360,34 @@ def placePoint(P, ray, cam_dir, pivot, drawing=None, head_visible=True, rules=No
     curve being drawn, or through the pivot.
     `rules` (ours, Hair from Shapes 1.2.132: rooted.Rules): the first point of a curve, its root, stands on the ground
     (the head, or the scalp) wherever the cursor is, lifted as on the head (rooted.rootAt); and (1.2.134) a point off the
-    head after it hangs from the last anchor round the head's middle, the same from every view (rooted.hangPoint), not on
-    the plane facing the camera; None: the original's"""
+    head after it hangs from the last anchor round the head's middle, the same from every view, not on the plane facing
+    the camera. Since 1.2.142 by runs (rooted.hangRun): the anchors in the air one after another hang round the head
+    while every one of them can, else all lie on the plane facing the camera through the anchor they left the head
+    from (addDrawPoint moves the run's earlier anchors there). None: the original's"""
+    return _placed(P, ray, cam_dir, pivot, drawing, head_visible, rules)[0]
+
+
+def _placed(P, ray, cam_dir, pivot, drawing, head_visible, rules):
+    """placePoint's work: (the point, the run) — the run None unless the point hangs off the head by `rules`; else
+    (where the run's points go, this one last; the run's anchors before it with their rays; where it left the head)"""
     c = drawing.curve if drawing is not None else None
     if rules is not None and rules.ground is not None and (c is None or not c.anchors):
         from .rooted import lifted, rootAt
         got = rootAt(rules.ground, ray)
         if got is not None:
-            return lifted(got, P.S.scale * 0.012)
+            return lifted(got, P.S.scale * 0.012), None
     p = headPoint(P, ray) if P.head is not None and P.head.visible and head_visible else None
     if p is not None:
-        return p
+        return p, None
     ref = c.anchors[len(c.anchors) - 1].pos if c is not None and c.anchors else pivot
     if rules is not None and rules.centre is not None and c is not None and c.anchors:
-        from .rooted import hangPoint
-        return hangPoint(ray, ref, rules.centre)
-    return ray.intersectPlane(Plane().setFromNormalAndCoplanarPoint(cam_dir, ref), V3())
+        from .rooted import hangRun
+        last = c.anchors[len(c.anchors) - 1]
+        run = drawing.hang if drawing.hang and drawing.hang[len(drawing.hang) - 1][0] is last and drawing.hangLeave is not None else []
+        leave = drawing.hangLeave if run else last.pos
+        pts, _wraps = hangRun([r for _a, r in run] + [ray], leave, rules.centre, cam_dir)
+        return pts[len(pts) - 1], (pts, run, leave)
+    return ray.intersectPlane(Plane().setFromNormalAndCoplanarPoint(cam_dir, ref), V3()), None
 
 
 def headPoint(P, ray):
@@ -395,10 +409,24 @@ def addDrawPoint(P, drawing, ray, cam_dir, pivot, parent=None, head_visible=True
     point raises ValueError (never a width of 0). Returns the new anchor (the root, on a lock's first click
     from anchors), or None when the ray hits nothing (parallel to the fallback plane). The caller selects the curve
     (S.sel = it, S.asel = []) and shows drawing.msg. `rules`: placePoint's (ours, 1.2.132)."""
-    p = placePoint(P, ray, cam_dir, pivot, drawing, head_visible, rules)
+    p, run = _placed(P, ray, cam_dir, pivot, drawing, head_visible, rules)
     if p is None:
         return None
-    return addDrawPointAt(P, drawing, p, parent, lock=lock, cam_dir=cam_dir)
+    a = addDrawPointAt(P, drawing, p, parent, lock=lock, cam_dir=cam_dir)
+    if run is None or a is None or drawing.curve is None or a is not drawing.curve.anchors[len(drawing.curve.anchors) - 1]:
+        drawing.hang, drawing.hangLeave = [], None
+        return a
+    pts, before, leave = run
+    moved = []
+    for (b, _r), q in zip(before, pts):                             # (1.2.142: the run turned to the plane facing the camera takes its earlier anchors with it)
+        if q is not None and b.pos.distanceTo(q) > 0:
+            b.pos.copy(q); moved.append(b)
+    if moved:
+        markAnchorsDirty(P, moved); drawing.curve.dirty = True; P.rev += 1
+    from .raycast import Ray
+    drawing.hang = before + [(a, Ray(ray.origin.clone(), ray.direction.clone()))]
+    drawing.hangLeave = leave.clone()
+    return a
 
 
 def addDrawPointAt(P, drawing, p, parent=None, lock=None, cam_dir=None):

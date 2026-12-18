@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Riel
 """The Draw sub-tool (phase 3.2): a port of the original's drawing flow (4645-4665, 5323, 5405, 7415) as a modal
 operator. Each click places an anchor on the head under the cursor (lifted a little along the normal) or, off the
-head, on a plane facing the view through the last anchor (here since 1.2.134: hanging from it round the head, the same
-from every view, core/rooted.hangPoint); a ghost line follows the cursor; Enter or a right click
+head, on a plane facing the view through the last anchor (here since 1.2.142: by runs, hanging round the head while the
+run can, else on that plane, core/rooted.hangRun); a ghost line follows the cursor; Enter or a right click
 finishes, Esc finishes and goes back to Select. The curve is born in the group of the selection (the
 original's targetGroup: a selected group, else the group of the last selected item) and selected. A curve with fewer than 2 points is discarded.
 The Draw page of the D is ours (the original's Draw has no panel, renderToolPanel 12918): where the next curve goes and
@@ -733,7 +733,7 @@ def draw_rules(context, root, P, freehand=False):
     head where it shows, or on the scene's hair cap (Scene.hs_cap, shown or hidden; one made for another head is not
     used); with the head hidden on nothing, as in the original. A Freehand stroke with Project On Reference keeps its
     own way to the head (Root Rise under the reference), so it gets no ground. The head's middle (1.2.134) is always
-    given: points off the head hang round it (rooted.hangPoint)"""
+    given: points off the head hang round it while they can (rooted.hangRun)"""
     hm = context.scene.hairmesh
     ground = None
     if head_shown(root, P) and not (freehand and reference_of(hm) is not None):
@@ -782,11 +782,17 @@ class RootKeep:
 
 
 def hang_place(rules, cam=None):
-    """how settle places a point in the air again: hanging from the point before it round the head's middle, as
-    strokePoint does (rooted.hangPoint, 1.2.134). `cam`: no longer read (the view's direction placed it up to 1.2.132)"""
+    """how settle places the points in the air again, as strokePoint does (1.2.142, rooted.hangRun): place(ray, base)
+    for one point, and place.run(rays, leave) for a run of them, hanging round the head while the run can, else on the
+    plane facing the view `cam` (the camera's forward direction; None: each ray's own direction)"""
     if rules is None or rules.centre is None:
         return None
-    return lambda ray, base: rooted.hangPoint(ray, base, rules.centre)
+    centre = rules.centre
+
+    def place(ray, base):
+        return rooted.hangRun([ray], base, centre, cam)[0][0]
+    place.run = lambda rays, leave: rooted.hangRun(rays, leave, centre, cam)[0]
+    return place
 
 
 def reference_of(hm):
