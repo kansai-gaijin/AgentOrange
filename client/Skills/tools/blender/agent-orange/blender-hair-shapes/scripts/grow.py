@@ -73,10 +73,13 @@ def move_to(coll, obs):
 
 def covered(coll):
     """A lock section whose hair grows from what is drawn on its shape, not from the shape (a bun with a Rope or Braid
-    covering, a scalp braid): (the shape, its hair now), its hair grown by their own Grow Hair (hair_shapes.cover_hair);
+    covering, a scalp braid), or a live hanging braid (1.2.149: with the braid buttons' hair settings, as the Live
+    Braid button grew it): (the shape, its hair now), its hair grown by their own Grow Hair (hair_shapes.cover_hair);
     else (None, [])."""
     bb, sb = getattr(hs, "bun_braid", None), getattr(hs, "scalp_braids", None)
     for o in coll.objects:
+        if bb is not None and o.type == "CURVE" and bb.weave_modifier(o) is not None:
+            return o, hs.grown_from(coll)
         if sb is not None and sb.is_scalp_braid(o):
             return o, sb.hair_of(o)
         if bb is not None and bb.bun_modifier(o) is not None and bb.settings(o).get("style", "SMOOTH") != "SMOOTH":

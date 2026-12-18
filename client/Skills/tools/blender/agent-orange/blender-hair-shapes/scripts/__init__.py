@@ -1013,6 +1013,10 @@ def _braid_hair(context, coll, obs, op, length=None):
                  strand_radius=0.00005, material=context.scene.hs_material, parent=_surface(context),
                  viewport=context.scene.hs_viewport, cap=context.scene.hs_cap)
     coll.hide_render = True
+    shapes = _shapes(context)  # (1.2.149) with a project, into its Hair collection, as Grow Hair puts hair
+    hc = grow.hair_collection(shapes) if shapes is not None else None
+    if hc is not None:
+        grow.move_to(hc, [ob])
     return ob
 
 
@@ -1823,7 +1827,7 @@ class HS_OT_braid(_BraidProps, bpy.types.Operator):
 class HS_OT_braid_live(_BraidProps, bpy.types.Operator):
     """A three-strand braid that stays live on the active curve: from its first point (at the tie or the scalp) to its
     last (the elastic), with a loose tail. The curve moves into a new section and keeps its points: move them (Edit
-    Mode) and the braid, its tail and its hair follow. Its settings: the Braid panel"""
+    Mode) and the braid and its tail follow. Its settings: the Braid panel. Grow Hair (4 Grow Hair) makes its hair"""
     bl_idname = "hair_shapes.braid_live"
     bl_label = "Live Braid along Curve"
     bl_options = {"REGISTER", "UNDO"}
@@ -1852,12 +1856,13 @@ class HS_OT_braid_live(_BraidProps, bpy.types.Operator):
             bpy.ops.object.mode_set(mode="OBJECT")
         sc = context.scene
         coll = _section_collection(context, "Braid")
+        # (1.2.149) the shape alone, shown as tubes: Grow Hair makes its hair, as for every other shape
         hs.braid_live(coll.name, src, width=(self.width_top, self.width_end), weave=self.weave, tail=self.tail,
-                      tail_locks=self.tail_locks, scalp=sc.hs_cap, head=sc.hs_surface, collection=coll.name, tubes=False)
-        ob = _braid_hair(context, coll, [], self, length=hs.bun_braid.braid_length(src))
+                      tail_locks=self.tail_locks, scalp=sc.hs_cap, head=sc.hs_surface, collection=coll.name, tubes=True)
         context.view_layer.objects.active = src
         src.select_set(True)
-        self.report({"INFO"}, f"{ob.name}: a live braid along {src.name} (move its points; settings in the Braid panel)")
+        self.report({"INFO"}, f"{coll.name}: a live braid along {src.name} (move its points; settings in the Braid "
+                              "panel). Grow Hair (4 Grow Hair) makes its hair")
         return {"FINISHED"}
 
 
@@ -2127,7 +2132,8 @@ class HS_OT_bun_gathered(bpy.types.Operator):
 
 class HS_OT_cover_hair(_BraidProps, bpy.types.Operator):
     """Grow the hair of a bun with a Rope or Braid covering: live strands on its coil (and its Gathered hair), with
-    Braided Bun's settings: they follow when the covering is drawn again"""
+    Braided Bun's settings: they follow when the covering is drawn again. On a scalp braid, the same on its strands;
+    on a live hanging braid, on its weave"""
     bl_idname = "hair_shapes.cover_hair"
     bl_label = "Grow Hair"
     bl_options = {"REGISTER", "UNDO"}
@@ -2139,8 +2145,24 @@ class HS_OT_cover_hair(_BraidProps, bpy.types.Operator):
             self.report({"ERROR"}, f"No section {self.section!r}")
             return {"CANCELLED"}
         bb, sb = hs.bun_braid, hs.scalp_braids
+        live = next((o for o in coll.objects if o.type == "CURVE" and bb.weave_modifier(o) is not None), None)
+        if live is not None:  # (1.2.149) a live hanging braid: its hair as the Live Braid button grew it
+            hs.preview(coll.name, on=False)
+            ob = _braid_hair(context, coll, [], self, length=bb.braid_length(live))
+            self.report({"INFO"}, f"{ob.name}: grows from the braid along {live.name}; it follows when you move its "
+                                  "points")
+            return {"FINISHED"}
         shape = next((o for o in coll.objects if bb.bun_modifier(o) is not None or sb.is_scalp_braid(o)), None)
-        if sb.is_scalp_braid(shape):
+        scalp = sb.is_scalp_braid(shape)
+        if shape is not None and shape.mode != "EDIT" and (scalp or bb.draws(shape)) and \
+                (sb.stale(shape) if scalp else bb.stale(shape)):  # (1.2.149) drawn again first when it changed
+            try:
+                sb.draw(shape) if scalp else bb.cover(shape)
+            except ValueError as e:
+                self.report({"ERROR"}, str(e))
+                return {"CANCELLED"}
+            bb.PENDING.discard(shape.name)
+        if scalp:
             sub = sb.drawn_collection(shape, make=False)
         else:
             sub = bb.covering_collection(shape, make=False) if shape is not None else None
@@ -2154,6 +2176,54 @@ class HS_OT_cover_hair(_BraidProps, bpy.types.Operator):
         ob.name = f"Hair {coll.name}"
         coll.hide_render = True
         self.report({"INFO"}, f"{ob.name}: grows from {len(strands)} strands; it follows when the covering is redrawn")
+        return {"FINISHED"}
+
+
+class HS_OT_make_editable(bpy.types.Operator):
+    """Turn the selected old bun or braid (made with the Braid or Braided Bun buttons: fixed strands) into shapes you
+    can edit: a braid becomes a Live Braid on a curve along its middle, a bun a Ball bun shape with its Braid or Rope
+    covering. Its hair is kept and follows the new strands. One undo step"""
+    bl_idname = "hair_shapes.make_editable"
+    bl_label = "Make Editable"
+    bl_options = {"REGISTER", "UNDO"}
+    section: StringProperty(name="Section", default="", options={"HIDDEN", "SKIP_SAVE"},
+                            description="The old bun's or braid's section (default: the selected object's)")
+
+    @classmethod
+    def poll(cls, context):
+        if hs.old_sections.section_of(context.active_object) is None:
+            cls.poll_message_set("Select an old bun or braid made with the Braid or Braided Bun button (a strand, or "
+                                 "its hair)")
+            return False
+        return True
+
+    def execute(self, context):
+        import time
+        olds = hs.old_sections
+        coll = bpy.data.collections.get(self.section) if self.section else olds.section_of(context.active_object)
+        if coll is None or olds.old_parts(coll) is None:
+            self.report({"ERROR"}, "Select an old bun or braid made with the Braid or Braided Bun button")
+            return {"CANCELLED"}
+        if context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        t = time.perf_counter()
+        try:
+            ob, info = hs.make_editable(coll)
+        except ValueError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        for o in context.selected_objects:
+            o.select_set(False)
+        ob.select_set(True)
+        context.view_layer.objects.active = ob
+        ms = 1000 * (time.perf_counter() - t)
+        if info["kind"] == "braid":
+            self.report({"INFO"}, f"{coll.name}: a Live Braid along {ob.name} now (move its points; its settings in "
+                                  f"the Braid panel), {ms:.0f} ms")
+        else:
+            self.report({"INFO"}, f"{coll.name}: a Ball bun shape with a {info['style'].title()} covering now (the old "
+                                  f"coil read back to {1000 * info['fit']:.1f} mm; settings in the Bun Shape panel), "
+                                  f"{ms:.0f} ms")
         return {"FINISHED"}
 
 
@@ -2809,6 +2879,7 @@ class HS_PT_panel(bpy.types.Panel):
         row = box.row(align=True)
         row.operator("hair_shapes.braid", icon="CURVE_DATA")
         row.operator("hair_shapes.bun", text="Braided Bun", icon="MESH_UVSPHERE")
+        box.operator("hair_shapes.make_editable", icon="MODIFIER")
         box.label(text="Add Bun: a shape to model, then Grow Hair", icon="INFO")
         box.label(text="Live Braid: the braid stays on your curve: move its points", icon="INFO")
         box.label(text="Bun: click it, then the bun's middle in a side picture", icon="INFO")
@@ -2907,7 +2978,7 @@ CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_sha
            HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
            HS_OT_bun, HS_OT_braid, HS_OT_add_bun, HS_OT_bun_flip, HS_OT_bun_mark_root, HS_OT_bun_clear_root, HS_OT_braid_live,
            HS_OT_cover_redraw, HS_OT_bun_gather, HS_OT_bun_gathered, HS_OT_cover_hair, HS_OT_scalp_braid,
-           HS_OT_scalp_braid_around,
+           HS_OT_scalp_braid_around, HS_OT_make_editable,
            HS_HairMaterial, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project,
            HS_PT_project_file, HS_PT_panel, HS_PT_grow, HS_PT_style, HS_PT_settings, HS_PT_material, HS_PT_finish,
            HS_PT_bun, HS_PT_braid, HS_PT_scalp_braid)

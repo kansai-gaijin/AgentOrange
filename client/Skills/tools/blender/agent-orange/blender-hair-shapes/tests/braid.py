@@ -174,9 +174,22 @@ def make_live():
     return hd, cap, cv
 
 
+def grow_on(cv, **kw):
+    """Live Braid along Curve makes the shape alone (1.2.149): its hair from the section's Grow Hair, with the braid
+    buttons' settings (cover_hair, as Grow Hair grows it)"""
+    coll = addon._section_of(cv)
+    assert not hs.grown_from(coll), "Live Braid along Curve grew hair itself"
+    assert bpy.ops.hair_shapes.cover_hair(section=coll.name, **kw) == {"FINISHED"}
+    return hs.grown_from(coll)
+
+
 def test_operator():
     hd, cap, cv = make_live()
     assert bpy.ops.hair_shapes.braid_live(guides=4, children=2) == {"FINISHED"}
+    coll = addon._section_of(cv)
+    assert addon.grow.covered(coll)[0] == cv  # Grow Hair grows it with the braid buttons' settings
+    assert cv.modifiers.get("Lock Tube") is not None, "the braid shows as tubes until it has hair"
+    grow_on(cv, guides=4, children=2)
     md = bb.weave_modifier(cv)
     assert md is not None and cv.modifiers[0] == md and md.show_in_editmode
     coll = addon._section_of(cv)
@@ -222,8 +235,8 @@ def moved_end(cv, hair, by, edit=False):
 
 def test_follow_and_reload():
     _hd, _cap, cv = make_live()
-    assert bpy.ops.hair_shapes.braid_live(guides=4, children=2) == {"FINISHED"}
-    hair = hs.grown_from(addon._section_of(cv))[0]
+    assert bpy.ops.hair_shapes.braid_live() == {"FINISHED"}
+    hair = grow_on(cv, guides=4, children=2)[0]
     moved, near, _end = moved_end(cv, hair, (.03, 0., 0.))
     assert moved > .02 and near < W[1], (moved, near)
     print(f"Object Mode: the end moved 30 mm, the hair up to {1000 * moved:.0f} mm; the braid ends "
@@ -259,8 +272,8 @@ def test_follow_and_reload():
 
 def test_light():
     _hd, _cap, cv = make_live()
-    assert bpy.ops.hair_shapes.braid_live(guides=4, children=40) == {"FINISHED"}
-    hair = hs.grown_from(addon._section_of(cv))[0]
+    assert bpy.ops.hair_shapes.braid_live() == {"FINISHED"}
+    hair = grow_on(cv, guides=4, children=40)[0]
     shown = [m.name for m in hair.modifiers if m.show_viewport]
     hair.modifiers[2].show_viewport = False  # hidden by the person: stays hidden
     kept_hidden = hair.modifiers[2].name
@@ -290,8 +303,8 @@ def test_light():
 
 def test_cost():
     hd, cap, cv = make_live()
-    assert bpy.ops.hair_shapes.braid_live() == {"FINISHED"}  # the panel's defaults: 28 guides a strand, 90 children
-    hair = hs.grown_from(addon._section_of(cv))[0]
+    assert bpy.ops.hair_shapes.braid_live() == {"FINISHED"}
+    hair = grow_on(cv)[0]  # the panel's defaults: 28 guides a strand, 90 children
     sp = cv.data.splines[0]
     base = Vector(sp.points[3].co[:3])
 

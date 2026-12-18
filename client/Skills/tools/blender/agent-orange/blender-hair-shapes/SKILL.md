@@ -1824,7 +1824,8 @@ Build all of this in one collection, `HairShapes`.
     tool onto the head), keep it active, then 3 Draw: Braids, Buns, Cards > **Live Braid along Curve**. Its
     redo panel has Braid along Curve's settings (widths, guides, children, clump, frizz, weave, tail, tail locks).
   - The curve moves into a new section (`Braid`, `Braid.001`, ... under the project's collection) and stays visible:
-    it shows the woven strands, and the hair grows from them. Tab into Edit Mode and move its points: the braid, its
+    it shows the woven strands, and the hair grows from them (since 1.2.149 Grow Hair grows it: the button makes the
+    shape alone, shown as tubes). Tab into Edit Mode and move its points: the braid, its
     tail and its hair follow. Moving, turning or scaling the whole curve works too.
   - The **Braid** panel (under 3 Draw: Braids, Buns, Cards, shown while the curve is the active object) holds its settings: Width
     Top, Width End, Weave Cycles (0: one per 5 widths), Strand Thickness, Depth, Tail, Tail Locks, Tail Stagger,
@@ -1979,6 +1980,56 @@ Build all of this in one collection, `HairShapes`.
     French; Grow Hair; tick Cross under; set Tail to 8 cm; then Shift+right-click the crown, Scalp Braid around a Point,
     Turns 2 in the redo panel.
   - Not in this version: Make Editable for old buns and braids, and Grow Hair as one button.
+- **Shape first, and old buns and braids made editable** (1.2.149).
+  - **Live Braid along Curve** makes the shape alone now: the curve with its weave, shown as tubes. **Grow Hair** (4
+    Grow Hair, or the Braid panel's Grow Hair) grows its hair with the braid buttons' settings (28 guides a strand, 90
+    children, clump 0.5, spread 1.2 mm), as the button grew it before. A covered bun's or a scalp braid's Grow Hair
+    draws the covering (the braid) again first when its shape changed since it was drawn. Add Bun already made the
+    shape alone.
+  - **Braid along Curve** and **Braided Bun** still grow their hair at once, as before. With a project, their hair
+    now goes into the project's Hair collection (their sections were already under the project), so Gather into
+    Project finds nothing outside it. Their Python calls (`hs.braid`, `hs.bun`) are unchanged. Cards to Hair is not
+    changed here.
+  - **Make Editable** (3 Draw: Braids, Buns, Cards, under Braid and Braided Bun; one undo step): select an old braid
+    or bun (made with Braid along Curve or Braided Bun, or `hs.braid` / `hs.bun`: fixed strands), a strand or its
+    hair, and click it.
+    - A braid becomes a **Live Braid** on a curve along the path its strands were woven along, with its widths, weave
+      cycles, tail and tail locks read back from the strands. Move its points; its settings are in the Braid panel.
+    - A bun becomes a **Ball** bun shape with a Braid covering (a Rope of as many strands, twisted) at Set in 0, the
+      ball, start, turns, widths and plait length read back from the strands, so the covering winds round the same
+      ball. Its settings are in the Bun Shape panel. Its gathered locks stay as they were.
+    - The hair stays and grows from the new strands. The old strands and tail locks are removed.
+    - A bun wound with an Underside other than 160 degrees (or its strands moved by hand) is no Ball's: it is left as
+      it is, with a message saying how far off the nearest Ball it is.
+    - How: the strands' offsets from their path add up to nothing in the plane square to it, so the mean of where
+      that plane cuts them is the path; the ends come from the strands easing in at the tie and out at the elastic.
+      A bun: bun() itself (its ball, the coils pressed onto the scalp and off the head) fitted to that path; the
+      button's round numbers (radius and lift to 0.1 mm, depth to 0.01, start to a degree, Turns as many as fit) are
+      kept when they fit as well.
+  - From Python: `hs.make_editable(section)` (a collection or its name) returns (the curve or the bun shape, what was
+    read: kind, path, width, and weave and tail, or the ball's settings); `hs.old_sections.rebuild_path(strands)`
+    rebuilds a path alone.
+  - Tested in background Blender (`tests/editable.py`, a 9 cm sphere head and its cap): Make Editable on a Braid along
+    Curve braid without a tail and on one with a 5 cm tail and 4 tail locks: the curve lies within 0.053 and 0.072 mm
+    of the path the strands were woven along, and that path within 0.050 and 0.109 mm of the curve (the 0.109 at the
+    tail braid's elastic); widths 14 and 10 mm, weave cycles 2.644 and 2.478 (made with 2.644 and 2.479), tail 50.1 mm
+    (made with 50), 4 tail locks. Braided Bun with its defaults, braided and twisted (two runs; the fit varies a
+    little between runs): away from the scalp the old coil lies within 0.097-0.098 mm (braided) and 0.022-0.054 mm
+    (twisted) of the new one; counting the coils bun() pressed onto the cap, 0.22-0.23 mm and 0.026-0.144 mm (bun() pressed each point along the normal of the cap's nearest face, so a few
+    micrometres' difference in the base can move a pressed point by a few tenths of a millimetre). The hair follows
+    the covering; Grow Hair after moving the shape drew the covering again first; Underside 140 refused, nothing
+    changed; Live Braid along Curve grows no hair, Grow Hair grows it; with a project the two buttons' hair is in its
+    Hair collection and Gather finds nothing outside. Probed besides (not in the tests): a clockwise bun started at 30
+    degrees and a bun of Turns 2 came back 0.3-0.45 mm off at their worst point, a 2-strand twisted bun was refused.
+  - `tests/braid.py`: Live Braid along Curve no longer grows hair, so the test grows it with the section's Grow Hair
+    (the same settings) before checking it; its verdicts are otherwise unchanged.
+  - Cost (background Blender, 4-core laptop CPU): Make Editable on a braid about 1.4-1.8 s, on a bun 8.4-10.4 s (the fit
+    of bun() to the path). Nothing is redrawn while editing afterwards beyond what a Live Braid or a covering costs
+    already.
+  - Not yet tried by hand in a window: the Make Editable button on a real file. To check: open a file with a braid
+    made by Braid along Curve and a bun made by Braided Bun (1.2.125 or later); select the braid's hair, Make Editable,
+    Tab into the curve and move a point; then the bun's hair, Make Editable, and in the Bun Shape panel change Turns
+    and Start; Ctrl+Z once each to see the old ones back.
 - `hs.scalp_ring(cap, centre, radius, lift, start, sweep)` and `hs.scalp_spiral(cap, centre, r0, r1,
   turns, lift)`: paths over the scalp round a centre, with distances measured along the scalp. Use
   them for a braid that wraps a crown, a bun's base or a halo.
@@ -2497,7 +2548,9 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     section again, and a crown's mesh always. A Build Meshes preview (orange) waiting for Confirm stops it, saying so.
   - A lock section (tube locks, strips, cards, a bun shape, a braid): its hair grows straight away, as Convert
     Section grew it. A bun with a Rope or Braid covering and a scalp braid grow from what is drawn on them, through
-    their own Grow Hair (`hair_shapes.cover_hair`, Braided Bun's settings; tested on a Rope-covered bun).
+    their own Grow Hair (`hair_shapes.cover_hair`, Braided Bun's settings; tested on a Rope-covered bun), drawing it
+    again first when the shape changed; a live hanging braid grows through it too, with the braid buttons' settings
+    (1.2.149).
   - One section: its hair (`Hair <section>`, `Strays <section>`) is made again with the settings. All sections:
     the sections without hair get it; the others keep theirs, and drawn ones whose walls changed are built again
     (their hair follows).
@@ -2559,7 +2612,7 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   | 2 References | Load Reference Views, the views, opacity, lens, frame; Draw on Reference and Fit Reference | Hair > Reference Views; Sections and Hair's Hair Shapes box |
   | 3 Draw | The Hair Shapes tool switch, its sub-tools, the D pop-up | Hair Shapes > Project |
   | 3 Draw: Outliner, Selection (Anchors, Curve, Wall, Group, Scissors), Viewport | as before | Hair Shapes tab |
-  | 3 Draw: Braids, Buns, Cards | Add Bun, Live Braid, Scalp Braid (on your curve), Scalp Braid around a Point, Braid along Curve, Braided Bun, Cards to Hair, Flip Roots; sub-panels Bun Shape, Braid, Scalp Braid | Sections and Hair |
+  | 3 Draw: Braids, Buns, Cards | Add Bun, Live Braid, Scalp Braid (on your curve), Scalp Braid around a Point, Braid along Curve, Braided Bun, Make Editable, Cards to Hair, Flip Roots; sub-panels Bun Shape, Braid, Scalp Braid | Sections and Hair |
   | 4 Grow Hair | Grow Hair (since 1.2.147; Strands from Hair Shapes and Convert Section before) | Sections and Hair |
   | 4 Grow: Build Meshes | as before (closed) | Hair Shapes > Build Meshes |
   | 5 Style | Tubes On / Off, Hide, Stack Sections, Delete Section | Sections and Hair's Shapes box |
