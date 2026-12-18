@@ -2761,6 +2761,7 @@ class HS_PT_project(bpy.types.Panel):
         row.operator("hair_shapes.fit_cap", text="", icon="MOD_SHRINKWRAP")
         col.prop(sc, "hs_material", text="Material")
         col.prop(sc, "hs_viewport", text="Viewport", slider=True)
+        gathering.draw_notice(context, lay)                          # (1.2.148: a file from before one project)
 
 
 class HS_PT_project_file(bpy.types.Panel):
@@ -2900,6 +2901,7 @@ class HS_PT_finish(bpy.types.Panel):
 
 
 from . import grow  # noqa: E402  (it reads this module's settings and helpers, defined above)
+from . import gather as gathering  # noqa: E402  (Gather into Project)
 
 CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_shapes, HS_OT_stack, HS_OT_delete_section, HS_OT_convert, HS_OT_cards, HS_OT_flip_roots, HS_OT_bake_guides, HS_OT_bake, HS_OT_unbake, HS_OT_follow,
            HS_OT_strand_counts, HS_OT_game_budget, HS_OT_export_groom, HS_OT_shape_strands, HS_OT_make_cap, HS_OT_fit_cap, HS_OT_fit_reference,
@@ -2910,6 +2912,7 @@ CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_sha
            HS_PT_project_file, HS_PT_panel, HS_PT_grow, HS_PT_style, HS_PT_settings, HS_PT_material, HS_PT_finish,
            HS_PT_bun, HS_PT_braid, HS_PT_scalp_braid)
 CLASSES += grow.CLASSES                                             # Grow Hair (grow.py, 1.2.147)
+CLASSES += gathering.CLASSES                                        # Gather into Project (gather.py, 1.2.148)
 
 
 def register():

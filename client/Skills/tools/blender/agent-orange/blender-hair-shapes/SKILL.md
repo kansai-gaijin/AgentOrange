@@ -2526,6 +2526,26 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     Group 1 (drawn): the mesh is built, the hair grows and shows, the mesh is a wireframe. Move a curve's point,
     Grow Hair again (the info bar says "meshes built"); open the redo panel and change Look, Children and By kind.
     Add Bun, Grow Hair on it; All sections; look at the Hair collection in the Outliner.
+- **Gather into Project (1.2.148):** a file made before one project (1.2.129) has its HairShapes collection at the
+  top of the scene and its hair loose in the Scene Collection; Strands from Hair Shapes, Convert Section and the
+  Braid, Bun and Cards buttons still put new hair there. The Hair tab's 1 Setup panel then says what is outside, e.g.
+  "Outside this project: HairShapes (3 sections), 5 hair objects", with **Gather into Project**. Nothing moves when
+  a file opens; only the click does it, as one undo step.
+  - HairShapes moves under the project's collection whole, with its sections inside it (where `hs.lock` and the
+    others make it in a file with a project since 1.2.129), its eyes in the Outliner as they were. Every
+    `collection="HairShapes"` call finds it by name as before. In the section lists it is one lock section.
+  - The hair objects that grow from it, from a section in it, from one of the project's drawn groups, or that are
+    a bake of such hair, move into the project's Hair collection (as Grow Hair's). Only collections and links
+    change: the hair reads its section by pointer and a bake finds its source by name.
+  - Python: `gather.outside(context)` (what is outside: the project's collection, HairShapes or None, the hair
+    objects), `gather.gather(context)`; `bpy.ops.hair_shapes.gather()`.
+  - Tested in background (`tests/gather.py`, a made-up ball head): HairShapes at the top with a coded lock and a
+    section (its eye off), its hair, strays and a bake, then a project with a drawn group's hair; the notice reads
+    "HairShapes (1 section), 5 hair objects"; after the gather `report()` and every hair object's strands are
+    the same, again after a save and reload, and the bake still unbakes to its source; one undo puts the file
+    back (the test pushes the undo step a click pushes: an operator called from a script pushes none). **Not tried
+    by hand in a window.** To check by hand: open a file made before 1.2.129 (or make HairShapes with `hs.lock`
+    before New Project), look at 1 Setup, click Gather into Project, look at the Outliner, Ctrl+Z.
 - **Panel order (1.2.131):** the Hair tab runs Project (Project, Head, Hair cap, Material, Viewport),
   Reference Views, Sections and Hair (Hair Shapes, Braids, Shapes, Convert, Bake, Use), then Hair
   Settings and Hair Material for the selected hair. The Hair Shapes tab runs Project, Outliner,
