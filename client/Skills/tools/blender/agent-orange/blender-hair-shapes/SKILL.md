@@ -2335,6 +2335,22 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     Studio; check the tool and the four editors, drag the borders between them, click Hair in the sidebar if it is
     not open. Right-click a workspace tab > Open Hair Studio from Layout. Save, reopen, click Open Hair Studio
     again: still one Hair Studio tab.
+- **The reference view (1.2.139):** Hair Studio's narrow 3D view looks through the reference cameras as a camera of
+  its own (a local camera), with the picture over it. Its header has **Front**, **45**, **Side** and **Back**: the
+  views loaded at those angles (45 and Side: her left, else her right; the one shown is pressed). With none loaded
+  it says "No reference views" with **Load Reference Views**; once they load, it shows the Front one. In Hair
+  Studio the Reference Views panel's buttons aim the reference view too ("Aims the reference view"), so the main
+  view stays free to orbit. Elsewhere they aim the view they are clicked in, as before.
+  - From Python: `bpy.ops.hair_shapes.ref_look(camera="Ref Front", reference_view=True)` aims the studio's
+    reference view (without the studio: this view); `ref_views.look_through(area, camera)` does it to any 3D view;
+    `ref_views.studio_buttons(scene)` lists the header's (label, camera).
+  - Tested in background (`tests/reference.py`, test_reference_view): the header's buttons of the views loaded,
+    Look Through in the reference view and from the main view with reference_view, each leaving the main view
+    (its own camera off, its perspective and place) and the scene's camera alone; without reference_view the
+    main view looks through it, as before. In a windowed Blender started by a script: the header drew with and
+    without views loaded, with no error, and the sidebar's button aimed the reference view. **Not tried by hand.**
+    To check it: in Hair Studio, Load Reference Views (the reference view shows Front), click 45, Side, Back in
+    its header, orbit the main view meanwhile; click a camera in the sidebar's Reference Views panel.
 - Turn off **Attach Head to Project** in New Project, or use `S.project(head, name, attach_head=False)`,
   to read a head without changing its tags or parent. Keep the project root and the head together
   yourself when moving or appending such a project.

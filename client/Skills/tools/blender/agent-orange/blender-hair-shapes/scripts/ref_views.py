@@ -156,11 +156,58 @@ class HS_OT_reference_views(bpy.types.Operator, ImportHelper):
             bg.image, bg.frame_method = img, "FIT"
             cam.data.passepartout_alpha = 0.85
         show(scene)
+        ref = _studio().reference_view(context)                     # Hair Studio: its reference view shows the first
+        if ref is not None and views(scene):
+            look_through(ref, (studio_buttons(scene) or [(None, views(scene)[0])])[0][1])
+            ref.tag_redraw()
         msg = f"{len(picked)} views: " + ", ".join(NAMES.get(a, f"{a} deg") for a in sorted(picked))
         if skipped:
             msg += "; no view in the names of " + ", ".join(skipped)
         self.report({"WARNING"} if skipped else {"INFO"}, msg)
         return {"FINISHED"}
+
+
+# The reference view's buttons (Hair Studio, 1.2.139): each the first loaded view of these angles
+STUDIO_BUTTONS = (("Front", (0,)), ("45", (45, -45)), ("Side", (90, -90)), ("Back", (180,)))
+
+
+def studio_buttons(scene=None):
+    """[(label, camera)] for the reference view's header: Front, 45, Side and Back, each the loaded view at that
+    angle (45 and Side: her left, else her right); the ones not loaded are left out."""
+    by_angle = {o[ANGLE_KEY]: o for o in views(scene)}
+    out = []
+    for label, angles in STUDIO_BUTTONS:
+        cam = next((by_angle[a] for a in angles if a in by_angle), None)
+        if cam is not None:
+            out.append((label, cam))
+    return out
+
+
+def _studio():
+    try:
+        from . import studio
+    except ImportError:                                             # (the tests import this file on its own)
+        import studio
+    return studio
+
+
+def look_through(area, cam):
+    """Makes this 3D view look through `cam` as a camera of its own (a local camera): the scene's camera and every
+    other view stay as they are. Its picture shows over the view (the overlays are turned on for it). True when
+    the overlays had to be turned on."""
+    sp = area.spaces.active
+    sp.use_local_camera, sp.camera = True, cam
+    sp.region_3d.view_perspective = "CAMERA"
+    turned_on = not sp.overlay.show_overlays                        # (a camera's pictures are an overlay: none without them)
+    sp.overlay.show_overlays = True
+    win = next((r for r in area.regions if r.type == "WINDOW"), None)
+    if win is not None and win.width > 1:
+        try:
+            with bpy.context.temp_override(area=area, region=win):
+                bpy.ops.view3d.view_center_camera()
+        except RuntimeError:
+            pass                                                    # (no window to fit it in: background mode)
+    return turned_on
 
 
 class HS_OT_ref_look(bpy.types.Operator):
@@ -169,22 +216,49 @@ class HS_OT_ref_look(bpy.types.Operator):
     bl_label = "Look Through"
 
     camera: StringProperty()
+    reference_view: BoolProperty(name="In the Reference View", default=False, options={"SKIP_SAVE"},
+                                 description="In Hair Studio: aim its reference view, and leave this view free")
+
+    @classmethod
+    def description(cls, _context, props):
+        if props.reference_view:
+            return ("Look through this reference camera in Hair Studio's reference view, its picture over it. The "
+                    "main view and the scene's camera stay as they are")
+        return None
 
     def execute(self, context):
         cam = bpy.data.objects.get(self.camera)
-        sp = context.space_data
-        if cam is None or sp is None or sp.type != "VIEW_3D":
+        if cam is None:
+            self.report({"WARNING"}, f'No reference camera "{self.camera}": load the reference views again')
             return {"CANCELLED"}
-        sp.use_local_camera, sp.camera = True, cam
-        sp.region_3d.view_perspective = "CAMERA"
-        if not sp.overlay.show_overlays:                            # (a camera's pictures are an overlay: none without them)
-            sp.overlay.show_overlays = True
+        area = _studio().reference_view(context) if self.reference_view else None
+        if area is None:
+            area = context.area
+        if area is None or area.type != "VIEW_3D":
+            return {"CANCELLED"}
+        if look_through(area, cam):
             self.report({"INFO"}, "Viewport overlays on: the picture shows with them")
-        win = next((r for r in context.area.regions if r.type == "WINDOW"), None)
-        if win is not None:
-            with context.temp_override(region=win):
-                bpy.ops.view3d.view_center_camera()
+        area.tag_redraw()
         return {"FINISHED"}
+
+
+def draw_reference_header(self, context):
+    """The reference view's header in Hair Studio: Front, 45, Side, Back (the views loaded), or Load Reference Views
+    when there are none."""
+    area = context.area
+    st = _studio()
+    if area is None or not st.is_studio(context) or st.reference_view(context) != area:
+        return
+    row = self.layout.row(align=True)
+    buttons = studio_buttons(context.scene)
+    if not buttons:
+        row.label(text="No reference views", icon="INFO")
+        row.operator("hair_shapes.reference_views", icon="IMAGE_REFERENCE")
+        return
+    cam = area.spaces.active.camera if area.spaces.active.use_local_camera else None
+    for label, ob in buttons:
+        row.operator("hair_shapes.ref_look", text=label, depress=ob == cam).camera = ob.name
+    self.layout.separator()
 
 
 class HS_PT_references(bpy.types.Panel):
@@ -205,11 +279,15 @@ class HS_PT_references(bpy.types.Panel):
             col.prop(sc, "hs_ref_frame")
             return
         col = lay.column(align=True)
+        in_studio = _studio().reference_view(context) is not None
+        if in_studio:
+            col.label(text="Aims the reference view", icon="INFO")
         for cam in cams:
             row = col.row(align=True)
             img = cam.data.background_images[0].image if cam.data.background_images else None
-            row.operator("hair_shapes.ref_look", text=cam.name[4:] if cam.name.startswith("Ref ") else cam.name,
-                         icon="VIEW_CAMERA").camera = cam.name
+            op = row.operator("hair_shapes.ref_look", text=cam.name[4:] if cam.name.startswith("Ref ") else cam.name,
+                              icon="VIEW_CAMERA")
+            op.camera, op.reference_view = cam.name, in_studio
             row.label(text=img.name if img else "-")
         col = lay.column(align=True)
         col.prop(sc, "hs_ref_opacity", slider=True)
@@ -236,9 +314,11 @@ def register():
                                   description="Over the scene (on) or only where nothing is in front of it (off)")
     for c in CLASSES:
         bpy.utils.register_class(c)
+    bpy.types.VIEW3D_HT_header.prepend(draw_reference_header)
 
 
 def unregister():
+    bpy.types.VIEW3D_HT_header.remove(draw_reference_header)
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)
     S = bpy.types.Scene

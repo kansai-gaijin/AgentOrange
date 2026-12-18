@@ -385,6 +385,65 @@ def test_shared_trunk():
     assert walls.trunkMates(p, curves[0]) == [curves[0], curves[1], curves[3]]
 
 
+def test_reference_view():
+    """Hair Studio (1.2.139): Look Through aims the studio's reference view at a reference camera of its own (a local
+    camera) and leaves the main view, its camera and the scene's camera alone, from the reference view's header
+    and from the sidebar (reference_view=True). Its header offers Front, 45, Side and Back of the views loaded."""
+    import ref_views
+    import studio
+    ref_views.register()
+    studio.register()
+    try:
+        scene = bpy.context.scene
+        scene_cam = scene.camera
+        ws, appended = studio.open_studio(bpy.context)
+        assert appended
+        screen = studio.studio_screen(ws)
+        main, ref = studio.split_views(screen)
+        assert studio.split_views(screen)[1] == ref and main != ref
+        assert ref_views.studio_buttons(scene) == []                # none loaded: the header offers Load instead
+        coll = bpy.data.collections.new(ref_views.COLL)
+        scene.collection.children.link(coll)
+        cams = {}
+        for a in (0, 45, -90, 180):
+            cam = bpy.data.objects.new("Ref " + ref_views.NAMES[a], bpy.data.cameras.new("Ref " + ref_views.NAMES[a]))
+            coll.objects.link(cam)
+            cam[ref_views.ANGLE_KEY] = a
+            ref_views.place(cam, Vector((0, 0, 1.5)), scene)
+            cams[a] = cam
+        labels = [(label, ob.name) for label, ob in ref_views.studio_buttons(scene)]
+        assert labels == [("Front", "Ref Front"), ("45", "Ref Front 45"), ("Side", "Ref Right"), ("Back", "Ref Back")], labels
+        main_sp = main.spaces.active
+        # (a view without a camera of its own shows the scene's camera in .camera: Blender keeps it in step)
+        before = (main_sp.use_local_camera, main_sp.region_3d.view_perspective, tuple(main_sp.region_3d.view_matrix.col[3]))
+
+        def look(area, cam, **kw):
+            region = next(r for r in area.regions if r.type == "WINDOW")
+            with bpy.context.temp_override(workspace=ws, screen=screen, area=area, region=region,
+                                           space_data=area.spaces.active):
+                return bpy.ops.hair_shapes.ref_look(camera=cam.name, **kw)
+
+        def main_untouched():
+            now = (main_sp.use_local_camera, main_sp.region_3d.view_perspective, tuple(main_sp.region_3d.view_matrix.col[3]))
+            assert now == before, (now, before)
+            assert main_sp.camera in (None, scene_cam) and scene.camera == scene_cam
+
+        assert look(ref, cams[45]) == {"FINISHED"}                   # a header button: in the reference view itself
+        sp = ref.spaces.active
+        assert sp.use_local_camera and sp.camera == cams[45] and sp.region_3d.view_perspective == "CAMERA"
+        assert sp.overlay.show_overlays
+        main_untouched()
+        assert look(main, cams[180], reference_view=True) == {"FINISHED"}   # the sidebar's button, from the main view
+        assert sp.camera == cams[180]
+        main_untouched()
+        assert look(main, cams[0]) == {"FINISHED"}                   # as before 1.2.139: this view looks through it
+        assert main_sp.camera == cams[0] and main_sp.use_local_camera and scene.camera == scene_cam
+        assert sp.camera == cams[180]
+    finally:
+        studio.unregister()
+        ref_views.unregister()
+
+
 if __name__ == "__main__":
     test_fit()
     test_trace()
@@ -397,4 +456,5 @@ if __name__ == "__main__":
     test_subset_conversion()
     test_convert_before_idle()
     test_shared_trunk()
+    test_reference_view()
     print("Reference checks passed")
