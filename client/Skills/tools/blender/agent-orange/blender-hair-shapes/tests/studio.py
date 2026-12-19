@@ -3,7 +3,9 @@
 
 Hair Studio (studio.py): Open Hair Studio appends the shipped workspace once, with its editors, its tag, the Hair
 Shapes tool and Solid shading, and no objects; a second click adds no copy; the file keeps it. Reference views loaded
-before it: its reference view starts on Front, nothing else moves, new pictures' paths are relative (1.2.162)."""
+before it: its reference view starts on Front, nothing else moves, new pictures' paths are relative (1.2.162). A new
+studio's views are tidy, the person's later settings stay, the sidebar's tab is put on Hair once drawn (1.2.165;
+tests/studio_window.py checks it in a window)."""
 import importlib
 import os
 import shutil
@@ -169,8 +171,142 @@ def test_reference_loaded_before():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def overlays():
+    """Every 3D view's overlay and space switches in every screen: {(screen, i): {name: value}}."""
+    out = {}
+    for screen in bpy.data.screens:
+        for i, a in enumerate(a for a in screen.areas if a.type == "VIEW_3D"):
+            sp = a.spaces.active
+            d = {"overlay." + p.identifier: getattr(sp.overlay, p.identifier)
+                 for p in sp.overlay.bl_rna.properties if p.identifier.startswith("show_")}
+            d.update({p.identifier: getattr(sp, p.identifier) for p in sp.bl_rna.properties
+                      if p.identifier.startswith("show_")})
+            d["color_type"], d["shading"] = sp.shading.color_type, sp.shading.type
+            out[screen.name, i] = d
+    return out
+
+
+def check_tidy(main, ref):
+    """A new studio's views as tidy_views leaves them."""
+    rsp, msp = ref.spaces.active, main.spaces.active
+    for name, value in studio.REFERENCE_OVERLAY.items():
+        assert getattr(rsp.overlay, name) == value, name
+    for name, value in studio.REFERENCE_SPACE.items():
+        assert getattr(rsp, name) == value, name
+    assert rsp.overlay.show_overlays, "the picture is an overlay: overlays stay on"
+    assert rsp.show_object_viewport_camera, "hiding cameras hides the picture too"
+    assert rsp.overlay.show_outline_selected and rsp.overlay.show_wireframes is not None
+    for name, value in studio.MAIN_OVERLAY.items():
+        assert getattr(msp.overlay, name) == value, name
+    assert msp.overlay.show_floor and msp.overlay.show_cursor, "the main view keeps its grid and 3D cursor"
+    assert msp.show_gizmo_navigate and msp.show_region_ui and msp.overlay.show_overlays
+
+
+class StandInRegion:
+    """A sidebar as Blender has it before (drawn False) and after it has drawn its tabs."""
+    type = "UI"
+
+    def __init__(self, tab="Item", drawn=False, tabs=("Item", "Tool", "View", "Hair")):
+        self._tab, self.drawn, self.tabs = tab, drawn, tabs
+
+    @property
+    def active_panel_category(self):
+        return self._tab if self.drawn else "UNSUPPORTED"
+
+    @active_panel_category.setter
+    def active_panel_category(self, value):
+        if not self.drawn:
+            raise AttributeError('bpy_struct: attribute "active_panel_category" from "Region" is read-only')
+        if value not in self.tabs:
+            raise TypeError(f"enum {value!r} not found")
+        self._tab = value
+
+
+class StandInArea:
+    def __init__(self, region, open_=True):
+        self.regions = [region]
+        self.spaces = type("Spaces", (), {"active": type("Space", (), {"show_region_ui": open_})()})()
+
+
+def test_tidy_views():
+    """1.2.165: a new studio's reference view leaves out what Blender draws over the picture, its main view the
+    relationship lines; no other view changes; a studio already in the file keeps what the person made of it."""
+    fresh_file()
+    before = overlays()
+    selected = {o.name for o in bpy.context.scene.objects if o.select_get()}
+    ws, appended = studio.open_studio(bpy.context)
+    assert appended
+    main, ref = studio.split_views(studio.studio_screen(ws))
+    check_tidy(main, ref)
+    after = overlays()
+    assert {k: v for k, v in after.items() if k in before} == before, "another workspace's view changed"
+    assert {o.name for o in bpy.context.scene.objects if o.select_get()} == selected
+    again = studio.tidy_views(main, ref)
+    assert again == {"main": [], "reference": []}, again                  # nothing left to turn off
+    assert studio.tidy_views(None, None) == {"main": [], "reference": []}
+
+    # the person's own settings in the studio stay, on a reopen and after a save and reload
+    rsp, msp = ref.spaces.active, main.spaces.active
+    rsp.overlay.show_floor, rsp.show_gizmo_navigate, rsp.overlay.show_text = True, True, True
+    msp.overlay.show_relationship_lines, msp.overlay.show_cursor, msp.show_region_ui = True, False, False
+    msp.shading.color_type = "TEXTURE"
+    mine = overlays()
+    ws2, appended = studio.open_studio(bpy.context)
+    assert ws2 == ws and not appended
+    assert overlays() == mine, "a second Open Hair Studio changed the person's settings"
+    tmp = tempfile.mkdtemp()
+    try:
+        bpy.ops.wm.save_mainfile(filepath=os.path.join(tmp, "tidy.blend"))
+        bpy.ops.wm.open_mainfile(filepath=os.path.join(tmp, "tidy.blend"))
+        mine = overlays()
+        ws, appended = studio.open_studio(bpy.context)
+        assert not appended and overlays() == mine
+        main, ref = studio.split_views(studio.studio_screen(ws))
+        assert ref.spaces.active.overlay.show_floor and not main.spaces.active.show_region_ui
+        assert main.spaces.active.shading.color_type == "TEXTURE"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # with reference views loaded before it: the picture and its camera are as loaded, the view tidy
+    tmp = tempfile.mkdtemp()
+    try:
+        pictures(tmp, ("front.png",))
+        fresh_file(tmp)
+        assert load_views(tmp, ("front.png",)) == {"FINISHED"}
+        cam = bpy.data.objects["Ref Front"]
+        bg = cam.data.background_images[0]
+        picture = (bg.image, bg.alpha, bg.display_depth, bg.show_background_image, tuple(cam.matrix_world.col[3]),
+                   cam.data.lens)
+        ws, appended = studio.open_studio(bpy.context)
+        main, ref = studio.split_views(studio.studio_screen(ws))
+        assert appended and ref.spaces.active.camera == cam
+        check_tidy(main, ref)
+        bg = cam.data.background_images[0]
+        assert (bg.image, bg.alpha, bg.display_depth, bg.show_background_image, tuple(cam.matrix_world.col[3]),
+                cam.data.lens) == picture
+        assert bpy.context.scene.camera is None or bpy.context.scene.camera.name != "Ref Front"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # the sidebar's tab: refused until Blender has drawn the sidebar, then Hair; a closed sidebar is left alone
+    assert studio.sidebar_tab(main) in (True, False)                      # (background: no tabs listed, no error)
+    region = StandInRegion()
+    area = StandInArea(region)
+    assert studio.sidebar_tab(area) is False and region._tab == "Item"
+    region.drawn = True
+    assert studio.sidebar_tab(area) is True and region.active_panel_category == "Hair"
+    assert studio.sidebar_tab(area) is True
+    region = StandInRegion(drawn=True, tabs=("Item", "Tool"))             # (the Hair panels not there yet)
+    assert studio.sidebar_tab(StandInArea(region)) is False and region._tab == "Item"
+    region = StandInRegion(drawn=True)
+    assert studio.sidebar_tab(StandInArea(region, open_=False)) is True and region._tab == "Item"
+    assert studio.sidebar_tab(None) is True
+    print("studio: tidy views passed")
+
+
 try:
     main()
     test_reference_loaded_before()
+    test_tidy_views()
 finally:
     addon.unregister()

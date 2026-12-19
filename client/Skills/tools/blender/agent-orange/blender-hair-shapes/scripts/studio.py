@@ -18,6 +18,20 @@ FILE = "hair_studio.blend"
 TAG = "hs_studio"
 VERSION = 1                 # the template's layout, stored in TAG
 TOOL_ID = "hairmesh.tool"   # the Hair Shapes tool (hairmesh/blender/keymaps.TOOL_ID)
+HAIR_TAB = "Hair"           # the sidebar tab of the add-on's panels
+
+# What a new studio leaves out of its views (1.2.165), set once when it is added to the file and never again: a studio
+# already in the file keeps what the person made of it. The reference view keeps its overlays on (the camera's picture
+# is one), its shading and its picture; it loses what Blender draws over the picture: the floor grid and its axes,
+# the 3D cursor, relationship lines, object origins, lights, cameras and empties (Extras: the camera looked through
+# still shows its picture), the view's name and the navigation buttons (their camera button would leave the picture).
+# The main view loses only relationship lines; its grid and 3D cursor stay (Scalp Braid around a Point and the bun
+# buttons place things at the cursor). Never hidden: the camera object type (that hides the picture too).
+REFERENCE_OVERLAY = {"show_floor": False, "show_axis_x": False, "show_axis_y": False, "show_axis_z": False,
+                     "show_cursor": False, "show_relationship_lines": False, "show_object_origins": False,
+                     "show_extras": False, "show_text": False}
+REFERENCE_SPACE = {"show_gizmo_navigate": False}
+MAIN_OVERLAY = {"show_relationship_lines": False}
 
 
 def template():
@@ -101,13 +115,51 @@ def open_studio(context):
             sp = main.spaces.active
             sp.shading.type = "SOLID"                   # a full head of hair in Material Preview can crash Blender
             sp.show_region_ui = True
+        tidy_views(main, ref)
         if ref is not None and ref.spaces.active.camera is None:
             aim_reference(ref, context.scene)
     if context.window is not None:
-        _pending[ws.as_pointer()] = _TRIES
+        _pending[ws.as_pointer()] = {"tries": _TRIES, "tool": False, "tab": False}
         if not bpy.app.timers.is_registered(_finish):
             bpy.app.timers.register(_finish, first_interval=0.1)
     return ws, True
+
+
+def tidy_views(main, ref):
+    """A new studio's views without what clutters them (1.2.165; REFERENCE_OVERLAY, REFERENCE_SPACE, MAIN_OVERLAY).
+    Only these two areas of the studio just added are written to; None for either is passed over. Returns
+    {"main": [...], "reference": [...]}, the settings it turned off."""
+    out = {"main": [], "reference": []}
+    for key, area, overlay, space in (("main", main, MAIN_OVERLAY, {}),
+                                      ("reference", ref, REFERENCE_OVERLAY, REFERENCE_SPACE)):
+        if area is None:
+            continue
+        sp = area.spaces.active
+        for target, values in ((sp.overlay, overlay), (sp, space)):
+            for name, value in values.items():
+                if hasattr(target, name) and getattr(target, name) != value:
+                    setattr(target, name, value)
+                    out[key].append(name)
+    return out
+
+
+def sidebar_tab(area):
+    """Puts the sidebar of this 3D view on the Hair tab (1.2.165): True when that is done or nothing is to be done
+    (no sidebar, or it is closed), False while Blender has not drawn the sidebar yet. Blender lists a sidebar's tabs
+    only once it has drawn it, and only then takes Region.active_panel_category; before (and in background mode) the
+    setting is refused, so this is tried again on the next tick."""
+    if area is None or not area.spaces.active.show_region_ui:
+        return True
+    ui = next((r for r in area.regions if r.type == "UI"), None)
+    if ui is None:
+        return True
+    try:
+        if ui.active_panel_category == HAIR_TAB:
+            return True
+        ui.active_panel_category = HAIR_TAB
+    except (AttributeError, TypeError, ValueError):     # (not drawn yet: read only, or no Hair among its tabs yet)
+        return False
+    return ui.active_panel_category == HAIR_TAB
 
 
 def aim_reference(area, scene):
@@ -125,31 +177,38 @@ def aim_reference(area, scene):
 # Blender brings no tools in with an appended workspace (its tool list is the tool system's, per file), and the
 # window shows the new workspace only after the operator has returned. So the Hair Shapes tool is switched on by a
 # timer, once a window shows the studio: through wm.tool_set_by_id in its main view, as a click in the toolbar would.
-_pending = {}
+# The same timer puts the main view's sidebar on the Hair tab once Blender has drawn it (1.2.165: the template's tab
+# does not survive the append, and the sidebar opened on Item). Both happen once, for a studio just added.
+_pending = {}               # workspace pointer -> {"tries": ticks left, "tool": done, "tab": done}
 _TRIES = 30                 # ticks of 0.1 s
 
 
 def _finish():
     for key in list(_pending):
-        _pending[key] -= 1
+        job = _pending[key]
+        job["tries"] -= 1
         for win in bpy.context.window_manager.windows:
             ws = win.workspace
             if ws.as_pointer() != key:
                 continue
             main, ref = split_views(win.screen)
-            if ref is not None:                         # (the tool's header row: Blender shows it again with the tool)
-                ref.spaces.active.show_region_tool_header = False
-                _fit_camera(win, ref)
             region = next((r for r in main.regions if r.type == "WINDOW"), None) if main is not None else None
-            if region is not None:
+            if not job["tool"] and region is not None:
+                if ref is not None:                     # (the tool's header row: Blender shows it again with the tool)
+                    ref.spaces.active.show_region_tool_header = False
+                    _fit_camera(win, ref)
                 try:
                     with bpy.context.temp_override(window=win, screen=win.screen, area=main, region=region):
                         if bpy.context.mode == "OBJECT" and active_tool(ws) != TOOL_ID:
                             bpy.ops.wm.tool_set_by_id(name=TOOL_ID)
                 except (RuntimeError, TypeError) as e:  # (the Hair Shapes tool is off: the separate HairMesh add-on)
                     print(f"Hair Studio: the Hair Shapes tool could not be switched on: {e}")
-                _pending[key] = 0
-        if _pending.get(key, 0) <= 0:
+                job["tool"] = True
+            if not job["tab"]:
+                job["tab"] = sidebar_tab(main)
+        if (job["tool"] and job["tab"]) or job["tries"] <= 0:
+            if not job["tab"]:
+                print("Hair Studio: the sidebar could not be put on the Hair tab: click Hair on the sidebar's edge")
             _pending.pop(key, None)
     return 0.1 if _pending else None
 
@@ -183,8 +242,7 @@ class HS_OT_open_studio(bpy.types.Operator):
             return {"CANCELLED"}
         if appended:
             self.report({"INFO"}, f'Added the "{ws.name}" workspace to this file (a tab along the top, saved with '
-                                  "the file). If its sidebar shows another tab, click Hair on the sidebar's edge "
-                                  "once: the file keeps it")
+                                  "the file). Its sidebar opens on the Hair tab; N hides it for more room")
         return {"FINISHED"}
 
 

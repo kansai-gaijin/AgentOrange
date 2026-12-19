@@ -3100,8 +3100,8 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     can't make a workspace from Python, and splitting an editor needs a window, so `scripts/hair_studio_build.py`
     rebuilds the template in a windowed Blender (the command is at its top). It was saved with Blender 5.3.1.
   - Blender drops a workspace's tools and its sidebar tab when it is appended. So the add-on switches the Hair
-    Shapes tool on once the window shows the studio. The sidebar's tab can't be set from Python: if it opens on
-    another tab, click **Hair** on the sidebar's edge once, and the file keeps it.
+    Shapes tool on once the window shows the studio, and since 1.2.165 puts the sidebar on the **Hair** tab (see A
+    tidy new studio below; before, it opened on Item and you clicked Hair once).
   - From Python: `from <add-on package> import studio; studio.open_studio(bpy.context)` returns (workspace,
     appended); `studio.find()` is the studio in this file or None; `studio.is_studio(context)`.
   - Tested in background (`tests/studio.py`): appended once with 4 editors (2 3D views, Outliner, Properties), the
@@ -3133,6 +3133,39 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     it. Before, it opened on no camera. Only that view changes: no other view, nor the scene's camera or selection.
     No reference cameras in the scene: it stays empty. A studio already in the file keeps the view it was left on.
     Tested in `tests/studio.py` (test_reference_loaded_before), and in a windowed Blender started by a script.
+- **A tidy new studio** (1.2.165). Open Hair Studio, the first time in a file, now sets the new studio's two 3D views
+  up for the work. Nothing else changes: no other workspace or 3D view, no view's angle, place or lens, no camera
+  or its picture, and not the selection or the scene. A studio already in the file is switched to as it is, with the
+  person's own settings (a later click changes nothing in it).
+  - **The reference view** keeps its overlays on, since the camera's picture is one of them. It also keeps its
+    shading and the selected objects' outline, so the hair still lies over the picture to compare. It leaves out what
+    Blender drew over the picture: the floor grid and its axes, the 3D cursor, relationship lines, object origins,
+    Extras (lights, cameras, empties), the view's name in the corner and the navigation buttons. Their camera button
+    took the view out of the picture. `studio.REFERENCE_OVERLAY` and `studio.REFERENCE_SPACE` list them. Hiding the
+    camera object type (Viewport: Object Types) is never done: it hides the picture too. In a window, a screenshot
+    of the reference view showed the red test picture over 13.6 % of it with these off and 13.5 % with every
+    overlay on. With cameras hidden as a type it showed 0.2 %.
+  - **The main view** leaves out relationship lines only (`studio.MAIN_OVERLAY`). Its grid and its 3D cursor stay:
+    Scalp Braid around a Point and the bun buttons place things at the cursor.
+  - **The sidebar opens on the Hair tab.** Blender lists a sidebar's tabs only once it has drawn it, and only then
+    takes `Region.active_panel_category`. Before that, and in background mode, the setting is read-only. So the
+    studio's timer sets it once the window has drawn the sidebar, tries again for up to 3 s, and says in the console
+    if it could not. A closed sidebar is left closed. The sidebar still takes its width of the main view on a small
+    screen: N hides it, and the add-on has no supported way to make it narrower.
+  - From Python: `studio.tidy_views(main, ref)` (returns what it turned off), `studio.sidebar_tab(area)` (True once
+    on Hair or nothing to do, False until Blender has drawn the sidebar).
+  - Tested in background (`tests/studio.py`, test_tidy_views): each setting on a new studio, with and without
+    reference views loaded before it; every other screen's 3D views, the selection, the reference camera and its
+    picture (image, opacity, depth, place, lens) unchanged; the person's changes in the studio (grid back on in
+    the reference view, cursor off and sidebar closed in the main view, Texture colour) kept by a second Open Hair
+    Studio and by a save and reload; `sidebar_tab` on a stand-in sidebar before and after it is drawn, without a
+    Hair tab, and closed. In a windowed Blender on the factory scene (`tests/studio_window.py`, its own window, no
+    input): the sidebar comes to Hair and the tool on, the picture shows, Layout's view, the selection and the
+    scene's camera are as they were, and a second click from Layout changes nothing. **Not tried by hand.** To
+    check it: in a new file, Load Reference Views, then Open Hair Studio. The reference view should show the
+    picture with no grid, cursor or corner text over it, and the sidebar should be on Hair.
+  - Not changed: the banner the Hair Shapes tool draws at the top of every 3D view about built meshes. It still
+    shows in the reference view.
 - **Check panel (1.2.140):** buttons on checks the Python API already has, in the Hair tab after Sections and Hair.
   Their results open in a pop-up under the mouse; the first line also shows in the status bar.
   - **Hair Inside Head?** is `hs.report(hair, surface=Head, shapes=the project's collection, cap=Hair cap)`:
