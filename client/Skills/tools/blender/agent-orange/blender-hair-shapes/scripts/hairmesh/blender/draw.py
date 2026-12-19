@@ -1688,11 +1688,77 @@ BANNER_COLORS = {'preview': (1.0, 0.55, 0.18, 1.0), 'baked': (0.92, 0.86, 0.76, 
 BANNER_BACK = (0.08, 0.08, 0.08, 0.85)                              # (dark enough to read the orange text over the orange preview)
 
 
+INFO_LINE = 18                                                      # px at UI scale 1: a line of Blender's text at the top left of the view (its name, collection | object)
+INFO_SAMPLE = 'User Orthographic'                                   # about the widest view name Blender writes there
+NAV_GIZMO = 96                                                      # px at UI scale 1: the navigation gizmo's column at the top right
+
+
+def reference_pane(views):
+    """1.2.167 (pure): Hair Studio's reference view among the 3D views of its screen, as studio.split_views finds it —
+    the one looking through a camera of its own, else the smaller of two or more — without importing studio.py (the
+    Hair Shapes package works on its own). `views`: (area, use_local_camera, width x height)."""
+    ref = next((a for a, local, _s in views if local), None)
+    if ref is None and len(views) > 1:
+        ref = min(views, key=lambda v: v[2])[0]
+    return ref
+
+
+def in_reference_pane(ctx):
+    """1.2.167: the viewport being drawn is Hair Studio's reference (photo) view: the banner is not drawn there (it
+    was the main view's again, clipped over the picture). Every other view, in every other workspace, keeps it."""
+    from . import prefs                                              # (as sel_colors: lazily)
+    ws = getattr(ctx, 'workspace', None)
+    area = getattr(ctx, 'area', None)
+    screen = getattr(ctx, 'screen', None)
+    if ws is None or area is None or screen is None or not ws.get(prefs.STUDIO_TAG):
+        return False
+    views = [(a, bool(getattr(a.spaces.active, 'use_local_camera', False)), a.width * a.height) for a in screen.areas if a.type == 'VIEW_3D']
+    ref = reference_pane(views)
+    return ref is not None and ref == area
+
+
+def banner_place(region_w, w, pad, left, right):
+    """1.2.167 (pure): (x, below) of a banner `w` wide in a region `region_w` wide: centred, else moved right past
+    Blender's text at the top left (which ends at `left`) while it ends before the navigation gizmo (`right` from the
+    right edge); else centred again and `below` True: the banner goes under that text instead of over it."""
+    x = max(pad, (region_w - w) / 2)
+    if x - pad >= left:
+        return x, False
+    x2 = left + pad
+    if x2 + w + pad <= region_w - right:
+        return x2, False
+    return x, True
+
+
+def _info_extent(ctx, ui):
+    """(right edge in region pixels, lines) of Blender's own text at the top left of the view, measured on the names it
+    writes (a few blf.dimensions, nothing of the scene walked); (0, 0) when the overlays or the text are off"""
+    sp = getattr(ctx, 'space_data', None)
+    ov = getattr(sp, 'overlay', None)
+    if ov is None or not ov.show_overlays or not getattr(ov, 'show_text', True):
+        return 0, 0
+    import blf
+    vl = ctx.view_layer
+    ob = vl.objects.active if vl is not None else None
+    col = vl.active_layer_collection.name if vl is not None and vl.active_layer_collection is not None else ''
+    second = f'({ctx.scene.frame_current}) {col}' + (f' | {ob.name}' if ob is not None else '')
+    blf.size(0, 11 * ui)
+    w = max(blf.dimensions(0, INFO_SAMPLE)[0], blf.dimensions(0, second)[0])
+    lines = 2
+    if getattr(ov, 'show_stats', False):
+        w = max(w, blf.dimensions(0, 'Vertices  99,999,999')[0])
+        lines += 8
+    region = ctx.region
+    tools = [r for r in getattr(ctx.area, 'regions', ()) if r.type == 'TOOLS' and r.width > 1 and r.x <= region.x + 1]
+    return max([0] + [r.x + r.width - region.x for r in tools]) + 10 * ui + w * 1.1, lines
+
+
 def _draw_banner(ctx):
     """3.7: the line at the top of the viewport about the converted meshes (meshes.banner): a pending preview in
-    orange, the Baked or Live view — so a Convert never looks as if nothing happened"""
+    orange, the Baked or Live view — so a Convert never looks as if nothing happened. 1.2.167: not in Hair Studio's
+    reference view, and clear of Blender's own text at the top left."""
     root = session.find_root(ctx)
-    if root is None:
+    if root is None or in_reference_pane(ctx):
         return
     try:
         from ..core.isolate import isoText
@@ -1713,16 +1779,27 @@ def _draw_banner(ctx):
     text, kind = b
     ui = pick.ui_scale(ctx)
     region = ctx.region
+    try:
+        left, lines = _info_extent(ctx, ui)
+    except Exception:
+        errorlog.record('draw: the banner (the view text)')
+        left, lines = 0, 0
+    sp = getattr(ctx, 'space_data', None)
+    right = NAV_GIZMO * ui if getattr(sp, 'show_gizmo', False) and getattr(sp, 'show_gizmo_navigate', False) else 0
+    side = [r for r in getattr(ctx.area, 'regions', ()) if r.type == 'UI' and r.width > 1 and r.x + r.width >= region.x + region.width - 1]
+    right += max([0] + [region.x + region.width - r.x for r in side])
     blf.size(0, 13 * ui)
     w, h = blf.dimensions(0, text)
     pad = 8 * ui
-    x = max(pad, (region.width - w) / 2)
+    x, below = banner_place(region.width, w, pad, left, right)
     # under the header and the tool header when they overlap the viewport (Region Overlap: the WINDOW region runs
     # under them), else just under the top edge
     top = region.y + region.height
     over = [r for r in getattr(ctx.area, 'regions', ()) if r.type in ('HEADER', 'TOOL_HEADER') and r.height > 1 and r.y < top and r.y + r.height > top - 214]
     cover = max([top - r.y for r in over], default=0)
     y = region.height - cover - 18 * ui - h
+    if below:
+        y -= lines * INFO_LINE * ui
     sh = gpu.shader.from_builtin('UNIFORM_COLOR')
     gpu.state.blend_set('ALPHA')
     sh.bind()

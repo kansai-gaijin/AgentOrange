@@ -2247,6 +2247,13 @@ only adds the root of each converted lock and the strands.
   include Clump size, Clumping, Clump shape and Tip spread, Frizz, Noise and Add strays; without them
   the hair reads as clean CG plastic. Trim, Thin tips, Thin bias, Clump lengths and Tip fade set how the
   ends look (see Ends below); without them every lock ends on one line.
+  - **The banner over the view** (1.2.167): after Build Meshes the tool writes one line at the top of the 3D view.
+    A pending preview always reads CONVERSION PREVIEW (orange) with Confirm or Cancel, hidden groups or not. A
+    confirmed Baked or Live view counts only what is on screen: with a group's eye closed (or its collection hidden)
+    Baked reads "1 of 2 converted meshes shown", and with every converted group hidden there is no line at all,
+    since nothing of them shows. Hair Studio's reference view never draws it (its main view and other workspaces
+    do), and the line moves right of Blender's view name at the top left, or under it when there is no room.
+    Tested in `tests/banner.py` (a project made in memory and the studio's screen, no drawing). **Not tried by hand.**
   - **Look** fills all of them at once with what a hime wig took on a life-size head: **Combed** for
     hair combed smooth to where it's gathered (a back, sides into a bun, the layers under the hair),
     **Fringe** for a blunt-cut fringe, **Hanging Lock** for a lock that hangs free, **Curled Lock** for

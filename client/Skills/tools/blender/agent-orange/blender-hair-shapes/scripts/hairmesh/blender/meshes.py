@@ -506,7 +506,9 @@ def reuser(root, P):
 
 def banner(P):
     """the line the tool draws at the top of the viewport about the meshes (pure): (text, kind) or None —
-    kind 'preview' (orange), 'baked', 'live'"""
+    kind 'preview' (orange), 'baked', 'live'. A pending preview always says so. A confirmed view counts what is on
+    screen (1.2.167): the meshes whose group's eye (or the isolation, or Blender's collection) hides them are not
+    "shown", and with nothing of the conversion on screen (every converted group hidden) there is nothing to say: None."""
     if P is None:
         return None
     if P.conv:
@@ -517,9 +519,21 @@ def banner(P):
         return None
     view = CONV.viewOf(P)
     n = len(ms)
+    on = sum(1 for m in ms if m.visible and edit.isVisible(P, m))   # the meshes on screen, not just with their own eye open
     what = f'{n} converted mesh{"" if n == 1 else "es"}'
     if view == 'baked':
-        return (f'BAKED · {what} shown, walls and curves hidden · Live: D > Build Meshes', 'baked')
+        if not on:
+            return None                                             # the meshes and what they converted all hidden: nothing on screen
+        shown = what if on == n else f'{on} of {what}'
+        return (f'BAKED · {shown} shown, walls and curves hidden · Live: D > Build Meshes', 'baked')
+    if not on and not _sources_on_screen(P, ms):
+        return None
     if view == 'live':
         return (f'LIVE · {what} hidden · Baked: D > Build Meshes', 'live')
-    return (f'{what}, some shown · Live / Baked: D > Build Meshes', 'live')
+    return (f'{what}, {on or "none"} shown · Live / Baked: D > Build Meshes', 'live')
+
+
+def _sources_on_screen(P, ms):
+    """whether any wall, curve, guide or crown the meshes converted is on screen (pure)"""
+    owners = {m.parent for m in ms}
+    return any(edit.isVisible(P, h) for m in ms for h in CONV.meshSources(P, m, owners))
