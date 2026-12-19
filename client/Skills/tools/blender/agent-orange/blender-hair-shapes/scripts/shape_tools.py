@@ -595,7 +595,8 @@ def tie_lines(lines, tie, report=None):
     return get("blender.ops_curves").tie_lines(lines, tie, report)
 
 
-def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None, gap=0., closed=False, rows=None):
+def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None, gap=0., closed=False, rows=None,
+                keep_points=False):
     """Root hair that hangs from a tie on the scalp: each root-first line gets a root on the cap (or the project's
     head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a reference
     starts where it comes out of the elastic, in mid-air, and hair grows only from the cap. The lines keep their
@@ -649,6 +650,18 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None, ga
     of another root of their lock, none now. A line that begins within 3.5 radii of the opening gets one even
     curve from the hole into its own way, clear of the band and the head (1.2.164); its join is read for
     report["kinks"] however near the tie.
+    What is taken out of a line is reported (1.2.168): report["opening"] lists the lines with traced points inside
+    the opening's radius (left out, the way goes through there) and report["dropped"] [(line, points left out),
+    ...] for every line that lost a point to the opening or a hook.
+    keep_points=True (1.2.168, off by default) keeps every traced point: each curve ends in its whole line, exactly
+    as given, its points inside the opening and a hook included. The places in the opening and the roots are the
+    default's; only the way from the opening to each line's first point changes. report["hooks"] is then [],
+    report["hooks_kept"] lists the lines whose first points are a hook the default would have left out,
+    report["opening"] the lines whose points inside the opening stay, report["dropped"] is [], and
+    report["band"] lists the lines with a traced point in the band of a mesh tie. A join into a kept hook or into a
+    point beside the band can be sharp: report["kinks"] lists it when it turns more than 60 degrees. Use it for a
+    trace made with keep_all=True that is to stay whole (dedupe it first: a doubled point is no step), and read
+    those lists before growing.
     `tie`: the elastic, its hole along its local Z (hair_shapes.tie() makes one; an Empty's display size is its
     opening). Give the lines in order across for walls, as for curve(). Returns the new lines."""
     if not 0. < fill <= 1.:
@@ -671,8 +684,14 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None, ga
         rows = [list(row) for row in rows]
         if sorted(i for row in rows for i in row) != list(range(len(lines))):
             raise ValueError("Rows must hold every line once")
+    if keep_points:                                                 # (no point is dropped here, a doubled one included)
+        for n, l in enumerate(lines):
+            if any((Vector(q) - Vector(p)).length <= oc.DUP for p, q in zip(l, l[1:])):
+                raise ValueError(f"Line {n} has two points within {oc.DUP * 1000:g} mm of each other: with keep_points "
+                                 "every point is kept, and a step of no length makes no curve. Drop the doubled points "
+                                 "first")
     return oc.through_tie(lines, tie, cap, fill, head=head, clearance=clearance, report=report, gap=gap, closed=closed,
-                          rows=rows)
+                          rows=rows, keep_points=bool(keep_points))
 
 
 def spread_roots(lines, gap, closed=False):
@@ -691,7 +710,7 @@ def spread_roots(lines, gap, closed=False):
 
 def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root_end="AUTO", tips_at=None,
                fit_from=None, outside=None, bridge=2.5, placement=None, loop_step=None, tie=None, cap=None,
-               stubs=0., root_gap=None, **kw):
+               stubs=0., root_gap=None, fill=0.7, keep_points=False, **kw):
     """One call from a region of a reference mesh to a Hair Shapes group: flow_lines() over the region, each line
     with its root first (Curves to Hair Shapes' rule: the higher end, or the end on the head where the other hangs
     free; root_end HIGHER, LOWER or TIPS_AT with tips_at=<mesh>), in order across, then walls: "OPEN" a sheet,
@@ -817,6 +836,19 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     begins below the hairline bridged up to the cap along the skin. The report then has place_sheet()'s Root On Cap
     keys too (bridged, bridge_max, root_from_max; moved_max is the furthest push off the skin), and roots that
     spread_placed() moves along the cap leave their lines off the skin as well.
+    With tie= (1.2.168): fill is through_tie()'s, the share of the opening the lock's cross-section fills (0.7).
+    keep_points=True keeps every traced point and every traced line: with keep_all=True the curves are the trace
+    as it was traced. The lines' doubled points (within 0.1 mm of the point before: no step) still go, and the
+    report's doubled says how many points went for that, with or without keep_points. Otherwise nothing is taken
+    out after the trace: a piece shorter than min_length that a cut at the tie leaves stays (tie_short lists those
+    curves; without keep_points they go, and tie_dropped counts them), and through_tie() keeps the points inside
+    the opening and a hook (through_tie(keep_points=True)). tie_hooks is then [] and tie_hooks_kept lists the
+    curves whose first points are a hook the default would have left out, tie_opening the curves with traced
+    points inside the opening (kept, or without keep_points left out), tie_points_dropped how many traced points
+    the routing left out (0 with keep_points), tie_band the curves with a traced point
+    in the band of a mesh tie, and tie_kinks, as always, the joins that turn more than 60 degrees. stubs and
+    ends_short measure the curves as they will be made, kept points included. Lines a stubs share leaves out
+    still go: that is asked for (keep_points with stubs=0 leaves out no line). Read those lists before growing.
     Convert afterwards, as for any group. With several projects use() one first."""
     if placement and placement.get("root_on_cap"):
         if tie is not None:
@@ -827,6 +859,11 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         raise ValueError("Stubs must be between 0 and 1")
     if root_gap is not None and root_gap < 0.:
         raise ValueError("Root gap must be 0 or more")
+    if not 0. < fill <= 1.:
+        raise ValueError("Fill must be over 0 and at most 1")
+    keep_points = bool(keep_points)
+    if keep_points and tie is None:
+        raise ValueError("keep_points keeps the points a tie's routing would leave out: pass tie= with it")
     _pkg, get = _mods()
     oc = get("blender.ops_curves")
     root, P = _current()
@@ -840,30 +877,36 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     if fit_from is not None:
         fit = oc.HeadFit(fit_from, head)
         lines = [fit(l) for l in lines]
+    short = [False] * len(lines)                                    # (1.2.168: kept pieces under min_length, keep_points)
     if guided:
         order = list(range(len(lines)))
     else:
-        lines = [l for l in (oc.dedupe(l) for l in lines) if len(l) >= 2]
+        deduped = [oc.dedupe(l) for l in lines]
+        info["doubled"] = sum(len(a) - len(b) for a, b in zip(lines, deduped))     # (points within 0.1 mm: no step)
+        lines = [l for l in deduped if len(l) >= 2]
         if tie is not None:
             least = kw.get("min_length", 0.01)
             ways = {}
             lines = oc.tie_lines(lines, tie, ways)
-            keep = [i for i, l in enumerate(lines)
-                    if len(l) >= 2 and sum((q - p).length for p, q in zip(l, l[1:])) >= least]
+            own = [sum((q - p).length for p, q in zip(l, l[1:])) for l in lines]
+            keep = [i for i, l in enumerate(lines) if len(l) >= 2 and (keep_points or own[i] >= least)]
             if not keep:
                 raise ValueError(f"No flow line reaches min_length from {tie.name}")
+            info["tie_dropped"] = len(lines) - len(keep)
+            short = [own[i] < least for i in keep]
             lines = [lines[i] for i in keep]
             info["tie_turned"] = len(set(ways["turned"]) & set(keep))
             info["tie_unsure"] = len(set(ways["unsure"]) & set(keep))
         else:
             lines = oc.roots_first(lines, head, root_end, tips_at)
+            short = [False] * len(lines)
         lacks = [0.] * len(lines)                                   # how far each line's lock runs on past its end
         lengths = None
         if tie is not None and len(lines) > 2:                      # judged and measured by the curves they will be
             skull = oc.hair_head(bpy.context, root)
             if (cap or skull) is None:
                 raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
-            lengths = oc.tie_lengths(lines, tie, cap or skull, skull)
+            lengths = oc.tie_lengths(lines, tie, cap or skull, skull, fill=fill, keep_points=keep_points)
         if stubs > 0 and len(lines) > 2:
             free = None
             info["stubs_cut"] = 0
@@ -875,6 +918,7 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
                     free = oc.begins_in_air(lines, grows)
             verdict = oc.judge_ends(lines, stubs, lengths, free)
             lacks = [s for s, v in zip(oc.ends_short(lines, lengths), verdict) if not v]
+            short = [s for s, v in zip(short, verdict) if not v]
             lines = [l for l, v in zip(lines, verdict) if not v]
             info["stubs_short"], info["stubs_off"] = verdict.count('short'), verdict.count('off')
             info["stubs_late"] = verdict.count('late')
@@ -932,8 +976,17 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         if surface is None:
             raise ValueError("Set the project's head, or pass cap=, before rooting hair through a tie")
         ways = {}
-        lines = [oc.dedupe(l) for l in oc.through_tie(lines, tie, surface, head=skull, report=ways, gap=root_gap,
-                                                       rows=sheets, closed=walls == "CLOSED", gap_on_lock=gap_default)]
+        if keep_points and guided:                                  # (guides are not deduped above)
+            deduped = [oc.dedupe(l) for l in lines]
+            info["doubled"] = sum(len(a) - len(b) for a, b in zip(lines, deduped))
+            lines = deduped
+        traced = [len(l) for l in lines]
+        routed = oc.through_tie(lines, tie, surface, fill, head=skull, report=ways, gap=root_gap, rows=sheets,
+                                closed=walls == "CLOSED", gap_on_lock=gap_default, keep_points=keep_points)
+        if keep_points:                                             # (the way merged, every traced point as it is)
+            lines = [oc.dedupe_ahead(l, n) for l, n in zip(routed, traced)]
+        else:
+            lines = [oc.dedupe(l) for l in routed]
         made = [i for run in sheets for i in run]                   # the curves in the order they are made
         info["tie_roots_moved"] = len(ways["apart"])
         info["tie_relayed"] = len(ways["relayed"])
@@ -944,6 +997,11 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         info["tie_kinks"] = [n for n, i in enumerate(made) if i in ways["kinks"]]
         info["tie_straight"] = [n for n, i in enumerate(made) if i in ways["straight"]]
         info["tie_hooks"] = [n for n, i in enumerate(made) if i in ways["hooks"]]
+        info["tie_hooks_kept"] = [n for n, i in enumerate(made) if i in ways["hooks_kept"]]
+        info["tie_opening"] = [n for n, i in enumerate(made) if i in ways["opening"]]
+        info["tie_band"] = [n for n, i in enumerate(made) if i in ways["band"]]
+        info["tie_short"] = [n for n, i in enumerate(made) if short[i]] if len(short) == len(lines) else []
+        info["tie_points_dropped"] = sum(k for _i, k in ways["dropped"])
     make_walls = globals()["walls"]                                 # `walls` here is the argument
     ids, nwalls = [], 0
     with batch():

@@ -1383,6 +1383,153 @@ def test_near_plume(head, tie):
                 assert math.hypot((p - c - a * h).length - .012, h) > .003
 
 
+def anchors_of(curve_id):
+    """a Hair Shapes curve's anchors in world space"""
+    root, project = shapes._current()
+    coords = shapes._mods()[1]('blender.coords')
+    return [root.matrix_world @ Vector(coords.to_blender(x.pos)) for x in project.items[curve_id].anchors]
+
+
+def test_keep_points(head, tie):
+    """keep_points (1.2.168): through_tie() and flow_group() keep every traced point when asked. By default a hook
+    (1.2.124) and the points inside the opening are left out, and the report now says which lines lost how many."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    c, a, r, _foot = oc.tie_frame(tie, head)
+    reach = oc.TIE_RUN * r
+    top = TIE_CENTRE + Vector((.04, 0., 0.))
+    down = Vector((0., 0., -1.))
+
+    def fall(i, n, start, end, lock=.012):
+        t = math.tau * i / n
+        first = top + Vector((math.cos(t), math.sin(t), 0.)) * lock + down * start
+        return [first + down * (.01 * k) for k in range(int(round((end - start) / .01)) + 1)]
+
+    def aside(degrees, size):
+        return Vector((0., math.sin(math.radians(degrees)), math.cos(math.radians(degrees)))) * size
+
+    def opening(curve):
+        return next(k for k, p in enumerate(curve) if abs((p - c).dot(a)) < 1e-6)
+
+    def whole(new, line):
+        """the curve ends in the line exactly, and no two of its points are one"""
+        return new[-len(line):] == line and min((q - p).length for p, q in zip(new, new[1:])) > oc.DUP
+
+    # 1. Hooks: a first step 55 degrees across the lock (one point) and two short steps across (two points), on
+    # lines that begin far down the lock. The default leaves them out; keep_points keeps every point.
+    one = [fall(0, 7, .10, .30)[0] + aside(55, .0094)] + fall(0, 7, .10, .30)
+    two = fall(3, 7, .15, .30)
+    two = [two[0] + aside(60, .004) + aside(70, .004), two[0] + aside(60, .004)] + two
+    assert oc._hook(one, reach) == 1 and oc._hook(two, reach) == 2
+    lines = [one, fall(1, 7, .13, .30), fall(2, 7, .13, .30), two] + [fall(i, 7, s, .30) for i, s in
+                                                                      zip((4, 5, 6), (.15, .20, .20))]
+    before, after = {}, {}
+    old = oc.through_tie(lines, tie, head, head=head, report=before)
+    new = oc.through_tie(lines, tie, head, head=head, report=after, keep_points=True)
+    assert before["hooks"] == [0, 3] and before["hooks_kept"] == [] and before["dropped"] == [(0, 1), (3, 2)]
+    assert before["opening"] == [] and before["band"] == []
+    assert old[0][-(len(one) - 1):] == one[1:] and one[0] not in old[0]          # (as 1.2.164 made it)
+    assert after["hooks"] == [] and after["hooks_kept"] == [0, 3] and after["dropped"] == [], after
+    assert after["opening"] == [] and after["band"] == [] and after["straight"] == []
+    assert set(after["kinks"]) <= {0, 3}, after["kinks"]                         # (only a kept hook's join can be)
+    for o, n, l in zip(old, new, lines):
+        assert whole(n, l) and on_head(head, n[0])
+        assert (o[0] - n[0]).length < 1e-9 and (o[opening(o)] - n[opening(n)]).length < 1e-9      # the same root and place
+    # flow_group measures the curves it will make (tie_lengths, for stubs and ends_short): these.
+    def length(l):
+        return sum((q - p).length for p, q in zip(l, l[1:]))
+    for got, made in ((oc.tie_lengths(lines, tie, head, head), old),
+                      (oc.tie_lengths(lines, tie, head, head, keep_points=True), new)):
+        assert all(abs(g - length(m)) < 1e-6 for g, m in zip(got, made))
+
+    # 2. Near the band: a plume whose traces begin inside the opening, one of them with a hook of two points, and a
+    # line that begins on the cord. The default leaves out every point inside the opening's radius (`opening`,
+    # `dropped`); keep_points goes to the first of them, and names the line on the band (both ways: no point of it
+    # lies inside the opening, so the default keeps it too).
+    lines = plume(out=.003, radius=.004, way=(1., 0., .3))                    # (out along the hole, clear of the cord)
+    assert all((l[0] - c).length < r for l in lines)
+    lines[2] = [lines[2][0] + a * .002 + aside(80, .003), lines[2][0] + aside(80, .002)] + lines[2]
+    cord = c + Vector((0., 0., .012)) + a * .001                                # on the circle the cord runs round
+    lines.append([cord, cord + Vector((.005, 0., .003))] + [cord + Vector((.009 + .008 * k, 0., .005 + .004 * k))
+                                                             for k in range(10)])
+    before, after = {}, {}
+    old = oc.through_tie(lines, tie, head, head=head, report=before)
+    new = oc.through_tie(lines, tie, head, head=head, report=after, keep_points=True)
+    near = [i for i, l in enumerate(lines) if (l[0] - c).length < r]               # (the hooked line begins outside)
+    assert near == [0, 1, 3, 4, 5, 6, 7], near
+    assert before["opening"] == near and after["opening"] == near, (before["opening"], after["opening"])
+    assert set(near) <= {i for i, _k in before["dropped"]} and all(k >= 1 for _i, k in before["dropped"]), before["dropped"]
+    assert before["band"] == after["band"] == [8], (before["band"], after["band"])
+    assert after["dropped"] == [] and after["hooks"] == []
+    for i, (o, n, l) in enumerate(zip(old, new, lines)):
+        assert whole(n, l) and on_head(head, n[0]), i
+        assert (o[0] - n[0]).length < 1e-9                                       # the same root
+        if i in near:
+            assert not whole(o, l) and o[-1] == l[-1]                           # (the default: only the part outside)
+    print("keep_points near the band: kinks", before["kinks"], "->", after["kinks"])
+    # A doubled point is no step: through_tie from code refuses it with keep_points, naming the line.
+    try:
+        shapes.through_tie([fall(0, 4, .03, .2), fall(1, 4, .03, .1) + [fall(1, 4, .03, .1)[-1]]], tie, cap=head,
+                           keep_points=True)
+    except ValueError as e:
+        assert "Line 1" in str(e)
+    else:
+        raise AssertionError("keep_points took a doubled point")
+
+    # 3. flow_group: eight lines that hang down beside the tie, four that begin inside its opening and bend out of
+    # it, and one that passes the opening (cut at the tie into a piece of 12 mm and the rest).
+    def bending(t):
+        first = c + a * .003 + Vector((0., math.cos(t), math.sin(t))) * .004
+        line, way = [first], 0.
+        for _k in range(12):
+            way += math.radians(7.5)
+            line.append(line[-1] + (a * math.cos(way) + down * math.sin(way)) * .004)
+        return line + [line[-1] + down * (.006 * k) for k in range(1, 16)]
+    traced = hanging([.2] * 8) + [bending(math.tau * k / 4 + .4) for k in range(4)]
+    traced.append([c + a * .005 + Vector((0., 0., .012 - .003 * k)) for k in range(50)])
+    ref = strips("Keep", traced)
+    shapes.project(head, "Keep test", attach_head=False)
+    kw = dict(walls="CLOSED", segs=2, tie=tie, hair_only=False, texture=False, spacing=.004, min_length=.03,
+              keep_all=True)
+    plain = shapes.flow_group(ref, "Keep default", **kw)
+    kept = shapes.flow_group(ref, "Keep all", keep_points=True, **kw)
+    print("keep_points flow_group:", {k: (plain.get(k), kept.get(k)) for k in (
+        "tie_opening", "tie_points_dropped", "tie_dropped", "tie_short", "tie_hooks", "tie_hooks_kept", "tie_band",
+        "tie_kinks", "doubled")}, len(plain["curves"]), len(kept["curves"]))
+    assert plain["tie_points_dropped"] > 0 and plain["tie_opening"] and plain["tie_dropped"] == 1
+    assert plain["tie_short"] == [] and plain["tie_hooks_kept"] == []
+    assert kept["tie_points_dropped"] == 0 and kept["tie_dropped"] == 0 and kept["tie_hooks"] == []
+    assert len(kept["curves"]) == len(plain["curves"]) + 1 and len(kept["tie_short"]) == 1
+    assert len(kept["tie_opening"]) == len(plain["tie_opening"]) + 1
+    # Every curve of the kept group ends in its traced line, point for point: the trace (deduped, turned at the
+    # tie) as flow_lines gives it with the same settings.
+    lines, _info = shapes.flow_lines(ref, **{k: v for k, v in kw.items() if k not in ("walls", "segs", "tie")})
+    lines = oc.tie_lines([l for l in (oc.dedupe(l) for l in lines) if len(l) >= 2], tie)
+    assert len(lines) == len(kept["curves"])
+    for cid in kept["curves"]:
+        got = anchors_of(cid)
+        line = min(lines, key=lambda l: (l[-1] - got[-1]).length + (l[0] - got[-len(l)]).length if len(l) <= len(got)
+                   else math.inf)
+        assert all((p - q).length < 1e-6 for p, q in zip(got[-len(line):], line)), cid
+        assert min((q - p).length for p, q in zip(got, got[1:])) > oc.DUP and on_head(head, got[0])
+    # fill is through_tie()'s: the places in the opening come within that share of it.
+    def spread(info):
+        return max((p - c).length for cid in info["curves"] for p in anchors_of(cid) if abs((p - c).dot(a)) < 1e-6)
+    narrow = shapes.flow_group(ref, "Keep narrow", keep_points=True, fill=.35, **kw)
+    assert spread(narrow) <= .35 * r + 1e-5 and spread(kept) > spread(narrow) + .001, (spread(narrow), spread(kept))
+    for bad in (dict(fill=0.), dict(fill=1.2), dict(keep_points=True, tie=None)):
+        try:
+            shapes.flow_group(ref, "Bad", **{**kw, **bad})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Accepted {bad}")
+    for info in (plain, kept, narrow):
+        meshes = [m for m in shapes.convert([info["group"]]) if m.get("hairmesh_group") == shapes._current()[1].items[info["group"]].name]
+        assert meshes and all(len(m.data.polygons) for m in meshes)
+        shapes.delete(info["group"])
+    bpy.data.objects.remove(ref)
+
+
 if __name__ == "__main__":
     head_object, tie_object = scene()
     test_frame(head_object, tie_object)
@@ -1405,4 +1552,5 @@ if __name__ == "__main__":
     test_crowded_roots(head_object, tie_object)
     test_relayed_tail(head_object, tie_object)
     test_near_plume(head_object, tie_object)
+    test_keep_points(head_object, tie_object)
     print("Tie checks passed")

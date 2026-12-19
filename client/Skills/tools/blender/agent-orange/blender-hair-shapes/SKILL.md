@@ -616,7 +616,8 @@ ornaments):
         first point (for an S: further than two radii past it).
       - `info["tie_hooks"]` (1.2.124) lists the curves, as indices into `info["curves"]`, whose
         traced line lost its first point or two as a hook. Such a curve ends in the rest of the
-        line. See the same note.
+        line. See the same note. To keep those points, and the points inside the opening, pass
+        `keep_points=True` (1.2.168, see "Keep every traced point through a tie").
       - `info["tie_straight"]` (1.2.120) lists the curves whose line begins part-way down the
         lock beside another and still went from the tie straight to its beginning, because the
         way down the lock would have had a kink. See "A way is kept off the head only where the
@@ -1270,6 +1271,66 @@ ornaments):
         - Missing root edges reported on a long lock were not reproduced. Every conversion above had
           all its root edges.
         - Not run: the scene, the rest stage, growing the hair, any picture.
+    - **Keep every traced point through a tie** (1.2.168, from code only; off by default).
+      - **What the default leaves out.** Routing through a tie takes traced points out of a curve in
+        three places, without asking:
+        - the points that lie inside the opening's radius (the way goes through there);
+        - a hook, the first one or two points of a line that begins further than five radii from the
+          tie (1.2.124);
+        - in `flow_group`, a piece shorter than `min_length` that the cut at the tie leaves.
+        With Keep All on a tail cut into locks, that was one or two first points on about one line in
+        seven. The default is unchanged. What it leaves out is now reported.
+      - **`keep_points=True`.** `S.through_tie(lines, tie, cap, ..., keep_points=True)` and
+        `S.flow_group(mesh, name, tie=tie, keep_all=True, keep_points=True, ...)` keep every traced
+        point and every traced line. Each curve ends in its whole line, point for point, its points
+        inside the opening and a hook included. The places in the opening and the roots are the
+        default's. Only the way from the opening to each line's first point changes. `flow_group`
+        keeps a short piece left by the cut, and lists it in `tie_short` instead of leaving it out.
+        `stubs` and `ends_short` measure the curves as they will be made. A `stubs` share still leaves
+        out the lines it finds: that is asked for, so use `stubs=0` to keep every line.
+      - **Doubled points.** A step of no length makes no curve. `flow_group` still merges points
+        within 0.1 mm of the point before (`oc.DUP`), with or without `keep_points`, and counts them in
+        `doubled`. `S.through_tie(keep_points=True)` refuses such a line with a ValueError naming it:
+        dedupe the lines first. A curve's way from the tie is merged into its line's first point, and
+        never the other way round, so the line stays exactly as given.
+      - **`fill`** (`flow_group(tie=, fill=0.7)`) is now passed on to `through_tie`. It is the share of
+        the opening the lock's cross-section fills, over 0 and at most 1 (otherwise ValueError).
+        `tie_lengths` takes `fill` and `keep_points` too, so `stubs` measures the curves `flow_group`
+        will make.
+      - **What it reports.** `S.through_tie(report=)` keys:
+        - `opening`: the lines with traced points inside the opening's radius.
+        - `dropped`: `[(line, points left out), ...]`, empty with `keep_points`.
+        - `hooks`: the lines that lost a hook, empty with `keep_points`.
+        - `hooks_kept`: with `keep_points`, the lines whose hook stays.
+        - `band`: the lines with a traced point in a mesh tie's band, with a quarter of the cord's
+          radius round it.
+        - `kinks`: as before, every join that turns more than 60 degrees.
+        `flow_group` gives the same as curve indices: `tie_opening`, `tie_hooks`, `tie_hooks_kept`,
+        `tie_band`, `tie_short` and `tie_kinks`. It also gives these counts: `tie_points_dropped`
+        (traced points the routing left out, 0 with `keep_points`), `tie_dropped` (short pieces left
+        out after the cut) and `doubled`.
+      - **What it does not do.** A kept hook, or a point that lies beside or on the band, is kept as
+        traced and is not smoothed. Its join can be sharp. `tie_kinks` lists it when it turns more
+        than 60 degrees, and `tie_band` lists a trace on the band. Look at those curves before growing
+        them. Keep the default where they would grow as spikes. Curves to Hair Shapes > Hangs From Tie
+        has no option for it yet.
+      - **Tested on made-up lines** (`tests/tie.py`, `test_keep_points`).
+        - Lines with a hook of one point and of two: the default leaves out 1 and 2 points, and
+          `dropped` and `hooks` say so. With `keep_points` every curve ends in its whole line with no
+          doubled point, the roots and places are the default's, `hooks_kept` names both lines, and
+          `tie_lengths` gives the curves' own lengths both ways.
+        - A plume whose traces begin inside the opening, one of them with a two-point hook, and a line
+          that begins on a mesh tie's cord. The default lists and leaves out the points inside the
+          opening. With `keep_points` every curve is whole, and `band` names the line on the cord both
+          ways.
+        - `flow_group` with Keep All on 13 traced lines through a tie, closed walls. 8 hang beside the
+          tie, 4 begin inside the opening and bend out of it, and 1 passes the opening and is cut there
+          into 12 mm and the rest. Default: 19 curves, 5 points and one 12 mm piece left out, one hook.
+          `keep_points`: 20 curves, nothing left out (`tie_short` 1, `tie_hooks_kept` 1). Every curve's
+          tail equals the traced line, to 1e-6 m. `fill=0.35` keeps the places within 35 % of the
+          opening. Both groups convert.
+        - The older tie, flow, cap root and hidden tests pass unchanged.
+        - Not run: the scene, real traced tails, the rest stage, growing the hair, any picture.
     - A closed lock left with two lines gets one wall, a ribbon (1.2.94). Before, it got no wall and
       converted to nothing.
     - **Wide point spacing at a tie** (1.2.96). On long strokes the usual distance between points

@@ -141,6 +141,20 @@ def dedupe(pts):
     return out
 
 
+def dedupe_ahead(pts, tail):
+    """dedupe() for a curve that ends in a traced line kept whole (1.2.168, through_tie(keep_points=True)): the last
+    `tail` points stay exactly as they are, and only the points ahead of them (the root and the way from the tie)
+    are merged, with each other and with the line's first point. Plain dedupe() keeps the earlier of two points
+    and would swap a traced point for a point of the way beside it. The line itself is to have no doubled point
+    (dedupe() it before routing)."""
+    tail = min(tail, len(pts))
+    line = list(pts[len(pts) - tail:])
+    ahead = dedupe(pts[:len(pts) - tail]) if len(pts) > tail else []
+    while ahead and line and (ahead[-1] - line[0]).length <= DUP:
+        ahead.pop()
+    return ahead + line
+
+
 def spline_points(ob, sp):
     """the spline's points in world space, in its own order"""
     M = ob.matrix_world
@@ -1807,7 +1821,7 @@ def _tie_guides(lines, c, turn):
 
 
 def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLEAR, report=None, gap=0.0, rows=None,
-                closed=False, gap_on_lock=False):
+                closed=False, gap_on_lock=False, keep_points=False):
     """hair that hangs from a tie rooted on the scalp: each root-first line gets a root on `surface` (the hair cap,
     or the head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a
     reference starts where its hair comes out of the elastic, in mid-air, and hair grows only from the cap; a root
@@ -1890,16 +1904,32 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
     stretch the same way. Each is taken only where it turns less than the way as before. Before, a plume traced
     from right beside its elastic met its trace at 90 to 136 degrees, and 'kinks' did not list it: sharp turns
     were looked for only past TIE_EASED radii. The join itself, the way as it arrives against the line's first
-    step, is now read however near the tie, and a line that turns there more than TIE_KINK degrees is listed."""
+    step, is now read however near the tie, and a line that turns there more than TIE_KINK degrees is listed.
+    Two things above take traced points out of a curve: the points inside the opening, and a hook. `report` says
+    which lines lost points and how many (1.2.168): 'opening', the lines with traced points inside the opening's
+    radius, and 'dropped', [(line, points left out), ...] for every line that lost any.
+    keep_points (1.2.168, off by default): every traced point stays in its curve, in order, and the curve ends in
+    the whole line as given. The places in the opening and the roots are the ones the default gives (measured on
+    the lines without their points inside the opening), so only the way from the opening to each line changes:
+    it goes to the line's own first point, inside the opening or not, and a hook stays. Nothing that was left out
+    goes unsaid: 'hooks' is then empty and 'hooks_kept' lists the lines whose first points are a hook (the lines
+    the default would have cut), 'opening' the lines whose points inside the opening were kept, and 'dropped' is
+    empty. 'band' lists the lines with a traced point in the band of a mesh tie (with a quarter of the cord's
+    radius round it), as given: a trace that starts on the band. 'kinks' reads every join as before; a join
+    into a kept hook or into a point beside the band can turn sharply there, and is listed when it turns more
+    than TIE_KINK degrees. Look at the lines these lists name before growing them."""
     c, a, r, foot = tie_frame(tie, surface)
     band = _tie_band(tie, c, a, r)
-    kept = []
-    for l in lines:
+    kept, whole, opened = [], [], []
+    for n, l in enumerate(lines):
         l = [Vector(p) for p in l]
         k = 0
         while k < len(l) - 1 and (l[k] - c).length < r:
             k += 1
         kept.append(l[k:])
+        whole.append(l)
+        if k:
+            opened.append(n)
     if not kept:
         return []
     places, measured = _tie_places(kept, c, a, r, fill, gap, rows, closed, gap_on_lock)
@@ -1912,14 +1942,24 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
     lift = _in_the_way(head, clearance)
 
     reach = TIE_RUN * r
-    beyond = [(l[0] - c).length > TIE_EASED * r for l in kept]     # past the turn out of the tie: nearer, a line is as traced
-    clear = [(l[0] - c).length > TIE_EASED * r + reach for l in kept]      # and a run continued back from it is past it too
-    hooks = []
+    routed = whole if keep_points else kept                         # (1.2.168: the places as above, the ways to every point)
+    beyond = [(l[0] - c).length > TIE_EASED * r for l in routed]   # past the turn out of the tie: nearer, a line is as traced
+    clear = [(l[0] - c).length > TIE_EASED * r + reach for l in routed]    # and a run continued back from it is past it too
+    hooks, hooked = [], []
     for i, l in enumerate(kept):                                    # (after the cross-section: every line keeps its place in it)
-        hook = _hook(l, reach) if beyond[i] else 0
+        hook = _hook(l, reach) if (l[0] - c).length > TIE_EASED * r else 0
         if hook:
-            kept[i] = l[hook:]
-            hooks.append(i)
+            hooked.append(i)
+            if not keep_points:
+                kept[i] = l[hook:]
+                hooks.append(i)
+    if keep_points:
+        kept = whole
+    dropped = [(i, len(w) - len(l)) for i, (w, l) in enumerate(zip(whole, kept)) if len(w) > len(l)]
+    in_band = []
+    keep_out = _clear_of(band)
+    if keep_out is not None:
+        in_band = [i for i, l in enumerate(kept) if not keep_out(np.array([tuple(p) for p in l], float))]
 
     def heading(i):
         """the way line i runs at its first point, for its way to arrive along: its first segment. Past the turn
@@ -2092,7 +2132,10 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
             straight.append(i)                                      # no sound way down the lock: as before 1.2.116
             like[i] = 0.0
         way, least[i] = direct(i, inside, step)
-        out[i] = new + way + l[1:]
+        if keep_points and not way:                                 # (its first point is its place in the opening: that point)
+            out[i] = new[:-1] + l
+        else:
+            out[i] = new + way + l[1:]
     for i, l in enumerate(out):
         end = len(l) - len(kept[i])
         if (_doubled(l, opening[i], end, TIE_TWIN * least[i]) or _sharpest(l, opening[i], end, TIE_EASED * r) > TIE_KINK
@@ -2101,6 +2144,7 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
             kinks.append(i)
     if report is not None:
         report.update(kinks=kinks, straight=sorted(straight), hooks=hooks, **measured)
+        report.update(hooks_kept=hooked if keep_points else [], opening=opened, dropped=dropped, band=in_band)
     return out
 
 
@@ -2237,7 +2281,7 @@ def _sharpest(line, start, end, turn, window=None, join=False):
     return worst
 
 
-def tie_lengths(lines, tie, surface, head=None, clearance=TIE_CLEAR):
+def tie_lengths(lines, tie, surface, head=None, clearance=TIE_CLEAR, fill=TIE_FILL, keep_points=False):
     """what Leave Out Stubs measures for hair that hangs from a tie (1.2.106): the length of the curve through_tie()
     makes of each root-first line, from its root on `surface` under the tie, through the opening and along the way
     to where the trace begins, to the line's tip. A lock that shows on a sculpt in pieces between the locks lying
@@ -2246,9 +2290,10 @@ def tie_lengths(lines, tie, surface, head=None, clearance=TIE_CLEAR):
     it (leave_out_stubs()), though it can be as long as the lines that run to the tip.
     The lines are taken through the tie as they are, all of them, before any is left out, ordered or placed, so the
     curves made afterwards pass the opening in other spots: their lengths differ from these by less than the
-    opening's width."""
-    return [sum((b - a).length for a, b in zip(l, l[1:])) for l in through_tie(lines, tie, surface, head=head,
-                                                                              clearance=clearance)]
+    opening's width. fill and keep_points as through_tie() takes them (1.2.168: the curves flow_group() will make)."""
+    return [sum((b - a).length for a, b in zip(l, l[1:])) for l in through_tie(lines, tie, surface, fill, head=head,
+                                                                              clearance=clearance,
+                                                                              keep_points=keep_points)]
 
 
 REST_CLEAR = 0.005                                                  # how far off the skin a line that rests on the body lies
