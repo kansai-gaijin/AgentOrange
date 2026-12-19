@@ -595,7 +595,7 @@ def tie_lines(lines, tie, report=None):
     return get("blender.ops_curves").tie_lines(lines, tie, report)
 
 
-def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None, gap=0., closed=False):
+def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None, gap=0., closed=False, rows=None):
     """Root hair that hangs from a tie on the scalp: each root-first line gets a root on the cap (or the project's
     head) under the tie and a point inside the tie's opening, ahead of its own points. A lock traced off a reference
     starts where it comes out of the elastic, in mid-air, and hair grows only from the cap. The lines keep their
@@ -637,6 +637,18 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None, ga
     reach past fill of the opening: then all are drawn in by one share. report["apart"] then lists the lines whose
     places moved (set apart, or drawn in), report["drawn_in"] that share (1.0: none), report["section"] how far
     from the tie the cross-section was taken and report["last"] how far the last line begins.
+    rows (1.2.164): the lines of each lock, lists of indices in order across (each a ring with closed=True), when
+    one call roots several locks through one tie, as it should for a tail cut into locks (a line that begins
+    part-way down follows a line of the tail that began before it). Without it every line is one row, and with
+    closed=True one ring round the whole tail. Where lines end before the last one begins (each lock traced to its
+    own tip), no one cross-section holds them all: the places are relayed along the tail from where most lines are
+    under way, each line read where it is (report["relayed"] lists those read away from there), the gap is kept
+    within the room each line has in the opening, and places of different locks still nearer than it are set
+    apart too (ops_curves._tie_relay, _tie_apart). Before, a line that had ended gave its tip as its place, and
+    the lines of a lock, which end in one tip, shared one root: 312 of 367 on a sculpted tail lay within 0.3 mm
+    of another root of their lock, none now. A line that begins within 3.5 radii of the opening gets one even
+    curve from the hole into its own way, clear of the band and the head (1.2.164); its join is read for
+    report["kinks"] however near the tie.
     `tie`: the elastic, its hole along its local Z (hair_shapes.tie() makes one; an Empty's display size is its
     opening). Give the lines in order across for walls, as for curve(). Returns the new lines."""
     if not 0. < fill <= 1.:
@@ -655,7 +667,12 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None, ga
         cap = head
         if cap is None:
             raise ValueError("Set the project's head, or pass the cap")
-    return oc.through_tie(lines, tie, cap, fill, head=head, clearance=clearance, report=report, gap=gap, closed=closed)
+    if rows is not None:
+        rows = [list(row) for row in rows]
+        if sorted(i for row in rows for i in row) != list(range(len(lines))):
+            raise ValueError("Rows must hold every line once")
+    return oc.through_tie(lines, tie, cap, fill, head=head, clearance=clearance, report=report, gap=gap, closed=closed,
+                          rows=rows)
 
 
 def spread_roots(lines, gap, closed=False):
@@ -706,8 +723,12 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     fan out from one point (1.2.159, through_tie()). tie_roots_moved counts the curves whose place in the opening,
     and so root, was set apart (root_gap, on the lock, shrunk into the opening with the cross-section) or drawn in
     with the rest, and tie_root_gap is the least distance between neighbouring roots in a sheet's order (round a
-    closed lock's ring). stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs; 0 off) leaves out lines
-    that don't end where the lines beside them end: on a closed lock the walls from such a line to its neighbours
+    closed lock's ring). tie_relayed counts the lines whose places were read away from that section, because
+    some line of the lock ends before its last line begins (1.2.164, through_tie(rows=)). A line that begins
+    within 3.5 radii of the opening is joined to it by one even curve, and tie_kinks reads its join too (1.2.164):
+    a plume can be traced from right beside its elastic.
+    stubs (0..1, as Curves to Hair Shapes' Leave Out Stubs; 0 off) leaves out lines that don't end where the lines
+    beside them end: on a closed lock the walls from such a line to its neighbours
     stretch into a fin, and the strands on them run across the lock (why, with figures: ops_curves.leave_out_stubs).
     A line is judged by where it ends, not by how long it is (1.2.109; ops_curves.judge_ends). It goes as a stub
     when the lock runs on past its end by more than 1 - stubs of the length of the lines beside it, and as a
@@ -915,6 +936,7 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
                                                        rows=sheets, closed=walls == "CLOSED", gap_on_lock=gap_default)]
         made = [i for run in sheets for i in run]                   # the curves in the order they are made
         info["tie_roots_moved"] = len(ways["apart"])
+        info["tie_relayed"] = len(ways["relayed"])
         info["tie_section"] = (round(ways["section"], 4), round(ways["last"], 4))
         near = [(lines[run[k]][0] - lines[run[(k + 1) % len(run)]][0]).length for run in sheets
                 for k in range(len(run) if walls == "CLOSED" and len(run) >= 3 else len(run) - 1)]

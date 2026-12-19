@@ -1186,6 +1186,89 @@ ornaments):
         its order alone. Roots are the cap's nearest points under the places, so on a curved cap
         they can lie a little nearer than the gap. Not run: the scene, real traced locks, growing
         the hair, any picture.
+    - **A tail cut into locks, and a lock traced from beside its tie** (1.2.164).
+      - **Locks that end before the last line begins.** A tail cut into several locks, each traced
+        to its own tip, goes through one tie in one call. The section was taken where the last line
+        begins, and that is often past the short locks' tips. A line that had ended there gave its
+        tip as its place, and the lines of a lock all end in one tip, so they shared one place and
+        one root. On a traced tail of 12 locks (367 lines, a 1 mm gap, one ring) 312 roots lay
+        within 0.3 mm of another root of their lock, and the ring was drawn in to 0.22. Now, where
+        lines end before the last begins, the places are relayed along the tail
+        (`ops_curves._tie_relay`):
+        - The base section is where most lines are under way.
+        - Every other line is read where it is. It takes its place from the six lines nearest it
+          there that already have one, by the move, turn and scale that best lay those lines onto
+          their places. That scale is kept within twice either way of the whole section's.
+        - With a gap, a relayed tail's lines are set no further apart than half the room each has in
+          the opening. Places of different rows (locks) that are still nearer than the gap are set
+          apart in the opening's plane (`_tie_apart`).
+        - A lock whose lines all run past where the last line begins is read in one section, as in
+          1.2.159.
+      - **`rows=`.** `S.through_tie(lines, tie, cap, gap=, closed=True, rows=)` takes the lines of
+        each lock as lists of indices in order round it, every line once (otherwise ValueError).
+        Without it every line is one row, and with `closed=True` one ring round the whole tail: its
+        order then jumps from lock to lock. Pass the locks' rows when one call roots a tail cut into
+        locks. `report["relayed"]` lists the lines read away from the base section. `flow_group`
+        gives `tie_relayed` (how many).
+      - **A lock traced from right beside its tie.** The way out of the opening turns for its line
+        within two radii, and the ease into the trace only began past 2.5 radii. A plume traced from
+        beside its elastic, its first points 0.8 to 3.9 radii from the opening, met its trace at 90
+        to 153 degrees. `tie_kinks` did not list those joins, because it looked only past five
+        radii. Now a line that begins within 3.5 radii of its place in the opening gets one curve
+        from there (`_hermite`):
+        - It leaves along the hole and arrives along the line's first step.
+        - Of the candidates (straight leads and cubic handles), it is the one whose sharpest bend
+          per length is least.
+        - It stays clear of a mesh tie's band, with a quarter of the cord's radius to spare.
+        - It is lifted over the head where the head is in its way.
+        - It is sampled finer, down to a third of its step, until no step turns more than 20 degrees.
+        - Between 2.5 and 3.5 radii it fades into the way as before, so neighbours either side of
+          there have no step between them.
+        - It is taken only where it turns less than the way as before.
+        - Such a line follows no guide down the lock: that near the tie there is no lock to follow
+          yet.
+        - A way drawn taut over the head eases into its line over its last stretch the same way.
+      - **Joins are now reported.** `tie_kinks` now reads every join, the way as it arrives against
+        the line's first step, however near the tie. A join of more than 60 degrees is listed. On
+        the bust test, lines that begin beside the head behind the tie's plane meet their traces at
+        58 to 63 degrees. Earlier versions made the same curves and did not list them. No curve that turns
+        less was found for them, so they stay and are listed.
+      - **Unchanged.**
+        - Every traced line and every traced point is kept (but for a hook, 1.2.124). No sample is
+          taken out to smooth a join.
+        - A lock whose lines all begin further than 3.5 radii from the opening, run past where the
+          last begins and keep off the head is placed and led down as before.
+        - The older tests pass. The bust test now expects its side-of-head joins listed, and the
+          join test passes the tie's band to `_way` as `through_tie` does.
+      - **Tested on made-up lines** (`tests/tie.py`).
+        - Before is 1.2.161.
+        - Three locks of 8 lines, 10, 16 and 24 cm long, with a piece near the longest one's tip.
+          Before, the nearest roots in a lock were 0.0 and 0.07 mm apart. Now they are 1.3 mm or
+          more, in order round each lock, with or without rows and a gap.
+        - A plume of 8 lines whose first points lie 1.5 to 2.3 radii from the opening and run 70
+          to 100 degrees off the hole. Before, the worst step turned 80 to 123 degrees and none was
+          listed. Now the worst is 20 to 30 degrees, the joins are under 25, and every point is
+          clear of the cord.
+      - **Checked on recorded traces** (before: 1.2.161). These were the lines as Curves to Hair Shapes and
+        `flow_group` pass them to `through_tie`, replayed in background Blender on the real cap and
+        head. Root edges are the converted mesh's (closed walls, three segments).
+        - A tail of 12 locks (367 lines, 1 mm gap): 0 roots within 0.3 mm of another in their
+          lock, one ring or rows (before: 312 and 153). Median nearest root 0.51 mm. Nothing drawn
+          in (before: 0.22 and 0.67). Root edges 3 × lines in every lock, before and now.
+        - The other side's tail of 13 locks (308 lines): 0 with rows (before 137), 2 as one ring
+          (before 279).
+        - Two plumes (65 and 55 lines): sharp unlisted joins 63 and 43 before, 1 and 0 now. The one
+          left is a 94-degree turn between the trace's own first samples, not at the join. It is the
+          trace's, kept and not listed.
+        - `through_tie` on the 367 lines took 5 s (7.8 s on 1.2.161).
+      - **What it does not do.**
+        - Without a gap, a relayed tail's lines that the trace itself runs together keep roots that
+          close (248 of 367 within 0.3 mm). Leave `gap` (`root_gap`) on.
+        - Rings can still cross within a lock where its traces cross.
+        - A trace whose own first steps turn sharply is left as traced.
+        - Missing root edges reported on a long lock were not reproduced. Every conversion above had
+          all its root edges.
+        - Not run: the scene, the rest stage, growing the hair, any picture.
     - A closed lock left with two lines gets one wall, a ribbon (1.2.94). Before, it got no wall and
       converted to nothing.
     - **Wide point spacing at a tie** (1.2.96). On long strokes the usual distance between points

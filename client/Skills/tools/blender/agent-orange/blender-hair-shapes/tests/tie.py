@@ -852,7 +852,13 @@ def test_open_edge(head, tie):
     sunk = [arc(.086, t, 0.) for t in range(35, 61, 4)]
     report = {}
     out = oc.through_tie(side + [sunk], tie, head, head=head, report=report)
-    assert way_report(report) == {"kinks": [], "straight": [], "hooks": []} and list(oc._tie_guides(side + [sunk], TIE_CENTRE, 2 * OPENING)[0]) == [6]
+    # The three lines nearest the head begin 2 cm behind the elastic's plane, beside its band, 2.6 to 3 radii from
+    # its middle: their ways come out of the hole and back down the head and meet the traces at 58 to 63 degrees.
+    # Before 1.2.164 the same curves, unreported; the join itself is read now, however near the tie
+    # (1.2.164), and the sharpest of them are listed.
+    assert 3 in report["kinks"] and set(report["kinks"]) <= {2, 3, 4}, report
+    assert report["straight"] == [] and report["hooks"] == []
+    assert list(oc._tie_guides(side + [sunk], TIE_CENTRE, 2 * OPENING)[0]) == [6]
     new = out[6]
     assert new[-len(sunk):] == sunk
     k = next(i for i, p in enumerate(new) if abs((p - TIE_CENTRE).dot(axis)) < 1e-6)
@@ -1067,7 +1073,7 @@ def test_join_bends(head, tie):
         k = opening(new)
         leave = min(radius, .5 * (line[0] - new[k]).length)
         old = new[:k + 1] + oc._way(new[k], line[0], axis, leave, min(.005, leave / 3), head, .005,
-                                    line[1] - line[0]) + line[1:]
+                                    line[1] - line[0], None, oc._tie_band(tie, *oc.tie_frame(tie, head)[:3])) + line[1:]
         assert len(new) == len(old) and max((p - q).length for p, q in zip(new, old)) < 1e-6
     # What a hook is. One or two first points more than 22.5 degrees off the way the line runs on, when it does
     # run on after them; not a third of the line or more, and nothing at a line's tip.
@@ -1288,6 +1294,95 @@ def test_crowded_roots(head, tie):
         bpy.data.objects.remove(curves)
 
 
+def locks(spec, radius=.006, count=8):
+    """lines of locks that hang side by side below the tie, each tapering to its own point, and their rows (lines
+    in order round each lock). spec: (across, length, {line: share of the way down it begins}) a lock"""
+    lines, rows = [], []
+    for across, length, late in spec:
+        top = TIE_CENTRE + Vector((.03, across, -.03))
+        steps = round(length / .01)
+        rows.append(list(range(len(lines), len(lines) + count)))
+        for i in range(count):
+            a = math.tau * i / count
+            lines.append([top + Vector((math.cos(a), math.sin(a), 0.)) * radius * (1 - k / steps) ** 1.2
+                          + Vector((0., 0., -length * k / steps)) for k in range(steps + 1)
+                          if k / steps >= late.get(i, 0.) - 1e-9])
+    return lines, rows
+
+
+def test_relayed_tail(head, tie):
+    """A tail cut into locks, each traced to its own tip, through one tie (1.2.164). The section was taken where the
+    last line begins, past the short locks' tips: their lines gave their tips as places, and the lines of a lock,
+    which end in one point, had one root. Now each line is read where it is, relayed from where most are under way."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    axis = Vector((1., 0., 0.))
+    room = .7 * OPENING
+    lines, rows = locks([(-.012, .1, {}), (0., .16, {}), (.012, .24, {3: .6})])
+    for kw in (dict(), dict(rows=rows, gap=.001, closed=True)):
+        report = {}
+        out = oc.through_tie(lines, tie, head, head=head, report=report, **kw)
+        for new, old in zip(out, lines):
+            assert new[-len(old):] == old and on_head(head, new[0])     # every traced sample kept, rooted on the head
+        places = [next(p for p in new if abs((p - TIE_CENTRE).dot(axis)) < 1e-6) - TIE_CENTRE for new in out]
+        assert max(p.length for p in places) < room + 1e-6
+        assert report["relayed"] and report["section"] < report["last"], report
+        for row in rows:                                            # (before: 0.0 mm and 0.07 mm in the short locks)
+            roots = [out[i][0] for i in row]
+            assert min((p - q).length for k, p in enumerate(roots) for q in roots[:k]) > .001, kw
+            mid = sum((places[i] for i in row), Vector()) / len(row)
+            angles = [math.atan2((places[i] - mid).z, (places[i] - mid).y) for i in row]
+            turns = [(b - a) % math.tau for a, b in zip(angles, angles[1:] + angles[:1])]
+            assert all(t < math.pi for t in turns) or all(t > math.pi for t in turns), kw   # round each lock in order
+        assert oc.through_tie(lines, tie, head, head=head, **kw) == out    # the same every time
+    # A lock whose lines all run past where the last begins is read in one section, as before.
+    report = {}
+    oc.through_tie(tapering(late={5: .9}), tie, head, head=head, report=report)
+    assert report["relayed"] == []
+    for rows in ([[0, 1], [1, 2]], [[0, 1]]):
+        try:
+            shapes.through_tie(lines, tie, head, rows=rows)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Accepted rows that do not hold every line once")
+
+
+def plume(count=8, radius=.005, out=.012, way=(.3, 0., .95), length=.1):
+    """lines round a lock that goes up from right beside the tie: its first points `out` from the tie's centre
+    along the hole, `way` the way it runs from there"""
+    way = Vector(way).normalized()
+    side = Vector((0., 1., 0.))
+    up = way.cross(side).normalized()
+    top = TIE_CENTRE + Vector((out, 0., .004))
+    return [[top + (side * math.cos(math.tau * i / count) + up * math.sin(math.tau * i / count)) * radius
+             + way * (.008 * k) for k in range(round(length / .008) + 1)] for i in range(count)]
+
+
+def test_near_plume(head, tie):
+    """A lock traced from right beside its tie, within a few radii of the opening (1.2.164). The turn out of the
+    tie took the whole span and the way met the trace at 80 to 123 degrees here, unreported. Now one even curve
+    from the hole into the line's own way, clear of the band, with steps short enough that none turns sharply."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    c, a, r, _foot = oc.tie_frame(tie, head)
+    for kw in (dict(), dict(out=.016, way=(-.2, 0., 1.)), dict(out=.02, way=(0., .5, .9))):
+        lines = plume(**kw)
+        assert (lines[0][0] - c).length < oc.TIE_NEAR * r
+        report = {}
+        out = oc.through_tie(lines, tie, head, head=head, report=report)
+        assert way_report(report) == {"kinks": [], "straight": [], "hooks": []}, report
+        for new, old in zip(out, lines):
+            assert new[-len(old):] == old and on_head(head, new[0])
+            inside = next(k for k, p in enumerate(new) if abs((p - c).dot(a)) < 1e-6)
+            end = len(new) - len(old)
+            steps = [q - p for p, q in zip(new[inside:end + 2], new[inside + 1:end + 2])]
+            assert math.degrees(steps[0].angle(a)) < 15                 # out along the hole
+            assert max(math.degrees(u.angle(v)) for u, v in zip(steps, steps[1:])) < 35, kw
+            assert math.degrees(steps[-2].angle(steps[-1])) < 25, kw    # into the trace running its way (faded in past 2 radii)
+            for p in new[inside + 1:end]:                               # clear of the cord (12 mm round, 3 mm thick)
+                h = (p - c).dot(a)
+                assert math.hypot((p - c - a * h).length - .012, h) > .003
+
+
 if __name__ == "__main__":
     head_object, tie_object = scene()
     test_frame(head_object, tie_object)
@@ -1308,4 +1403,6 @@ if __name__ == "__main__":
     test_open_edge(head_object, tie_object)
     test_join_bends(head_object, tie_object)
     test_crowded_roots(head_object, tie_object)
+    test_relayed_tail(head_object, tie_object)
+    test_near_plume(head_object, tie_object)
     print("Tie checks passed")
