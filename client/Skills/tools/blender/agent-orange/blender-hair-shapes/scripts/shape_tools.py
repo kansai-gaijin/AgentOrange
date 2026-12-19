@@ -209,7 +209,8 @@ def _rise_report(stroke, unit, report, what):
 
 
 def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., cap=None, through=0., smooth_depth=0,
-                   clearance=0., depth_slope=0., clear_head=True, report=None):
+                   clearance=0., depth_slope=0., clear_head=True, report=None, root_on_cap=False, off_skin=0.001,
+                   bridge="AUTO", lean=0.):
     """Freehand > Project On Reference with Keep All, in world units. Each (origin, direction) ray must hit.
     The rays can change direction through a turn, for instance round the back of the head. Return world points
     for curve(). A miss is reported by index, never silently replaced by a point on the view plane.
@@ -223,7 +224,14 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
     the stroke's length at most (ops_draw.cleared_rise); the head is the project's whatever cap= is. A stroke that
     is clear, or has no rise, comes out exactly as before, and one that no rise clears is placed as asked, with a
     printed line. report=[]: gets a dict a call, {"asked", "rise", "through", "left"}: the rise asked for and the
-    one used, how deep the course went under the skin as asked, and how deep it still goes (0: clear)."""
+    one used, how deep the course went under the skin as asked, and how deep it still goes (0: clear).
+    root_on_cap=True (1.2.163, needs cap=): the root on the cap, the length off the project's head. Max Height,
+    Depth, Deeper at Tip and Smooth Depth are measured from the head (which has the ear and the face), every point
+    stays at least off_skin off its skin, and the root goes on the cap: drawn down onto it over Root Rise where the
+    first point lies over the cap, bridged from the cap along the skin where it lies past it (place_flow()).
+    clear_head is not used then; report= gets place_flow()'s Root On Cap dict."""
+    if root_on_cap:
+        _check_on_cap(cap, off_skin, bridge, lean)
     if not 0. <= through <= 1.:
         raise ValueError("Through Reference must be between 0 and 1")
     if not isinstance(smooth_depth, int) or not 0 <= smooth_depth <= 64:
@@ -236,7 +244,7 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
     root, P = _current()
     coords, pick = get("blender.coords"), get("blender.pick")
     Ray, V3 = get("core.raycast").Ray, get("core.vec3").V3
-    under = pick.reference_under(P, root, cap)
+    under = pick.reference_under(P, root, None if root_on_cap else cap)
     if under is None:
         raise ValueError("Set the project's head before tracing a reference")
     scale = root.matrix_world.to_scale()
@@ -266,6 +274,13 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
     freehand = get("core.freehand")
     if not points or not freehand.isLine(points):
         raise ValueError("Trace at least two distinct points")
+    if root_on_cap:
+        traced = [root.matrix_world @ Vector(coords.to_blender(p)) for p in points]
+        out, info = _on_cap([traced], depth=depth, rise=rise, deeper=deeper, cap=cap, off_skin=off_skin,
+                            bridge=bridge, lean=lean)
+        if report is not None:
+            report.append(info["lines"][0])
+        return out[0]
     rise /= unit
     if clear_head:
         stroke = _rise_stroke(get, root, P, unit, points, normals, gaps, depth, rise * unit, deeper)
@@ -328,13 +343,46 @@ def _flow_stroke(line, depth, rise, deeper, cap, relax):
     return stroke, (lambda placed: [root.matrix_world @ Vector(coords.to_blender(p)) for p in placed]), unit
 
 
-def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None, relax=0, clear_head=True, report=None):
+def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None, relax=0, clear_head=True, report=None,
+               root_on_cap=False, off_skin=0.001, bridge="AUTO", lean=0.):
     """Apply Project On Reference's depth and root rise to a root-first flow line. Keep every step.
     Measure to the project's head, or just the cap to avoid ears. All distances in world units.
     relax smooths the path before placement, preserving both ends and the number of points.
     clear_head and report: as reference_path()'s (1.2.114). A line that `rise` takes through the project's head
     gets the least longer rise that keeps its curve out of it; a line that is clear comes out as before. For
-    lines in order across a sheet use place_sheet(), which looks at the walls between them too."""
+    lines in order across a sheet use place_sheet(), which looks at the walls between them too.
+    root_on_cap=True (1.2.163; needs cap=): Root On Cap, Length Off Head, for a lock that hangs past the hairline
+    (a blade on the cheek, a sideburn, a fringe's hem) or runs by an ear. Measured from the cap, the first Root
+    Rise flew sideways to the cap's rim and the rest stayed where the sculpt lay, inside the head where the
+    sculpt's face is smaller than the head's; measured from the head, the root was on the face. Now:
+      - Depth and Deeper at Tip are measured from the project's head, and every point is kept at least off_skin
+        (world units, default 1 mm) off its skin: a point under it or nearer goes out along the skin's normal, its
+        neighbours easing out with it. No point is dropped, added or reordered, and points that stand clear
+        stay, but for that easing.
+      - The root goes on the cap. bridge="AUTO": a line whose first point lies over the cap (within 45 degrees of
+        the cap's normal at its closest point, or within 2 mm of the cap) is drawn down onto it over Root Rise (0:
+        over twice its height), the start of the line moving straight towards the root and the rest staying. A
+        line whose first point lies past the cap (beside it, below the hairline) gets a bridge: points from its
+        root on the cap's closest point up to its first point, at most 2 mm apart, off_skin off the skin and
+        drawn taut over the head, turning over their last 12 mm (0.4 of the bridge at most) to arrive the way
+        the line runs. "ALWAYS" bridges every line, "NEVER" draws every line down. lean (0..1) moves the root
+        from the cap's closest point towards where the line points back to: the closest cap point to the first
+        point less lean x its distance from the cap along the line's first direction.
+    report= gets a dict a line: root ("rise" or "bridge"), root_from (how far the first point lay from the root),
+    side (degrees off the cap's normal), rise (the rise used), bridge (its length, 0 for none), bridge_points,
+    straight (no way round the head was found: a straight bridge kept off the skin), pushed (the furthest move
+    off the skin), left (how deep the curve's course still goes under the skin past its first 2 mm: 0 is clear).
+    All lengths in world units. clear_head is not used. The head is the project's (the copy Check Through Head
+    judges). Limits: a bridge follows the skin and goes nowhere else, so it can cross where the head's surface
+    has hair over it or cut under an overhang the head has no faces for; a line through a thin part of the head
+    between two of its points (an ear's flap) is reported in left, not mended; walls between lines are only
+    reported (place_sheet())."""
+    if root_on_cap:
+        out, info = _on_cap([line], depth=depth, rise=rise, deeper=deeper, cap=cap, relax=relax, off_skin=off_skin,
+                            bridge=bridge, lean=lean)
+        if report is not None:
+            report.append(info["lines"][0])
+        return out[0]
     stroke, world, unit = _flow_stroke(line, depth, rise, deeper, cap, relax)
     if clear_head:
         stroke.clear()
@@ -358,13 +406,28 @@ def place_sheet(lines, *, closed=False, segs=3, clear_head=True, **placement):
     how many walls still do, "lines": a dict a line as reference_path()'s report gives, with "wall": True where
     the rise was lengthened for a wall}. World units. For strokes of your own that are already placed (traced
     with reference_path()), place them again with depth=0 and their rise: that moves a placed stroke only where
-    it has to. Check the result with through_head() once the curves and walls are made."""
+    it has to. Check the result with through_head() once the curves and walls are made.
+    root_on_cap=True (1.2.163; with off_skin, bridge, lean and root_gap): each line placed as place_flow() places
+    it with them, the bridged roots set out along the cap's rim as one row in the lines' order, root_gap apart
+    (default 0.5 mm; the cap's closest points of lines that begin below a corner of its rim are about one spot),
+    and the walls between neighbours looked at (segs - 1 lines across each) but not mended. The report then has
+    rises 0, rises_walls 0, rise_max (the longest rise used), moved_max (the furthest a point was pushed off the
+    skin), through (lines whose curve still goes under the skin), walls_through (walls that do), bridged (lines
+    given a bridge), bridge_max (the longest bridge), root_from_max (the furthest a first point lay from the cap),
+    roots_row (bridged roots moved along the rim for that row), walls_mended (walls that went under the skin
+    between two clear lines, both lines eased out there: cap_root.mend_walls), and lines (place_flow()'s dict for each, with
+    root_row: how far the root was moved along the rim)."""
+    unknown = set(placement) - {"depth", "rise", "deeper", "cap", "relax"} - set(ON_CAP_KEYS)
+    if unknown:
+        raise TypeError(f"place_sheet() got unexpected placement settings {sorted(unknown)}")
+    if placement.get("root_on_cap"):
+        return _on_cap(lines, closed=closed, segs=segs, **{k: v for k, v in placement.items() if k != "root_on_cap"})
+    for key in ON_CAP_KEYS[1:]:
+        if key in placement:
+            raise TypeError(f"place_sheet(): {key} is a Root On Cap setting: pass root_on_cap=True with it")
     _pkg, get = _mods()
     made = [_flow_stroke(line, placement.get("depth", 0.), placement.get("rise", 0.), placement.get("deeper", 0.),
                          placement.get("cap"), placement.get("relax", 0)) for line in lines]
-    unknown = set(placement) - {"depth", "rise", "deeper", "cap", "relax"}
-    if unknown:
-        raise TypeError(f"place_sheet() got unexpected placement settings {sorted(unknown)}")
     strokes = [m[0] for m in made]
     info = {"rises": 0, "rises_walls": 0, "rise_max": 0., "moved_max": 0., "through": 0, "walls_through": 0, "lines": []}
     if clear_head:
@@ -383,6 +446,97 @@ def place_sheet(lines, *, closed=False, segs=3, clear_head=True, **placement):
             info["through"] += did["left"] > 0
         out.append(placed)
     return out, info
+
+
+ON_CAP_KEYS = ("root_on_cap", "off_skin", "bridge", "lean", "root_gap")
+
+
+def _check_on_cap(cap, off_skin, bridge, lean):
+    if cap is None or getattr(cap, "type", None) != "MESH":
+        raise ValueError("Root On Cap needs cap=: the mesh hair grows from (the hair cap)")
+    if not 0. <= off_skin <= 0.05:
+        raise ValueError("Off Skin must be from 0 to 0.05 (world units)")
+    if bridge not in ("AUTO", "ALWAYS", "NEVER"):
+        raise ValueError("Bridge must be AUTO, ALWAYS or NEVER")
+    if not 0. <= lean <= 1.:
+        raise ValueError("Lean must be from 0 to 1")
+
+
+def _on_cap(lines, *, depth=0., rise=0., deeper=0., cap=None, relax=0, off_skin=0.001, bridge="AUTO", lean=0.,
+            closed=False, segs=3, clear_head=None, root_gap=0.0005, runs=None):
+    """Root On Cap for root-first world lines: (lines, report), as place_sheet() reports it (1.2.163,
+    blender/cap_root.py). runs: the lines' indices sheet by sheet, each in order across (default: one sheet of all,
+    closed: round a lock); the bridged roots of all of them are set out along the cap's rim as one row, root_gap
+    apart (cap_root.root_row), and the walls of each sheet are looked at. clear_head is taken and not used: keeping
+    the length off the skin does its work"""
+    _check_on_cap(cap, off_skin, bridge, lean)
+    if rise < 0. or root_gap < 0.:
+        raise ValueError("Root Rise and Root Gap must be 0 or more")
+    _pkg, get = _mods()
+    CR = get("blender.cap_root")
+    RISE_ROOT, RISE_LIES = (getattr(get("blender.ops_draw"), k) for k in ("RISE_ROOT", "RISE_LIES"))
+    root, P = _current()
+    scale = root.matrix_world.to_scale()
+    if min(scale) <= 0 or max(scale) > min(scale) * 1.00001:
+        raise ValueError("The project root needs a uniform, nonzero scale")
+    unit = scale.x
+    coords = get("blender.coords")
+    skin = CR.Skin(P, max(off_skin, 1e-7) / unit)
+    surface = CR.Cap(root, cap, skin)
+    runs = [list(range(len(lines)))] if runs is None else [list(r) for r in runs]
+    made = []
+    for line in lines:
+        stroke, _world, _unit = _flow_stroke(line, depth, 0., deeper, None, relax)   # (Depth from the head)
+        made.append(CR.Line(root, [Vector((p.x, p.y, p.z)) for p in stroke.place(0.)[0]], surface, skin, bridge, lean,
+                            P))
+    info = {"rises": 0, "rises_walls": 0, "rise_max": 0., "moved_max": 0., "through": 0, "walls_through": 0,
+            "bridged": 0, "bridge_max": 0., "root_from_max": 0., "roots_row": 0, "walls_mended": 0, "lines": []}
+    if sum(m.way == "bridge" for m in made) > 1:
+        info["roots_row"] = CR.root_row(CR.Rim(root, cap), made, runs, root_gap / unit)
+    placed = []
+    for m in made:
+        pts, did = m.place(P, skin, rise / unit)
+        placed.append(pts)
+        info["lines"].append(did)
+        info["rise_max"] = max(info["rise_max"], did["rise"])
+        info["moved_max"] = max(info["moved_max"], did["pushed"])
+        info["through"] += did["left"] > RISE_LIES
+        info["bridged"] += did["root"] == "bridge"
+        info["bridge_max"] = max(info["bridge_max"], did["bridge"])
+        info["root_from_max"] = max(info["root_from_max"], did["root_from"])
+    pairs = []
+    for run in runs:
+        pairs += list(zip(run, run[1:]))
+        if closed and len(run) >= 3:
+            pairs.append((run[-1], run[0]))
+    # the walls between neighbours off the skin too: both lines out where the wall between them would cut it
+    placed, info["walls_mended"] = CR.mend_walls(skin, placed, pairs, max(1, segs - 1), RISE_ROOT / unit)
+    if info["walls_mended"]:                                        # (what is left under the skin, once the walls are out)
+        info["through"] = 0
+        for pts, did in zip(placed, info["lines"]):
+            did["left"] = CR._course_depth(P, skin, pts, RISE_ROOT / unit) * unit
+            info["through"] += did["left"] > RISE_LIES
+    info["walls_through"] = sum(CR.walls_depth(P, skin, placed[a], placed[b], RISE_ROOT / unit, max(1, segs - 1))
+                                > RISE_LIES / unit for a, b in pairs)
+    world = root.matrix_world
+    return [[world @ Vector(coords.to_blender(p)) for p in pts] for pts in placed], info
+
+
+def _keep_off(lines, off_skin, rise):
+    """root-first world lines kept off_skin off the project's head past their roots (Root On Cap's keep_out(), the
+    root staying where it is): after spread_placed() has moved roots along the cap"""
+    _pkg, get = _mods()
+    CR, coords = get("blender.cap_root"), get("blender.coords")
+    root, P = _current()
+    unit = root.matrix_world.to_scale().x
+    skin = CR.Skin(P, max(off_skin, 1e-7) / unit)
+    inv, world = root.matrix_world.inverted(), root.matrix_world
+    out = []
+    for line in lines:
+        pts = [Vector(coords.from_blender(*(inv @ Vector(p)))) for p in line]
+        pts, _far = CR.keep_out(skin, pts, max(rise / unit, CR.ROOT_EASE * skin.off), P=P)
+        out.append([world @ Vector(coords.to_blender(p)) for p in pts])
+    return out
 
 
 def _under(cap=None):
@@ -637,7 +791,17 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     columns. And a root row that doubles back is spread (1.2.113, ops_curves.spread_roots): where the lines to
     either side of one line begin on one point, the two walls beside that line had the same root row, and the mesh
     had it once. Sheets that do lie along each other still fall short: compare hs_roots with walls x segs.
+    placement=dict(cap=cap, root_on_cap=True, rise=..., depth=..., off_skin=..., bridge=..., lean=...) (1.2.163):
+    Root On Cap, Length Off Head (place_flow()): every root on the cap, the length off the head's skin, a lock that
+    begins below the hairline bridged up to the cap along the skin. The report then has place_sheet()'s Root On Cap
+    keys too (bridged, bridge_max, root_from_max; moved_max is the furthest push off the skin), and roots that
+    spread_placed() moves along the cap leave their lines off the skin as well.
     Convert afterwards, as for any group. With several projects use() one first."""
+    if placement and placement.get("root_on_cap"):
+        if tie is not None:
+            raise ValueError("Root On Cap is for hair that hangs from the cap, not from a tie: leave out tie= or root_on_cap")
+        _check_on_cap(placement.get("cap"), placement.get("off_skin", 0.001), placement.get("bridge", "AUTO"),
+                      placement.get("lean", 0.))
     if not 0. <= stubs <= 1.:
         raise ValueError("Stubs must be between 0 and 1")
     if root_gap is not None and root_gap < 0.:
@@ -710,24 +874,34 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
             for i, line in zip(run, spread):
                 lines[i] = line
             info["roots_moved"] += moved
+    on_cap = bool(placement and placement.get("root_on_cap"))
     if placement:
         # each sheet by itself: a line its rise takes through the head stays down longer, and the walls beside it too
+        # (Root On Cap, 1.2.163: the root on the cap, the length off the head's skin, bridged up from below the
+        # hairline)
         lines, placed = list(lines), {"rises": 0, "rises_walls": 0, "rise_max": 0., "moved_max": 0., "through": 0,
                                       "walls_through": 0}
-        for run in sheets:
+        if on_cap:                                                  # (the whole group at once: one root row on the rim)
+            got, did = _on_cap(lines, runs=sheets, closed=walls == "CLOSED", segs=segs,
+                               **{"root_gap": root_gap, **{k: v for k, v in placement.items() if k != "root_on_cap"}})
+            lines = got
+            placed = {k: v for k, v in did.items() if k != "lines"}
+        for run in ([] if on_cap else sheets):
             got, did = place_sheet([lines[i] for i in run], closed=walls == "CLOSED" and len(run) >= 3, segs=segs,
                                    **placement)
             for i, line in zip(run, got):
                 lines[i] = line
             for key in placed:
                 placed[key] = max(placed[key], did[key]) if key.endswith("_max") else placed[key] + did[key]
-        if placement.get("clear_head", True):
+        if placement.get("clear_head", True) or on_cap:
             info.update(placed)
         if root_gap > 0 and tie is None:                            # roots it brought together: apart again, on the cap
             under = _under(placement.get("cap"))
             info["roots_moved_placed"] = 0
             for run in sheets:
                 spread, moved = oc.spread_placed([lines[i] for i in run], root_gap, under, walls == "CLOSED")
+                if moved and on_cap:                                # (a root moved along the cap: its line still off the skin)
+                    spread = _keep_off(spread, placement.get("off_skin", 0.001), placement.get("rise", 0.))
                 for i, line in zip(run, spread):
                     lines[i] = line
                 info["roots_moved_placed"] += moved

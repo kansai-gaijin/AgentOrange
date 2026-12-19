@@ -408,6 +408,9 @@ ornaments):
     For lines in order across one sheet use `S.place_sheet(lines, cap=cap, rise=.012)` (1.2.114):
     it places each line the same way and also keeps the walls between them out of an ear (see
     Measure from Cap in section 4). `flow_group(placement=)` uses it.
+    For a lock that hangs past the hairline (cheek, sideburn, the hem of a fringe), add
+    `root_on_cap=True` to the placement (1.2.163). The root then goes on the cap and the length stays
+    off the head's skin (see Root On Cap, Length Off Head in section 4).
   - Step along a trace and Loop Step on a converted wall are separate. A coarse conversion can
     flatten a narrow part even with Keep All. Pass `loop_step=.002` to `S.group` or `S.flow_group`
     for finer loops on that group alone (1.2.85). Check the part from above. A long Root Rise
@@ -2434,6 +2437,10 @@ only adds the root of each converted lock and the strands.
     or parented to another and bound to this one) is not replaced, and Make Hair Cap keeps it; a table of `cap_of`
     cases. **Not tried by hand in a window.** To check it: Make Hair Cap, rename the
     head, draw a hair whose root starts on the forehead (it should go to the hairline).
+- **Root On Cap, Length Off Head** (1.2.163, from code). `placement=dict(cap=cap, root_on_cap=True, ...)` in
+  `S.flow_group`, and `root_on_cap=True` in `S.reference_path`, `S.place_flow` and `S.place_sheet`, root a lock on the
+  cap and keep its length `off_skin` off the head's skin. A lock that starts below the hairline is bridged up to the
+  cap along the skin. Ties and the default placement are unchanged. See Measure from Cap in section 4.
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Simplify > Keep All** (1.2.68) keeps every sampled point as an anchor, including the extra
     samples at steep edges. Use it for a precise trace. Even the lowest By Tolerance setting fits a
@@ -2569,6 +2576,98 @@ only adds the root of each converted lock and the strands.
           itself, and no hair was grown or rendered from those strokes. The interactive stroke
           (Stay Out Of Head) runs the same search. It is tested through the stroke's scripted
           form on a made-up head (`tests/through.py`), not drawn by hand in a viewport.
+    - **Root On Cap, Length Off Head** (1.2.163, from code only; no panel yet) is for a lock that hangs
+      past the hairline: blades on a cheek, a sideburn, the hem of a fringe, hair along an ear. Neither
+      measure above suits such a lock:
+      - Measured from the head (no `cap=`), the root is wherever the trace begins. On a fitted bust,
+        two cheek blades rooted 55–63 mm below the cap.
+      - Measured from the cap, the first Root Rise flies sideways to the cap's rim, and the rest of
+        the length stays where the sculpt lies. On that bust it was up to 5–6 mm inside the head's
+        cheek, because the sculpt's face is smaller than the head's.
+      - Depth and Max Height from the cap also miss the ear.
+      ```python
+      # a lock traced off a sculpt: the whole group at once
+      info = S.flow_group(sculpt, "Cheek R", faces=faces, keep_all=True,
+                          placement=dict(cap=cap, root_on_cap=True, rise=0.008, depth=0., off_skin=0.001))
+      # one stroke traced on a reference, a scalp section
+      rep = []
+      pts = S.reference_path(ref, rays, cap=cap, root_on_cap=True, depth=0.002, smooth_depth=4,
+                             rise=0.004, max_height=0.018, report=rep)
+      # lines you already have: one, or several in order across a sheet
+      pts = S.place_flow(line, cap=cap, root_on_cap=True, rise=0.008, report=rep)
+      lines, rep = S.place_sheet(lines, cap=cap, root_on_cap=True, rise=0.008)
+      ```
+      - **Length.** Depth, Deeper at Tip and Max Height are measured from the project's head (the copy
+        Check Through Head judges), not from the cap. Every point is kept at least `off_skin` (default
+        1 mm) off the head's skin. A point under the skin or nearer than that goes out along the skin's
+        normal, and its neighbours ease out with it. The curve's course between points is checked too,
+        not only the points. No traced point is dropped, added or reordered. Points that already stand
+        clear stay where they were traced, except inside that easing.
+      - **Root.** The root goes on the cap. How depends on `bridge`:
+        - `"AUTO"` (the default) decides per line:
+          - A line whose first point lies over the cap is drawn down onto it over Root Rise (0: twice
+            its height). Over the cap means within 45° of the cap's normal at its closest point, or
+            within 2 mm of the cap.
+          - A line whose first point lies beside or below the cap gets a **bridge**. The bridge is a run
+            of points from the cap's closest point up to the line's first point, at most 2 mm apart and
+            `off_skin` off the skin. It is drawn taut over the head and turns over its last 12 mm, so
+            it arrives the way the line runs.
+        - `"ALWAYS"` bridges every line. `"NEVER"` draws every line down.
+        - `lean` (0–1) moves the root toward where the line points back to.
+      - **Group.** In `flow_group` and `place_sheet`, the bridged roots are set out as one row along the
+        cap's rim. They keep each sheet's order and stay at least `root_gap` apart, so Convert keeps
+        every root. If a wall between two neighbouring lines goes under the skin, its two lines are
+        pushed out together. `tie=` cannot be used with it (a `ValueError`).
+      - **Report.** Pass `report=[]` to `reference_path` or `place_flow` to get one dict per line:
+        - `root`: "rise" or "bridge";
+        - `root_from`: how far the first point lay from the root;
+        - `side`: degrees off the cap's normal;
+        - `rise`, `bridge` and `bridge_points`;
+        - `straight`: no way over the head was found, so the bridge is straight and kept off the skin;
+        - `pushed`: the furthest any point moved off the skin;
+        - `left`: how deep the course still goes under the skin past its first 2 mm (0 is clear).
+
+        `flow_group` and `place_sheet` report the group as a whole: `bridged`, `bridge_max`,
+        `root_from_max`, `roots_row` (roots moved along the rim), `walls_mended`, `through` and
+        `walls_through`. All lengths are in world units.
+      - **Tests.** `tests/cap_root.py` runs in background Blender on a made-up head: a ball with an ear
+        and a cap open below the hairline. It checks:
+        - a cheek blade traced 5 mm inside the head is bridged onto the rim, keeps every point and
+          stays off the skin;
+        - a scalp line is drawn down under its first point and is unchanged past Root Rise;
+        - a line along the ear has nothing left under the skin;
+        - an eight-line group gets a row of roots on the rim and keeps every root after Convert;
+        - Max Height is measured from the head;
+        - the errors.
+      - **Results on a fitted bust's face locks** (background Blender, its own traces, Check Through Head
+        and the converted meshes; nothing grown or rendered):
+        - Two cheek blades: roots that lay 55–63 mm below the cap went onto its rim, with bridges of up
+          to 68 mm. Nothing is under the skin (it was 0.16 mm). Converted roots 36/36 and 45/46 (they
+          were 36/36 and 42/46). The furthest push was 4.1 mm.
+        - A sideburn by the ear: roots on the cap (they lay up to 4.7 mm off it). Through-head
+          stretches fell from 11 to 8, and the deepest from 1.7 to 1.2 mm. They are left in the ear
+          crease (see Limits).
+        - Four steps of a lock that starts on the crown: no point under the skin deeper than 0.2 mm, and
+          more roots kept (76/84, 61/66, 63/68, 16/16 against 70, 45, 50 and 16).
+        - Five fringe locks whose roots were already on the cap: the one with stretches through the
+          head (3, up to 0.9 mm) came out clear. The others were clear before, and now get bridges of
+          19–47 mm down the forehead skin from the rim to where their trace begins. That changes how
+          they look, so keep the old placement for locks that are already clear.
+        - The traced points were all kept: every line has them, in order, plus its bridge's.
+      - **Limits:**
+        - A bridge follows the head's skin and nothing else. It can cross skin that has hair over it,
+          and it cannot go under an overhang the head has no faces for.
+        - In a crease narrower than twice `off_skin` (between an ear and the head) there is no room
+          for the full distance on both sides, and long steps between traced points can still sag
+          into it. `left` and `through` count what is left. Check those locks with Check Through Head,
+          and draw them a little higher or with a smaller `off_skin`.
+        - Walls are mended only between neighbouring lines of one sheet.
+        - Roots on the rim are kept apart, but a root drawn down over the cap is not moved along it
+          (Root Gap's spread does that, as before).
+        - Max Height and Depth come from the head in this mode. A section that needs them from the cap
+          (behind an ear) is the stroke-by-stroke Measure from Cap above.
+        - Tracing a lock off a sculpt of about 2 million faces took over 2 GB of memory in background
+          Blender, whatever the placement.
     - Draw each section on the reference, about 1 % deep (3.6 mm on a life-size head), and give its strands
       Volume (Combed has it): they fill the hair's thickness down to the head. Draw a layer under it on the
       Head only where the hair underneath flows another way.
@@ -3026,6 +3125,8 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   A missed ray raises an error with its index, so a hidden turn never silently disappears.
   Since 1.2.114 a stroke that `rise` would take through the head (rooted behind an ear, with
   `cap=`) gets a longer rise; `report=[]` says what was done. See Measure from Cap above.
+  With `cap=cap, root_on_cap=True` (1.2.163) Depth and Max Height come from the head, the root goes on
+  the cap, and the length stays `off_skin` off the skin: Root On Cap, Length Off Head, above.
 - **The root** of each lock is its walls' first row: every curve's first point (a lock rooted on a
   crown's connector roots there). Draw every curve root first; the mesh's `hs_roots` says how many
   root edges it got (segs × walls, twice with symmetry). 0 means no strands from it.
