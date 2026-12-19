@@ -49,6 +49,8 @@ Hair:
   make_controllable(mat)             an older hair material rebuilt in place as a hair_material(), same look
   update_hair_material(mat)          a hair_material() from before 1.2.27 rebuilt with the newer settings, same look
   update_keep_out(hair)              update existing Keep Out Of Head modifiers, keeping their inputs
+  current_group(name, version=...)   this file's up-to-date add-on node group: the name or name.001 (1.2.166: an
+                                     older one keeps its name; new_group() builds the new one beside it)
   eevee_branch(mat)                  gives an existing hair material its EEVEE output (EEVEE can't draw hair BSDFs)
 Make the shapes (shape_tools.py, as hs.shapes; the Hair Shapes tool, HairMesh by Riel, does the same by hand):
   shapes.project(head)               a Hair Shapes project on the head
@@ -89,6 +91,7 @@ Or import it in your own script: sys.path.insert(0, <this folder>); import hair_
 import math
 import os
 import random
+import re
 import sys
 from contextlib import contextmanager
 
@@ -125,6 +128,46 @@ except ImportError:  # imported or run as a plain script
     from old_sections import make_editable  # noqa: E402,F401
 
 SHAPES = "HairShapes"
+# The add-on's node groups by their names: `base` itself, or `base` with Blender's number (base.001), which a group
+# gets when it is made while an older one holds the name, or when it comes in with hair appended from another file.
+_NUMBERED = re.compile(r"\.\d{3,}")
+
+
+def is_group(ng, base):
+    """`ng` (a node group) carries the add-on's name `base`: exactly, or with Blender's number after it (base.001).
+    An older group kept under a name like "base (v4)" (up to 1.2.165) does not."""
+    name = getattr(ng, "name", "")
+    return name == base or (name.startswith(base) and _NUMBERED.fullmatch(name[len(base):]) is not None)
+
+
+def current_group(base, tree_type="GeometryNodeTree", version=None, missing=1, test=None):
+    """This file's up-to-date add-on node group `base`, or None: one of this file's own (not linked) `tree_type` groups
+    named `base` or `base.001` and so on, whose hs_version (`missing` when it has none) is at least `version`, or
+    that passes `test(group)`. `base` itself first, then the lowest number.
+    Up to 1.2.165 a group was found by its exact name alone: when the group under that name was older, it was renamed
+    "base (vN)" and a new one built under the name. Every modifier of the older hair in the file then showed the new
+    name on its old group, scripts and add-ons that found the group by name got the new one, and a file with an
+    older groom and a newer project needed hand work to sort out. Now an older group keeps its name and its contents,
+    and new_group() builds the new one beside it."""
+    found = []
+    for ng in bpy.data.node_groups:
+        if ng.bl_idname != tree_type or ng.library is not None or not is_group(ng, base):
+            continue
+        if test(ng) if test is not None else ng.get("hs_version", missing) >= version:
+            found.append(ng)
+    found.sort(key=lambda ng: (ng.name != base, len(ng.name), ng.name))
+    return found[0] if found else None
+
+
+def new_group(base, tree_type="GeometryNodeTree", version=None):
+    """A new, empty add-on node group `base`. An older one keeps its name, contents and modifiers: when it holds
+    `base`, Blender names the new one base.001 (current_group() finds it by that)."""
+    ng = bpy.data.node_groups.new(base, tree_type)
+    if version is not None:
+        ng["hs_version"] = version
+    return ng
+
+
 CORE = "AO Shapes to Hair"
 CORE_VERSION = 5  # 2: mesh shapes rooted by crease or UV seam, smoothed and made denser; 3: one whole strand per root;
 #                   4: each guide's hs_streak (its index), which children made from it keep; 5: Even Roots
@@ -1414,13 +1457,10 @@ def even_roots_group():
     the mesh's under its halfway point). A mirrored lock rooted on the mirror plane has its copy's roots on the very
     same points, and the nearest guide root could be the copy's: blended guides then ran from one side lock to the
     other, a curtain over the face (oni Hime side bangs, 2026-12-11)."""
-    ng = bpy.data.node_groups.get(EVEN)
-    if ng is not None and ng.get("hs_version", 1) >= EVEN_VERSION:
-        return ng
+    ng = current_group(EVEN, version=EVEN_VERSION)
     if ng is not None:
-        ng.name = f"{EVEN} (v{ng.get('hs_version', 1)})"
-    ng = bpy.data.node_groups.new(EVEN, "GeometryNodeTree")
-    ng["hs_version"] = EVEN_VERSION
+        return ng
+    ng = new_group(EVEN, version=EVEN_VERSION)  # an older one in this file stays as it is, for the guides that use it
     io = ng.interface
     io.new_socket("Mesh", in_out="INPUT", socket_type="NodeSocketGeometry")
     io.new_socket("Guides", in_out="INPUT", socket_type="NodeSocketGeometry")
@@ -1604,6 +1644,15 @@ def even_roots_group():
     return ng
 
 
+def _core_current(ng):
+    """A guides group of this version whose Even Roots (if it has one) is of this version too."""
+    if ng.get("hs_version", 1) < CORE_VERSION:
+        return False
+    fill = next((n for n in ng.nodes if n.bl_idname == "GeometryNodeGroup" and n.node_tree
+                 and n.node_tree.name.startswith(EVEN)), None)
+    return fill is None or fill.node_tree.get("hs_version", 1) >= EVEN_VERSION
+
+
 def core_group():
     """The node group that turns a collection of locks into guide hairs, built from scratch:
     curves -> resample -> mark the start ring -> tube mesh (Curve Circle profile, Scale = radius) ->
@@ -1616,17 +1665,12 @@ def core_group():
     few big low-poly shapes give guides that follow their surface, not one guide per original vertex.
     Version 3: a HairMesh lock's own loops (hs_row) stand in for the hops, which shortcut through tips that meet, and
     every root gets one whole strand where Mesh to Curve cut the strands into pieces where columns meet."""
-    ng = bpy.data.node_groups.get(CORE)
-    if ng is not None and ng.get("hs_version", 1) >= CORE_VERSION:
-        fill = next((n for n in ng.nodes if n.bl_idname == "GeometryNodeGroup" and n.node_tree
-                     and n.node_tree.name.startswith(EVEN)), None)
-        if fill is not None:  # a newer Even Roots goes into the existing guides group
-            fill.node_tree = even_roots_group()
+    ng = current_group(CORE, test=_core_current)
+    if ng is not None:
         return _drop_previews(ng)
-    if ng is not None:  # an older one in this file: keep it for the modifiers that use it, build the new one
-        ng.name = f"{CORE} (v{ng.get('hs_version', 1)})"
-    ng = bpy.data.node_groups.new(CORE, "GeometryNodeTree")
-    ng["hs_version"] = CORE_VERSION
+    # an older one in this file (or one with an older Even Roots inside) stays as it is, for the hair that uses it:
+    # up to 1.2.165 a newer Even Roots was put into it, which changed every older groom's guides in the file
+    ng = new_group(CORE, version=CORE_VERSION)
     io = ng.interface
     io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     s = io.new_socket("Shapes", in_out="INPUT", socket_type="NodeSocketCollection")
@@ -1930,13 +1974,11 @@ def keep_out_group():
     must also have got there through it (went_in() below): hair that passes an open edge and hangs on the
     inner side of the faces there has not, wherever its nearest point of the mesh lies, and stays where
     it is. report() counts by the same rule (_strand_depth)."""
-    ng = bpy.data.node_groups.get(KEEP_OUT)
-    if ng is not None and ng.get("hs_version", 1) >= KEEP_OUT_VERSION:
+    ng = current_group(KEEP_OUT, version=KEEP_OUT_VERSION)
+    if ng is not None:
         return ng
-    if ng is not None:  # an older one in this file: keep it for the modifiers that use it, build the new one
-        ng.name = f"{KEEP_OUT} (v{ng.get('hs_version', 1)})"
-    ng = bpy.data.node_groups.new(KEEP_OUT, "GeometryNodeTree")
-    ng["hs_version"] = KEEP_OUT_VERSION
+    # an older one in this file keeps its name and contents for the hair that uses it (update_keep_out() moves hair on)
+    ng = new_group(KEEP_OUT, version=KEEP_OUT_VERSION)
     ng.is_modifier = True
     io = ng.interface
     io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
@@ -2453,20 +2495,18 @@ def clear_of_group():
     """Geometry Nodes: every strand with a point inside the Object (a closed mesh) or within Margin of it is deleted
     whole. Inside = a ray straight up first meets a face from behind: exact on thin shells, where the nearest face's
     normal flips at the edges and gives far points as inside. See clear_of()."""
-    ng = bpy.data.node_groups.get(CLEAR_OF)
-    if ng and any(n.bl_idname == "GeometryNodeRaycast" for n in ng.nodes):
+    ng = current_group(CLEAR_OF, test=lambda g: any(n.bl_idname == "GeometryNodeRaycast" for n in g.nodes))
+    if ng is not None:
         return ng
-    if ng:  # 1.2.64's nearest-normal test: rebuild in place, the modifiers keep the group
-        ng.nodes.clear()
-    else:
-        ng = bpy.data.node_groups.new(CLEAR_OF, "GeometryNodeTree")
-        ng.is_modifier = True
-        io = ng.interface
-        io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
-        io.new_socket("Object", in_out="INPUT", socket_type="NodeSocketObject")
-        s = io.new_socket("Margin", in_out="INPUT", socket_type="NodeSocketFloat")
-        s.default_value, s.subtype = 0.0005, "DISTANCE"
-        io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    # 1.2.64's nearest-normal test stays as it is for the hair that uses it (up to 1.2.165 it was rebuilt in place)
+    ng = new_group(CLEAR_OF)
+    ng.is_modifier = True
+    io = ng.interface
+    io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    io.new_socket("Object", in_out="INPUT", socket_type="NodeSocketObject")
+    s = io.new_socket("Margin", in_out="INPUT", socket_type="NodeSocketFloat")
+    s.default_value, s.subtype = 0.0005, "DISTANCE"
+    io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     N, L = ng.nodes.new, ng.links.new
     gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
     info = N("GeometryNodeObjectInfo")
@@ -2941,13 +2981,12 @@ def thin_tips_group():
     near full length and a few are cut a lot (Amount x random^Bias). It breaks up a blunt or stepped edge
     (the flat ends of cards, say) without thinning the whole lock like an even random trim. Clump Amount
     adds a cut shared by every strand of a clump (the hs_clump attribute big_clumps() writes), so whole
-    clumps end at different lengths. An older copy in the file is rebuilt in place."""
-    ng = bpy.data.node_groups.get(THIN)
-    if ng and any(getattr(i, "name", "") == "Clump Amount" for i in ng.interface.items_tree):
+    clumps end at different lengths. An older copy in the file is left as it is (up to 1.2.165 it was rebuilt in
+    place, its modifiers' settings lost); thin_tips() moves a hair on to this one."""
+    ng = current_group(THIN, test=lambda g: any(getattr(i, "name", "") == "Clump Amount" for i in g.interface.items_tree))
+    if ng is not None:
         return ng
-    ng = ng or bpy.data.node_groups.new(THIN, "GeometryNodeTree")
-    ng.interface.clear()
-    ng.nodes.clear()
+    ng = new_group(THIN)  # an older one (no Clump Amount) stays as it is, for the hair that uses it
     io = ng.interface
     io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     s = io.new_socket("Amount", in_out="INPUT", socket_type="NodeSocketFloat")
@@ -3148,13 +3187,10 @@ def volume_group():
     sheet floats off the head at its edges. Roots on the scalp stay there (no gap, no move). Only within Reach of the
     head, fading out by 1.5 x Reach, so hair hanging free (a lock past the shoulder) is left alone; the move is
     smoothed along each strand (Smooth steps), so a strand over a dip of the head doesn't kink."""
-    ng = bpy.data.node_groups.get(VOLUME)
-    if ng is not None and ng.get("hs_version", 1) >= VOLUME_VERSION:
-        return ng
+    ng = current_group(VOLUME, version=VOLUME_VERSION)
     if ng is not None:
-        ng.name = f"{VOLUME} (v{ng.get('hs_version', 1)})"
-    ng = bpy.data.node_groups.new(VOLUME, "GeometryNodeTree")
-    ng["hs_version"] = VOLUME_VERSION
+        return ng
+    ng = new_group(VOLUME, version=VOLUME_VERSION)  # an older one stays as it is, for the hair that uses it
     ng.is_modifier = True
     io = ng.interface
     io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
@@ -3291,13 +3327,10 @@ def layers_group():
     copies shown in the viewport (renders get all). Each first-layer copy and its copies share an hs_streak,
     which the hair material's Streaks colour together. Flyaways gives a fraction of the second-layer strands
     more wander away from the root, without adding another object or changing the number of strands."""
-    ng = bpy.data.node_groups.get(LAYERS)
-    if ng is not None and ng.get("hs_version", 1) >= LAYERS_VERSION:
-        return ng
+    ng = current_group(LAYERS, version=LAYERS_VERSION)
     if ng is not None:
-        ng.name = f"{LAYERS} (v{ng.get('hs_version', 1)})"
-    ng = bpy.data.node_groups.new(LAYERS, "GeometryNodeTree")
-    ng["hs_version"] = LAYERS_VERSION
+        return ng
+    ng = new_group(LAYERS, version=LAYERS_VERSION)  # an older one stays as it is, for the hair that uses it
     ng.is_modifier = True
     io = ng.interface
     io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
@@ -3475,24 +3508,24 @@ def clump_map_group():
     Factor when the clumps gather only near the tips (version 6).
     Version 1 (cubes, centred on the lowest-numbered strand) left long straight slits: a cube's first strand
     can sit at its edge, so its clump pulled a whole cube's width sideways, away from the next one. Versions 2
-    and 3 put every strand in a clump of its own (see the seed shift below). An older copy in the file is
-    rebuilt in place (its old inputs stay, so its modifiers keep their values)."""
-    ng = bpy.data.node_groups.get(CLUMP_MAP)
-    if ng is not None and ng.get("hs_version", 1) >= CLUMP_MAP_VERSION:
+    and 3 put every strand in a clump of its own (see the seed shift below). An older copy in the file is left as
+    it is for the hair that uses it (up to 1.2.165 it was rebuilt in place); big_clumps() moves a hair on to this one,
+    setting every input."""
+    ng = current_group(CLUMP_MAP, version=CLUMP_MAP_VERSION)
+    if ng is not None:
         return ng
-    if ng is None:
-        ng = bpy.data.node_groups.new(CLUMP_MAP, "GeometryNodeTree")
-        io = ng.interface
-        io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
-        s = io.new_socket("Size", in_out="INPUT", socket_type="NodeSocketFloat")
-        s.default_value, s.min_value, s.subtype = 0.012, 0.0005, "DISTANCE"
-        s.description = "How big a clump is: strands within about this distance of each other clump together"
-        s = io.new_socket("Along", in_out="INPUT", socket_type="NodeSocketFloat")
-        s.default_value, s.min_value, s.max_value = 0.6, 0.0, 1.0
-        s.description = "Where along the strands (0 root, 1 tip) they are grouped"
-        s = io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
-        s.description = "Moves the cells, for different clumps"
-        io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    ng = new_group(CLUMP_MAP)  # an older one stays as it is, for the hair that uses it (big_clumps() moves hair on)
+    io = ng.interface
+    io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    s = io.new_socket("Size", in_out="INPUT", socket_type="NodeSocketFloat")
+    s.default_value, s.min_value, s.subtype = 0.012, 0.0005, "DISTANCE"
+    s.description = "How big a clump is: strands within about this distance of each other clump together"
+    s = io.new_socket("Along", in_out="INPUT", socket_type="NodeSocketFloat")
+    s.default_value, s.min_value, s.max_value = 0.6, 0.0, 1.0
+    s.description = "Where along the strands (0 root, 1 tip) they are grouped"
+    s = io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
+    s.description = "Moves the cells, for different clumps"
+    io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     io = ng.interface
     have = {getattr(i, "name", "") for i in io.items_tree if getattr(i, "in_out", "") == "INPUT"}
     if "Surface" not in have:
@@ -3824,13 +3857,10 @@ def _shader_group(name, inputs, outputs):
     """A shader node group (rebuilt when older than MAT_GROUPS_VERSION): inputs (name, kind, default, min, max,
     subtype, description), outputs (name, kind). Returns (group, _Nodes, group input node, group output node), or
     (group, None, None, None) when it is already there."""
-    ng = bpy.data.node_groups.get(name)
-    if ng is not None and ng.get("hs_version", 1) >= MAT_GROUPS_VERSION:
-        return ng, None, None, None
+    ng = current_group(name, "ShaderNodeTree", MAT_GROUPS_VERSION)
     if ng is not None:
-        ng.name = f"{name} (v{ng.get('hs_version', 1)})"
-    ng = bpy.data.node_groups.new(name, "ShaderNodeTree")
-    ng["hs_version"] = MAT_GROUPS_VERSION
+        return ng, None, None, None
+    ng = new_group(name, "ShaderNodeTree", MAT_GROUPS_VERSION)  # an older one stays, for the materials that use it
     for sname, kind, default, lo, hi, subtype, desc in inputs:
         s = ng.interface.new_socket(sname, in_out="INPUT", socket_type=kind)
         if kind == "NodeSocketFloat":

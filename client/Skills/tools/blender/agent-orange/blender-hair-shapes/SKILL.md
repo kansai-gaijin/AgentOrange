@@ -227,8 +227,9 @@ Then the rules carry through every step:
     - **A file that still has the older group must be updated.** Hair grown before 1.2.123
       keeps the group it was grown with. Run `hs.update_keep_out(hair_objects)`. It gives the
       modifiers the new group, keeps their Head, Cap, Avoid, Margin and Reach, and returns how
-      many it changed. The old group stays in the file as "AO Keep Out Of Head (v4)" for
-      modifiers not yet updated. Hair grown from 1.2.123 on gets version 5.
+      many it changed. The old group stays in the file for modifiers not yet updated: under its own
+      name from 1.2.166, as "AO Keep Out Of Head (v4)" in files changed by 1.2.123–1.2.165 (see
+      "Older grooms keep their node groups" in the Gotchas). Hair grown from 1.2.123 on gets version 5.
     - What `report` counts, the modifier moves when the point is within Reach and mostly behind
       its nearest face. What the modifier leaves because it is past an open edge, `report` does
       not count. They still differ here:
@@ -3929,5 +3930,37 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   `hs.strand_counts` counts what renders without evaluating it, and `hs.render_density` shows it in
   the viewport under a strand limit (see "Check the strands").
   Baked strands are all real, so bake and brush big sections one at a time.
+- **Older grooms keep their node groups** (1.2.166). The add-on's node groups carry a version (`hs_version`).
+  - Up to 1.2.165, Grow Hair found a group only by its exact name. When the group under that name was older, it
+    was renamed "<name> (vN)" and the new one was built under the name. This applied to AO Keep Out Of Head,
+    HS Strand Layers, HS Volume, AO Shapes to Hair, AO Even Roots, the hair material's groups, AO Bun Shape and
+    AO Braid Weave.
+    - So a new project in a file with an older groom changed every older hair object's modifiers, hidden ones
+      included: they showed the new name on their old group.
+    - Anything that found the group by its name got the new one.
+    - HS Thin Tips, HS Clear Of and HS Clump Map were rebuilt in place instead. That changed the older hair itself,
+      and Thin Tips lost its modifiers' settings.
+  - From 1.2.166, an older group keeps its name, its contents and its modifiers.
+    - The new group is built beside it with Blender's number: "AO Keep Out Of Head.001".
+    - Later grows, other projects and the file opened again all reuse it: `hs.current_group(name, version=...)`
+      takes the plain name first, then the lowest number.
+    - Only this file's own groups of the right kind count, never linked ones. A "(vN)" name always counts as old.
+    - AO Shapes to Hair whose Even Roots inside is older is not patched any more. A new AO Shapes to Hair.001 is
+      built.
+    - The Settings panel, the Viewport slider, strand counts and the cap and version checks read the numbered
+      names as the plain ones.
+  - Older hair moves to the new group only when you ask, one object at a time: `hs.update_keep_out(hair)`,
+    `hs.strand_layers`, `hs.fill_volume`, `hs.thin_tips`, `hs.big_clumps`, `hs.update_hair_material(mat)`
+    (the panel's Update Material), a bun's covering, or growing that section again. Each one keeps the settings
+    it always kept.
+  - Files changed by 1.2.123–1.2.165 keep their "(vN)" names: 1.2.166 renames nothing, so rename them back by
+    hand if you need to. First give the newer group a numbered name, then give the old group its name back.
+  - Blender leaves a group with no users out of a save, as with any data: an old group that every hair has moved
+    off is gone after saving.
+  - Limitation: a group you duplicated yourself (".001") that still carries the current `hs_version` counts as
+    current when the plain name holds an older group, edits and all. Rename a copy you edit.
+  - `tests/group_reuse.py`: a made-up file with an older groom grown and then made older, and a second project
+    grown beside it. Every old group keeps its name, contents and modifiers, and the new hair gets the .001
+    groups, reused after a save and reload. On 1.2.162, 28 of its checks fail.
 - **Where the method comes from:** the mesh-to-hair technique shared by Xeofrios (80 Level, 2023)
   and others. This script is Agent Orange's own build of it.

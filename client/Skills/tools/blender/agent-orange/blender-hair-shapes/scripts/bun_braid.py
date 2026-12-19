@@ -176,13 +176,12 @@ def bun_shape_group():
     """The AO Bun Shape node group (see the module's notes). Inputs: Scalp (the hair cap or the head), Flip, Opening
     (the hole's radius round the point nearest the scalp, for a mesh with no open edge), Swirl (the turn at the tips,
     an angle). Its output is the shape with crease_edge on the root edges and hs_hops on every vertex."""
-    ng = bpy.data.node_groups.get(BUN_SHAPE)
-    if ng is not None and ng.get("hs_version", 0) >= BUN_SHAPE_VERSION:
+    hs = _hs()
+    ng = hs.current_group(BUN_SHAPE, version=BUN_SHAPE_VERSION, missing=0)
+    if ng is not None:
         return ng
-    if ng is not None:  # an older one in this file: kept for its modifiers, a new one built
-        ng.name = f"{BUN_SHAPE} (v{ng.get('hs_version', 0)})"
-    ng = bpy.data.node_groups.new(BUN_SHAPE, "GeometryNodeTree")
-    ng["hs_version"] = BUN_SHAPE_VERSION
+    # an older one in this file keeps its name and contents for its modifiers (up_to_date() moves a shape on)
+    ng = hs.new_group(BUN_SHAPE, version=BUN_SHAPE_VERSION)
     ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     _socket(ng, "Scalp", "NodeSocketObject", tip="The hair cap (or the head): the root is the open edge nearest it")
     _socket(ng, "Flip", "NodeSocketBool", False, tip="The root is the open edge farthest from the scalp instead "
@@ -1327,13 +1326,11 @@ def braid_weave_group():
     them for the Braid along Curve button: one every 2 mm, at least 96. The random lengths and leans of the tail
     (Tail Stagger, Tail Locks) are drawn by Blender's Random Value from Seed, not Python's random: their numbers
     differ from braid()'s, their ranges are the same."""
-    ng = bpy.data.node_groups.get(BRAID_WEAVE)
-    if ng is not None and ng.get("hs_version", 0) >= BRAID_WEAVE_VERSION:
-        return ng
+    hs = _hs()
+    ng = hs.current_group(BRAID_WEAVE, version=BRAID_WEAVE_VERSION, missing=0)
     if ng is not None:
-        ng.name = f"{BRAID_WEAVE} (v{ng.get('hs_version', 0)})"
-    ng = bpy.data.node_groups.new(BRAID_WEAVE, "GeometryNodeTree")
-    ng["hs_version"] = BRAID_WEAVE_VERSION
+        return ng
+    ng = hs.new_group(BRAID_WEAVE, version=BRAID_WEAVE_VERSION)  # an older one stays as it is, for its modifiers
     ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     _socket(ng, "Width Top", "NodeSocketFloat", 0.014, 0.001, 1.0, "DISTANCE",
             "The strands' swing where the braid starts: the braid is about 1.8 x this across")
