@@ -582,7 +582,9 @@ ornaments):
     through the opening. The lock keeps its cross-section, scaled to fill 70 % of the opening, so
     walls don't cross on the way down and the roots lie apart. By hand: Curves to Hair Shapes >
     Root End > **Hangs From Tie**, then pick the tie. The hole runs along the tie's local Z, as
-    `hs.tie` makes it. An Empty at the spot works too, its display size the opening.
+    `hs.tie` makes it. An Empty at the spot works too, its display size the opening. Opening
+    Fill and Keep Every Traced Point sit under Tie (1.2.174, see "Keep Every Traced Point and
+    Opening Fill by hand").
     - A trace over a whole plume can run up one lock, past the tie and on down the next: it is cut at
       the tie. One that rounds a blunt tip and comes back up the other side is cut at the tip.
       `S.tie_lines(lines, tie)` does both for your own lines. `S.through_tie(lines, tie, cap)` adds
@@ -632,7 +634,8 @@ ornaments):
         one line tells that, so trace no piece of a flick alone.
       - Curves to Hair Shapes > Hangs From Tie does the same and names the unsure curves' count
         in its report, and since 1.2.120 the count of curves with a kink on the way from the tie
-        (since 1.2.124 an S-bend counts). It does not name the hooks.
+        (since 1.2.124 an S-bend counts). Since 1.2.174 it also counts the traced points it left
+        out (hooks among them), or with Keep Every Traced Point the hooks it kept.
       - Checked on the traced lines of one hair15 pigtail lock, in background, with a sphere
         standing in for the head. Of its 15 lines one is a 6.6 cm piece along the flick, its
         ends 29.7 and 29.9 cm from the tie, the tip the nearer. Before, it began at the tip.
@@ -1312,8 +1315,8 @@ ornaments):
       - **What it does not do.** A kept hook, or a point that lies beside or on the band, is kept as
         traced and is not smoothed. Its join can be sharp. `tie_kinks` lists it when it turns more
         than 60 degrees, and `tie_band` lists a trace on the band. Look at those curves before growing
-        them. Keep the default where they would grow as spikes. Curves to Hair Shapes > Hangs From Tie
-        has no option for it yet.
+        them. Keep the default where they would grow as spikes. By hand: Curves to Hair Shapes > Hangs
+        From Tie > Keep Every Traced Point (1.2.174, next note).
       - **Tested on made-up lines** (`tests/tie.py`, `test_keep_points`).
         - Lines with a hook of one point and of two: the default leaves out 1 and 2 points, and
           `dropped` and `hooks` say so. With `keep_points` every curve ends in its whole line with no
@@ -1331,6 +1334,40 @@ ornaments):
           opening. Both groups convert.
         - The older tie, flow, cap root and hidden tests pass unchanged.
         - Not run: the scene, real traced tails, the rest stage, growing the hair, any picture.
+    - **Keep Every Traced Point and Opening Fill by hand** (1.2.174). Curves to Hair Shapes > Root End
+      Hangs From Tie now shows both under Tie, and only there.
+      - **Opening Fill** (0.7) is `fill`: the share of the opening the lock's cross-section fills.
+        Lower draws the lock in from the band. 0.7 makes exactly the curves it made before.
+      - **Keep Every Traced Point** (off) is `keep_points=True`. Each curve ends in its whole
+        spline, point for point: the points inside the opening and a hook stay. A short piece left
+        by the cut at the tie stays, as it always did here (this dialog has no Shortest Line). The
+        roots and places in the opening are the default's.
+      - **What it still changes.** Points within 0.1 mm of the point before are merged, since a
+        step of no length makes no curve. A spline whose points all lie within 0.1 mm of its first
+        is left out. Anchors is greyed out and not used. Leave Out Stubs still leaves out what it
+        finds, and an INFO line in the panel says so while it is over 0: set it to 0 to keep every
+        curve. Merge Roots is still yours to set.
+      - **What it says.** With the option off: the traced points left out at the tie and on how
+        many curves, pointing at the option. With it on: how many curves keep a hook, how many
+        doubled points were merged. Both ways: curves with a traced point on a mesh tie's band, and
+        pieces left out with no step. The count of sharp joins is as before; a kept hook's join is
+        often one of them. Check those curves before growing.
+      - **Tested on made-up lines** (`tests/tie.py`, `test_keep_points_operator`), through
+        `bpy.ops` in background Blender. A closed lock of 7 lines, two with hooks of one and two
+        points and one with a doubled point: off, 7 curves and "3 traced points on 2 curves left
+        out". On, the same 7 roots, every curve ends in its spline, "2 keep a hook", "1 doubled
+        point merged". A plume traced from inside the opening, with a line on the cord, a line
+        cut at the tie into a 12 mm piece and the rest, and a 0.05 mm speck: 11 curves both ways,
+        the band hit and the speck named both ways. Fill 0.35 keeps the places within 35 % of the
+        opening. Anchors 6 with the option on gives the whole splines. Leave Out Stubs 0.8 still
+        leaves curves out, and those it keeps are whole. The redo panel was drawn into a stand-in
+        layout for its conditions.
+      - With the option off, four made-up runs gave the same anchors as 1.2.173, number for number
+        (a one-off script, not in the tests): two at the defaults, one with Leave Out Stubs 0.8 and
+        Spread Roots, one with Anchors 12. Only the report has more in it. The tie, flow and panels
+        tests pass.
+      - Not tried by hand: the redo panel in a Blender window, real traced tails, the scene,
+        growing the hair, any picture.
     - A closed lock left with two lines gets one wall, a ribbon (1.2.94). Before, it got no wall and
       converted to nothing.
     - **Wide point spacing at a tie** (1.2.96). On long strokes the usual distance between points

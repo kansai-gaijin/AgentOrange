@@ -3,6 +3,7 @@
 import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import bmesh
 import bpy
@@ -1530,6 +1531,168 @@ def test_keep_points(head, tie):
     bpy.data.objects.remove(ref)
 
 
+class Recorder:
+    """a stand-in for the redo panel's layout (Blender draws nothing in background): what it offers, in order, and
+    whether each row is active"""
+    def __init__(self, drawn, active=True):
+        self.__dict__.update(_drawn=drawn, _active=active)
+
+    def __setattr__(self, name, value):
+        if name == "active":
+            self.__dict__["_active"] = self._active and value
+
+    def row(self, **_kw):
+        return Recorder(self._drawn, self._active)
+
+    column = row
+
+    def prop(self, _data, name, **_kw):
+        self._drawn.append((name, self._active))
+
+    def prop_search(self, _data, name, *_a, **_kw):
+        self._drawn.append((name, self._active))
+
+    def label(self, text='', **_kw):
+        self._drawn.append(("label: " + text, self._active))
+
+
+def test_keep_points_operator(head, tie):
+    """Curves to Hair Shapes > Root End Hangs From Tie > Keep Every Traced Point and Opening Fill (1.2.174): the
+    dialog's counterpart to through_tie(keep_points=, fill=) of 1.2.168, run as the real operator. Off, it makes the
+    curves it made before and now says what it left out; on, every curve ends in its whole spline, point for point,
+    the roots are the same, and the report names the kept hooks, the band hit and the doubled point it merged."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    flow = shapes._mods()[1]('blender.flow')
+    op = oc.HAIRMESH_OT_curves_to_shapes
+    c, a, r, _foot = oc.tie_frame(tie, head)
+    top = TIE_CENTRE + Vector((.04, 0., 0.))
+    down = Vector((0., 0., -1.))
+
+    def fall(i, n, start, end, lock=.012):
+        t = math.tau * i / n
+        first = top + Vector((math.cos(t), math.sin(t), 0.)) * lock + down * start
+        return [first + down * (.01 * k) for k in range(int(round((end - start) / .01)) + 1)]
+
+    def aside(degrees, size):
+        return Vector((0., math.sin(math.radians(degrees)), math.cos(math.radians(degrees)))) * size
+
+    # A: a closed lock whose lines begin far down it, two of them with a hook (one point, two points), one with a
+    # doubled point (a step of no length).
+    one = [fall(0, 7, .10, .30)[0] + aside(55, .0094)] + fall(0, 7, .10, .30)
+    two = fall(3, 7, .15, .30)
+    two = [two[0] + aside(60, .004) + aside(70, .004), two[0] + aside(60, .004)] + two
+    lock = [one, fall(1, 7, .13, .30), fall(2, 7, .13, .30), two] + [fall(i, 7, s, .30) for i, s in
+                                                                     zip((4, 5, 6), (.15, .20, .20))]
+    lock[1] = lock[1][:3] + [lock[1][2].copy()] + lock[1][3:]
+    # B: a plume whose traces begin inside the opening, a line that begins on the cord, a line that passes the
+    # opening (cut there into a 12 mm piece and the rest) and a piece under 0.1 mm.
+    plume_lines = plume(out=.003, radius=.004, way=(1., 0., .3))
+    cord = c + Vector((0., 0., .012)) + a * .001
+    plume_lines.append([cord, cord + Vector((.005, 0., .003))] +
+                       [cord + Vector((.009 + .008 * k, 0., .005 + .004 * k)) for k in range(10)])
+    plume_lines.append([c + a * .005 + Vector((0., 0., .012 - .003 * k)) for k in range(50)])
+    speck = top + down * .1 + Vector((0., .05, 0.))
+    plume_lines.append([speck, speck + Vector((0., 0., -.00005))])
+
+    said, commit = [], oc.select.commit
+
+    def heard(*args, **kw):                                         # (the real operator; what it reports kept to read)
+        if kw.get("msg"):
+            said.append(kw["msg"])
+        return commit(*args, **kw)
+    oc.select.commit = heard
+
+    def run(name, lines, **kw):
+        """the operator on a curve object of `lines`: the curves it made (world anchors), what it said, and the
+        lines as it reads them off the spline object (float points), cut at the tie"""
+        ob = flow.curve_object(lines, name)
+        bpy.ops.object.select_all(action='DESELECT')
+        root, project = shapes._current()
+        ob.select_set(True)
+        root.select_set(True)
+        bpy.context.view_layer.objects.active = root
+        before = set(project.items)
+        del said[:]
+        opts = dict(root_end='TIE', tie=tie.name, join=0., stubs=0., hide_source=False)
+        assert bpy.ops.hairmesh.curves_to_shapes(**{**opts, **kw}) == {'FINISHED'}
+        project = shapes._current()[1]
+        made = [anchors_of(i) for i, it in project.items.items() if i not in before and it.type == 'curve']
+        traced = oc.tie_lines([oc.spline_points(ob, sp) for sp in ob.data.splines], tie)
+        shapes.delete([i for i in project.items if i not in before and project.items[i].type == 'group'])
+        bpy.data.objects.remove(ob)
+        return made, said[-1], [l for l in (oc.dedupe(l) for l in traced) if len(l) >= 2]
+
+    def ends_in(curve, line):
+        return len(curve) >= len(line) and all((p - q).length < 1e-6 for p, q in zip(curve[-len(line):], line))
+
+    def whole(made, lines):
+        """every curve ends in one of the lines exactly, each line once, and no two points of a curve are one"""
+        left = list(range(len(lines)))
+        for m in made:
+            k = next((k for k in left if ends_in(m, lines[k])), None)
+            if k is None or min((q - p).length for p, q in zip(m, m[1:])) <= oc.DUP:
+                return False
+            left.remove(k)
+        return not left
+
+    try:
+        for name, lines, walls in (("Lock", lock, 'CLOSED'), ("Plume", plume_lines, 'NONE')):
+            plain, plain_said, traced = run(name, lines, walls=walls)
+            kept, kept_said, _traced = run(name, lines, walls=walls, keep_points=True)
+            print(f"keep_points operator, {name}:\n  off: {plain_said}\n  on:  {kept_said}")
+            # No line goes either way (Leave Out Stubs 0): the short piece left by the cut stays.
+            assert len(plain) == len(kept) == len(traced), (len(plain), len(kept), len(traced))
+            assert whole(kept, traced) and not whole(plain, traced)
+            for p, k in zip(plain, kept):                               # the same roots and places in the opening
+                assert (p[0] - k[0]).length < 1e-9 and on_head(head, k[0])
+            assert "Keep Every Traced Point keeps them" in plain_said and "left out at the tie" not in kept_said
+            if name == "Lock":
+                assert "3 traced points on 2 curves left out at the tie" in plain_said, plain_said
+                assert "2 keep a hook" in kept_said and "1 doubled point merged" in kept_said, kept_said
+                assert "merged" not in plain_said and "hook," not in plain_said
+            else:
+                assert "merged" not in kept_said, kept_said             # (the speck's second point is the piece's)
+                for said_now in (plain_said, kept_said):                # (a trace on the band is one both ways)
+                    assert "1 has a traced point on the tie's band" in said_now, said_now
+                    assert "1 piece left out: every point within 0.1 mm" in said_now, said_now
+        # Opening Fill: the places in the opening within that share of it (the default 0.7 makes the curves above).
+        def spread(made):
+            return max((p - c).length for m in made for p in m if abs((p - c).dot(a)) < 1e-6)
+        wide, _s, _t = run("Lock", lock, walls='CLOSED', keep_points=True)
+        narrow, _s, _t = run("Lock", lock, walls='CLOSED', keep_points=True, fill=.35)
+        assert spread(narrow) <= .35 * r + 1e-5 and spread(wide) > spread(narrow) + .001, (spread(narrow), spread(wide))
+        # Anchors resamples the splines; with every traced point kept it is not used, and the report says so.
+        resampled, said_now, traced = run("Lock", lock, walls='CLOSED', keep_points=True, anchors=6)
+        assert whole(resampled, traced) and "Anchors not used" in said_now, said_now
+        # Leave Out Stubs still leaves out what it finds (asked for): a short piece goes, and the rest stay whole.
+        stubbed, said_now, traced = run("Plume", plume_lines, walls='NONE', keep_points=True, stubs=.8)
+        assert len(stubbed) < len(traced) and all(any(ends_in(m, l) for l in traced) for m in stubbed), said_now
+        assert "left out" in said_now
+    finally:
+        oc.select.commit = commit
+    # The redo panel: Opening Fill and Keep Every Traced Point only under Hangs From Tie, Anchors greyed out while
+    # every point is kept, and a note when Leave Out Stubs would still leave curves out.
+    rna = bpy.ops.hairmesh.curves_to_shapes.get_rna_type()
+
+    def drawn(**kw):
+        got = []
+        props = {k: p.default for k, p in rna.properties.items() if k != "rna_type"}
+        stand_in = SimpleNamespace(**{**props, **kw}, layout=Recorder(got))
+        stand_in.layout.use_property_split = True
+        op.draw(stand_in, bpy.context)
+        return got
+    names = [n for n, _on in drawn()]
+    assert "fill" not in names and "keep_points" not in names and ("anchors", True) in drawn()
+    tied = drawn(root_end='TIE')
+    assert [n for n, _on in tied if n in ("tie", "fill", "keep_points")] == ["tie", "fill", "keep_points"]
+    assert ("anchors", True) in tied and not any(n.startswith("label") for n, _on in tied)
+    keeping = drawn(root_end='TIE', keep_points=True)
+    assert ("anchors", False) in keeping and ("label: Leave Out Stubs still applies: 0 keeps every curve", True) in keeping
+    assert not any(n.startswith("label") for n, _on in drawn(root_end='TIE', keep_points=True, stubs=0.))
+    assert ("anchors", True) in drawn(root_end='HIGHER', keep_points=True)
+    assert abs(rna.properties["fill"].default - oc.TIE_FILL) < 1e-6 and not rna.properties["keep_points"].default
+
+
 if __name__ == "__main__":
     head_object, tie_object = scene()
     test_frame(head_object, tie_object)
@@ -1553,4 +1716,5 @@ if __name__ == "__main__":
     test_relayed_tail(head_object, tie_object)
     test_near_plume(head_object, tie_object)
     test_keep_points(head_object, tie_object)
+    test_keep_points_operator(head_object, tie_object)
     print("Tie checks passed")

@@ -3707,6 +3707,10 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                             description='Root End Tips At: the mesh the hair is gathered into (a bun, a ponytail), or a bun\'s gather point; each curve ends at its end nearer it')
     tie: StringProperty(name='Tie', default='',
                         description='Root End Hangs From Tie: the elastic the hair hangs from, its hole along its local Z (a torus as added, or an Empty at the spot). A curve that passes the tie between its ends is cut there into two')
+    fill: FloatProperty(name='Opening Fill', default=TIE_FILL, min=0.05, max=1.0, subtype='FACTOR',
+                        description="Root End Hangs From Tie: how much of the tie's opening the lock fills where it passes through. The curves keep their places round the lock, scaled to this share of the hole (never enlarged), and their roots lie the same way under the tie. Lower draws the lock in, away from the band; higher spreads its roots wider")
+    keep_points: BoolProperty(name='Keep Every Traced Point', default=False,
+                              description="Root End Hangs From Tie: each curve ends in its whole spline, point for point. Off, the points inside the tie's opening and a hook (a first point or two that step off the way the line runs on) are left out, and the report counts them. The roots and the places in the opening are the same either way: only the way from the opening to each line's first point changes. A kept hook or a traced point on the tie's band can make a sharp join: the report names them, so check those curves before growing. Anchors is not used. Points within 0.1 mm of the point before are still merged (no step between them), and Leave Out Stubs still leaves out the curves it finds: 0 keeps every curve")
     hide_source: BoolProperty(name='Hide the Curve Objects', default=True)
 
     @classmethod
@@ -3726,12 +3730,19 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         lay.prop(self, 'stubs')
         lay.prop(self, 'merge_roots')
         lay.prop(self, 'spread_roots')
-        lay.prop(self, 'anchors')
+        keeping = self.root_end == 'TIE' and self.keep_points
+        row = lay.row()
+        row.active = not keeping                                    # (Keep Every Traced Point keeps the splines' points)
+        row.prop(self, 'anchors')
         lay.prop(self, 'root_end')
         if self.root_end == 'TIPS_AT':
             lay.prop_search(self, 'tips_at', bpy.data, 'objects')
         if self.root_end == 'TIE':
             lay.prop_search(self, 'tie', bpy.data, 'objects')
+            lay.prop(self, 'fill')
+            lay.prop(self, 'keep_points')
+            if keeping and self.stubs > 0:
+                lay.label(text='Leave Out Stubs still applies: 0 keeps every curve', icon='INFO')
         lay.prop(self, 'walls')
         col = lay.column()
         col.active = self.walls != 'NONE'
@@ -3767,6 +3778,9 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             return {'CANCELLED'}
         made, nwalls, short, stubs, astray, late, merged, spread, turned = [], 0, 0, 0, 0, 0, 0, 0, 0
         unsure, kinks, ending, lacking = 0, 0, 0, 0.0
+        keeping = tie is not None and self.keep_points              # (1.2.174: through_tie(keep_points=True))
+        fill = TIE_FILL if abs(self.fill - TIE_FILL) < 1e-6 else self.fill     # (the property's float32 0.7: TIE_FILL)
+        doubled, tiny, cut_pts, cut_lines, hooked, on_band = 0, 0, 0, 0, 0, 0
         for ob in sorted(obs, key=lambda o: o.name):
             lines = []
             for sp in ob.data.splines:
@@ -3785,13 +3799,18 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 unsure += len(ways['unsure'])
             if fit is not None:                                     # after the joins: a fit can bring apart ends together
                 lines = [fit(l) for l in lines]
+            if keeping:                                             # (no step: merged before anything measures the lines)
+                deduped = [dedupe(l) for l in lines]
+                doubled += sum(len(a) - len(b) for a, b in zip(lines, deduped) if len(b) >= 2)
+                tiny += sum(len(l) < 2 for l in deduped)
+                lines = [l for l in deduped if len(l) >= 2]
             if tie is None:                                         # (tie_lines set each curve's root at the tie)
                 lines = roots_first(lines, head, self.root_end, target)     # before the stubs: they are judged by their ends
             if self.stubs > 0 and len(lines) > 2:
                 lengths = None
                 if tie is not None:                                 # judged by the curves they will be (tie_lengths())
                     try:
-                        lengths = tie_lengths(lines, tie, surface, skull)
+                        lengths = tie_lengths(lines, tie, surface, skull, fill=fill, keep_points=keeping)
                     except ValueError as e:
                         self.report({'WARNING'}, str(e))
                         return {'CANCELLED'}
@@ -3807,9 +3826,11 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                 stubs += verdict.count('short')
                 astray += verdict.count('off')
                 late += verdict.count('late')
-            if self.anchors >= 2:
+            if self.anchors >= 2 and not keeping:
                 lines = [[Vector(p) for p in resample(l, self.anchors)] for l in lines]
-            lines = [l for l in (dedupe(l) for l in lines) if len(l) >= 2]
+            deduped = [dedupe(l) for l in lines]
+            tiny += sum(len(l) < 2 for l in deduped)                # (said in the report: a piece with no step)
+            lines = [l for l in deduped if len(l) >= 2]
             if not lines:
                 continue
             g = G.createGroup(P, None, ob.name)
@@ -3830,14 +3851,22 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             if tie is not None:
                 try:
                     ways = {}
-                    lines = through_tie(lines, tie, surface, head=skull, report=ways, gap=self.spread_roots,
-                                        closed=self.walls == 'CLOSED')
+                    traced = [len(l) for l in lines]
+                    lines = through_tie(lines, tie, surface, fill, head=skull, report=ways, gap=self.spread_roots,
+                                        closed=self.walls == 'CLOSED', keep_points=keeping)
                     kinks += len(ways['kinks'])
                     spread += len(ways['apart'])                    # (with a tie, set apart in the opening, 1.2.159)
+                    cut_pts += sum(k for _i, k in ways['dropped'])  # (1.2.168: what the routing left out, none kept)
+                    cut_lines += len(ways['dropped'])
+                    hooked += len(ways['hooks_kept'])
+                    on_band += len(ways['band'])
                 except ValueError as e:
                     self.report({'WARNING'}, str(e))
                     return {'CANCELLED'}
-                lines = [dedupe(l) for l in lines]
+                if keeping:                                         # (the way merged into the line, never the line)
+                    lines = [dedupe_ahead(l, n) for l, n in zip(lines, traced)]
+                else:
+                    lines = [dedupe(l) for l in lines]
             for line in lines:
                 c = edit.newCurveLook(edit.makeCurve(P, g.id))
                 for p in line:
@@ -3878,6 +3907,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         if kinks:
             msg += (f' ({kinks} with a doubled point, a sharp turn or an S-bend on the way from the tie: '
                     f'check {"it" if kinks == 1 else "them"})')
+        msg += tie_points_message(cut_pts, cut_lines, hooked, on_band, doubled, tiny,
+                                  keeping and self.anchors >= 2)
         if merged:
             msg += f' ({merged} merged into a neighbour at a shared root)'
         if spread:
@@ -3885,6 +3916,32 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         G.panelsRendered(P, made[-1].id)
         return select.commit(context, root, P, sel=Selection([c.id for c in made], []), report=self.report, msg=msg,
                              full=True, after_save=lambda: ops_groups.sync_collections(context, root, P))
+
+
+def tie_points_message(cut_pts, cut_lines, hooked, on_band, doubled, tiny, anchors_unused=False):
+    """what Curves to Hair Shapes says of the traced points round a tie (1.2.174): each part only when it is not 0.
+    cut_pts traced points left out on cut_lines curves (Keep Every Traced Point off), hooked curves that keep a hook,
+    on_band curves with a traced point on a mesh tie's band, doubled points merged as no step, tiny pieces left out
+    with no step at all, and anchors_unused when Anchors was set but every traced point was kept."""
+    def n(k, one, many):
+        return f'{k} {one if k == 1 else many}'
+    msg = ''
+    if cut_pts:
+        msg += (f' ({n(cut_pts, "traced point", "traced points")} on {n(cut_lines, "curve", "curves")} left out at the '
+                f'tie, inside its opening or as a hook: Keep Every Traced Point keeps them)')
+    if hooked:
+        msg += (f' ({n(hooked, "keeps a hook", "keep a hook")}, a first step off the line: if one grows as a spike, '
+                f'turn Keep Every Traced Point off)')
+    if on_band:
+        msg += (f' ({n(on_band, "has a traced point", "have traced points")} on the tie\'s band: check '
+                f'{"its join" if on_band == 1 else "their joins"} or move {"it" if on_band == 1 else "them"} off the cord)')
+    if doubled:
+        msg += f' ({n(doubled, "doubled point", "doubled points")} merged: within 0.1 mm of the point before, no step)'
+    if tiny:
+        msg += f' ({n(tiny, "piece", "pieces")} left out: every point within 0.1 mm of the first, no step to make a curve)'
+    if anchors_unused:
+        msg += ' (Anchors not used: every traced point kept)'
+    return msg
 
 
 def menu_func_convert(self, context):
