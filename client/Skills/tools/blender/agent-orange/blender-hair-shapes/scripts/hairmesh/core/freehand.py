@@ -543,6 +543,135 @@ def liftedAnchors(pts, normals, fit, lift, rise=0.0, gaps=None, deeper=0.0):
     return out
 
 
+# ours (Hair from Shapes 1.2.171): Lead In, a root on the surface under a stroke that stays at its traced height. Root
+# Rise draws the stroke's first points down onto the surface over its length (riseShare): hair traced 25 mm off the cap
+# beside a part fell from that height to the root within one or two samples, 3-4 mm from the root. The two sides of
+# the part then made a slot about 8 mm wide and 25 mm deep, its two banks standing over a dark groove. Lead In keeps the
+# trace up and adds the root under it: the curve leaves the root along the surface's normal, the way hair at a part
+# leaves the scalp, and bends round over LEAD radius into the trace, arriving along it. Only the samples within that
+# radius of the stroke's start go down, onto the bend (the radius at most). From the radius on, every sample is as
+# traced: Depth, Deeper at Tip, Max Height and Smooth Depth all apply as they do without it.
+LEAD_HEIGHT = 0.5                                                   # the bend's radius is this share of the trace's height at its start at most
+LEAD_LENGTH = 0.25                                                  # and this share of the trace's length
+LEAD_ARC = 15.0                                                     # degrees between the points added on the bend
+LEAD_NEAR = 0.3                                                     # a bend point this near a sample (share of the trace's step) gives way to it
+LEAD_KEEP = 0.9                                                     # a sample inside the bend goes down this share of its height at most
+
+
+def leadInAnchors(pts, normals, lift, gaps, deeper=0.0, radius=0.0, step=0.0):
+    """(points, info): the stroke as liftedAnchors(pts, normals, every point, lift, 0, gaps, deeper) places it, with a
+    root added on the surface under its first point and a bend from that root into it (Lead In, 1.2.171). pts,
+    normals, gaps and the lengths in model units, as liftedAnchors takes them.
+    - The root is the first traced point taken its whole gap along its own normal: the surface's closest point to
+      it, whatever Depth is (Root Rise moves it along the normal smoothed over Depth's span).
+    - From the root the curve runs straight up into the bend, which starts r under the first placed point along its
+      smoothed normal (the normal the placed stroke is lifted along), and bends round over `radius` into it. The
+      bend is a quarter round, set off the stroke by r(1 - sin a) along each point's normal, a from 0 to 90 degrees,
+      r(1 - cos a) along the stroke: it arrives along the stroke, tangent to it, at `radius` from its first point.
+    - The radius is `radius` at most, LEAD_HEIGHT of the first point's height over the surface and LEAD_LENGTH of the
+      stroke's length.
+    - Every traced point stays, in order. The ones within the radius go down onto the bend (LEAD_KEEP of their own
+      height at most); the others are exactly as placed with no Root Rise.
+    - Points are added: on the way up, about `step` apart (0: the stroke's median step), and on the bend, every
+      LEAD_ARC degrees unless a traced point lies within LEAD_NEAR of a step of it.
+    A stroke with no gap at its first point (off the surface), or whose first point lies on the surface, comes back
+    as placed, with no point added. info: {"radius", "lead" (the straight way up), "added", "lowered" (traced points
+    moved onto the bend), "lowered_max", "root_from" (from the first placed point to the root), "skipped": why none,
+    "bend_end": the index in points of the first traced point past the bend}"""
+    fit = [(p, False) for p in pts]
+    placed = liftedAnchors(pts, normals, fit, lift, 0.0, gaps, deeper)
+    info = {"radius": 0.0, "lead": 0.0, "added": 0, "lowered": 0, "lowered_max": 0.0, "root_from": 0.0, "skipped": None,
+            "bend_end": 0}
+    ns = filledNormals(normals) if normals else None
+    if radius <= 0 or ns is None or gaps is None or len(gaps) != len(pts) or len(pts) < 2:
+        info["skipped"] = "nothing to rise from"
+        return placed, info
+    along = [0.0]
+    for k in range(1, len(pts)):
+        along.append(along[k - 1] + pts[k].distanceTo(pts[k - 1]))
+    total = along[-1]
+    span = max(abs(lift), abs(lift + deeper), 1e-9) * NORMAL_SPAN
+    nrm = [smoothNormal(pts, ns, along, i, span) for i in range(len(pts))]
+    height = []                                                     # how far each placed point lies over the surface
+    for i, p in enumerate(pts):
+        g = gaps[i]
+        if g is None or normals[i] is None:
+            height.append(None)
+            continue
+        here = lift + deeper * (along[i] / total) if deeper != 0 and total > 0 else lift
+        height.append(g - min(here, g))
+    h0 = height[0]
+    if h0 is None:
+        info["skipped"] = "the first point is off the surface"
+        return placed, info
+    if h0 <= 1e-9:
+        info["skipped"] = "the first point lies on the surface"
+        return placed, info
+    s = [0.0]
+    for k in range(1, len(placed)):
+        s.append(s[k - 1] + placed[k].distanceTo(placed[k - 1]))
+    r = min(radius, LEAD_HEIGHT * h0, LEAD_LENGTH * s[-1])
+    steps = sorted(b - a for a, b in zip(s, s[1:]) if b > a)
+    med = steps[len(steps) // 2] if steps else r
+    step = step if step > 0 else med
+    root = lifted(pts[0], ns[0], gaps[0])
+
+    def drop(at):
+        """how far the bend lies under the stroke `at` along it"""
+        c = min(max(1.0 - at / r, 0.0), 1.0)
+        return r * (1.0 - math.sqrt(max(0.0, 1.0 - c * c)))
+
+    def on_stroke(at):
+        """the placed stroke and its normal `at` along it"""
+        k = 1
+        while k < len(s) - 1 and s[k] < at:
+            k += 1
+        a, b = s[k - 1], s[k]
+        t = (at - a) / (b - a) if b > a else 0.0
+        n = nrm[k - 1].clone().lerp(nrm[k], t)
+        n = n.normalize() if n.lengthSq() > 0 else nrm[k - 1].clone()
+        return placed[k - 1].clone().lerp(placed[k], t), n
+
+    out = [root]
+    up = h0 - r                                                     # the straight way up, to where the bend starts
+    n_up = max(1, int(math.ceil(up / step - 1e-9))) if up > 0 else 0
+    start = lifted(placed[0], nrm[0], r)                            # where the bend starts
+    for j in range(1, n_up):
+        out.append(root.clone().lerp(start, j / n_up))
+    info["lead"] = up
+    bend = []                                                       # (along, point, traced)
+    for i, p in enumerate(placed):
+        if s[i] >= r:
+            break
+        d = drop(s[i])
+        if height[i] is not None:
+            d = min(d, LEAD_KEEP * height[i])
+        bend.append((s[i], lifted(p, nrm[i], d), True))
+        if d > 0:
+            info["lowered"] += 1
+            info["lowered_max"] = max(info["lowered_max"], d)
+    near = LEAD_NEAR * med
+    after = next((x for x in s if x >= r), None)                    # the first traced point past the bend
+    count = max(2, int(round(90.0 / LEAD_ARC)))
+    for j in range(1, count):
+        a = math.radians(90.0 * j / count)
+        at = r * (1.0 - math.cos(a))
+        p, n = on_stroke(at)
+        q = lifted(p, n, r * (1.0 - math.sin(a)))
+        if (any(b[2] and b[1].distanceTo(q) < near for b in bend)
+                or (after is not None and placed[s.index(after)].distanceTo(q) < near)):
+            continue
+        bend.append((at, q, False))
+    bend.sort(key=lambda b: b[0])
+    out += [b[1] for b in bend]
+    info["bend_end"] = len(out) if after is not None else len(out) - 1
+    out += [p for i, p in enumerate(placed) if s[i] >= r]
+    info["radius"] = r
+    info["added"] = len(out) - len(placed)
+    info["root_from"] = h0
+    return out, info
+
+
 # ours (Hair from Shapes 1.2.114): a stroke rooted beside something that stands out of the head (behind an ear, where
 # the hairline runs in the crease) rose to its full height within Root Rise of its root, sideways, out through the ear:
 # measured from the hair cap the ear does not exist. On hair15 strokes with a 4 mm Root Rise ran inside an ear for up

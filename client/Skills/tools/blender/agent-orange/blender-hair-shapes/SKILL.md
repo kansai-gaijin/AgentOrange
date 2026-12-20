@@ -2593,6 +2593,10 @@ only adds the root of each converted lock and the strands.
   `S.flow_group`, and `root_on_cap=True` in `S.reference_path`, `S.place_flow` and `S.place_sheet`, root a lock on the
   cap and keep its length `off_skin` off the head's skin. A lock that starts below the hairline is bridged up to the
   cap along the skin. Ties and the default placement are unchanged. See Measure from Cap in section 4.
+- **Lead In** (1.2.171, from code). `lead_in=0.003` (with `rise=0`) in `S.reference_path`, `S.place_flow`,
+  `S.place_sheet` and `flow_group`'s `placement=` roots a stroke on the surface under its first point and bends
+  up into the trace over that radius, every traced point kept. It is for hair traced high beside a part. Root
+  Rise and the default are unchanged. See Lead In under Measure from Cap in section 4.
 - **Freehand** (the Draw page's mode): drag a stroke from the root, and the release makes the curve.
   - **Simplify > Keep All** (1.2.68) keeps every sampled point as an anchor, including the extra
     samples at steep edges. Use it for a precise trace. Even the lowest By Tolerance setting fits a
@@ -2855,6 +2859,89 @@ only adds the root of each converted lock and the strands.
           (behind an ear) is the stroke-by-stroke Measure from Cap above.
         - Tracing a lock off a sculpt of about 2 million faces took over 2 GB of memory in background
           Blender, whatever the placement.
+    - **Lead In** (1.2.171, from code only; no panel yet) roots a stroke traced high over the scalp beside a
+      part without pulling the trace down. Root Rise eases the whole height in over its length, so a trace
+      25 mm over the cap beside a part falls to its root within the first 3–4 mm. Left and right sides then
+      make a slot about 8 mm wide and 25 mm deep, with a raised bank either side of a dark groove, and the
+      part reads as a black seam. Lead In instead:
+      - puts the root on the surface right under the first traced point (the cap's closest point with
+        `cap=`, else the head's);
+      - runs the curve straight up from the root, and bends it over a quarter round of radius `lead_in`
+        into the trace, so it arrives along the trace;
+      - keeps every traced point. Points within the radius of the trace's start go down onto the bend, by
+        the radius at most. Every point past it is exactly as traced, with Depth, Deeper at Tip, Max
+        Height and Smooth Depth applied as before.
+      ```python
+      rep = []
+      pts = S.reference_path(ref, rays, depth=0.002, max_height=0.03, cap=cap, smooth_depth=4,
+                             lead_in=0.003, report=rep)            # rise stays 0
+      pts = S.place_flow(line, depth=0.002, cap=cap, lead_in=0.003, report=rep)
+      lines, info = S.place_sheet(lines, depth=0.002, cap=cap, lead_in=0.003)
+      info = S.flow_group(sculpt, "Crown L", faces=faces, keep_all=True,
+                          placement=dict(cap=cap, depth=0.002, lead_in=0.003))
+      ```
+      - **Radius.** 2–4 mm gives the shallow, rounded notch a real part shows. The radius used is at most
+        half the trace's height at its start and a quarter of the trace's length. On hair 4 mm thick a
+        3 mm Lead In bends over 2 mm, so it works the same on low and high hair. 0 (the default) is off:
+        every stroke is placed exactly as before.
+      - **Part width.** The roots are as far apart as the two sides' first traced points, measured on
+        the cap. Rays starting ±0.7 mm either side of the part line give roots about 1.1 mm apart on a
+        high crown. To widen the line of scalp, start the rays further out. Nothing is moved across.
+      - **Settings it refuses** (`ValueError`): with `rise` (Lead In replaces it), with `root_on_cap`, or
+        outside 0–0.05. In `place_sheet`, a Root On Cap setting (`off_skin`, `bridge`, `lean`,
+        `root_gap`) with it raises a `TypeError`.
+      - **Report.** One dict per stroke:
+        - `root`: "lead_in";
+        - `radius`, and `lead` (the straight way up);
+        - `added` (points added on the way up and on the bend);
+        - `lowered` and `lowered_max` (traced points moved onto the bend, and how far);
+        - `root_from` (the first point's height over the surface);
+        - `skipped`: why no lead was made (the first point already lies on the surface, or off it), or
+          None;
+        - `left`: how deep the way up and the bend go under the head's skin (0 is clear).
+
+        `place_sheet` and `flow_group` add `moved_max`, `through` and `lead_in` (lines given a lead). They
+        report `rises`, `rise_max` and `walls_through` as 0: walls are not looked at, so run
+        `S.through_head()` on the built groups.
+      - **Tests.** `tests/lead_in.py` runs in background Blender on a made-up head: a ball with a cap 0.3 mm
+        off it, and sculpts 25 mm and 4 mm off it. It checks:
+        - `lead_in=0` is unchanged, with and without Root Rise;
+        - the root is on the cap under the first point;
+        - every point past the radius is identical to the trace, and none goes down more than the radius;
+        - nothing on the way up rises over the trace's height, the height never dips, and no turn exceeds
+          25°;
+        - the hair stands over 90 % of its height 1–6 mm out from the part, where Root Rise had it at
+          3.5–21 mm of 25;
+        - strokes either side of 1.4 mm and 10 mm parts stay on their own sides, mirror images;
+        - on hair 4 mm thick the radius is held to half the height;
+        - `place_flow`, `place_sheet` and `flow_group(placement=)` work (a four-line group's roots are all
+          on the cap), and the errors are raised.
+
+        The test peaks at about 350 MB.
+      - **Results offline** on a high wig's four crown and back sweep sheets: 115 strokes traced 6–28 mm
+        over the cap at a 1.4 mm part, rebuilt from their placed Root Rise strokes and replayed in plain
+        Python with a 3 mm Lead In. Nothing was run in the scene, grown or rendered.
+        - Every traced point was kept. One or two per stroke went down onto the bend, by 3 mm at most.
+          5–12 points were added per stroke.
+        - Roots: 0.0 mm off the cap.
+        - Where the hair stands within 3 mm of its height: median 4.8–6.5 mm out from the root with Root
+          Rise, 1.2–1.5 mm with Lead In.
+        - Sharpest turn of the curve near the root: median 16–17° with Root Rise, 6–7.5° with Lead In.
+          Worst case: 24–34° with Root Rise, 10–20° with Lead In.
+        - No point of a lead or its curve rose over its trace's own highest point.
+        - Caveat: the traces within 8 mm of each root are estimated from the Root Rise strokes, up to 3 mm
+          off. Past that they are exact.
+      - **Limits:**
+        - The way up is straight. Between the two sides it leaves a slot as wide as the part, all the way
+          down to the scalp. That is a thin line of scalp, not a V, but the sides' walls and strands must
+          not be fatter than the part, or they meet across it.
+        - The lead is not checked against neighbouring strokes' walls. `left` checks only the head's skin.
+        - A stroke whose first point lies on the surface (thin hair at a hairline) gets no lead, and is
+          placed as with no Root Rise.
+        - `flow_group`'s `root_gap` spread still moves roots nearer each other than `root_gap` after
+          placement. Roots under their own first points are seldom that near.
+        - Lead In is for strokes that begin high: a part, a crown. A lock that hangs past the hairline
+          wants Root On Cap.
     - Draw each section on the reference, about 1 % deep (3.6 mm on a life-size head), and give its strands
       Volume (Combed has it): they fill the hair's thickness down to the head. Draw a layer under it on the
       Head only where the hair underneath flows another way.
@@ -3349,6 +3436,8 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   `cap=`) gets a longer rise; `report=[]` says what was done. See Measure from Cap above.
   With `cap=cap, root_on_cap=True` (1.2.163) Depth and Max Height come from the head, the root goes on
   the cap, and the length stays `off_skin` off the skin: Root On Cap, Length Off Head, above.
+  With `lead_in=0.003` and no `rise` (1.2.171) the trace keeps its height to the part, and the root goes on the
+  surface under the first point with a 3 mm bend up into it: Lead In, above.
 - **The root** of each lock is its walls' first row: every curve's first point (a lock rooted on a
   crown's connector roots there). Draw every curve root first; the mesh's `hs_roots` says how many
   root edges it got (segs × walls, twice with symmetry). 0 means no strands from it.
@@ -3390,6 +3479,8 @@ Rules that make it look like hair:
   radius, and let it rise for volume a few centimetres away. Locks that stand up at the part make
   two ridges with a dark groove between them, and the part reads as a black seam, not a thin line
   of scalp. A creased `strip` per side, rooted along the part line, gives the cleanest line.
+  Hair traced off a high sculpt at a part: place it with Lead In (`lead_in=0.003`, no `rise`), not Root Rise.
+  Root Rise draws each side's trace down over the first few millimetres and leaves that groove.
 - **Gathered locks** (into a tie or a braid) all end at the tie point. Put a tie there.
 
 When the blockout is built, layer it:

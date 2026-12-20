@@ -11,6 +11,7 @@ row of walls is a lock), Convert turns the locks into quad meshes, and strands()
   flow_lines(mesh, faces=None, ...)   lines along a reference mesh's hair (painted streaks, sculpted grooves): (lines, report)
   flow_field(mesh, faces=None, ...)   read a reference once and reuse it in flow_lines or flow_group
   place_flow(line, rise=..., ...)     Freehand's Root Rise, Depth and Deeper at Tip on an entire traced line
+                                      (lead_in=r on these three: a root under the first point, bent up into the trace)
   flow_group(mesh, name, faces, ...)  one call from a region of a reference to a group: flow lines, roots, order, walls
   spread_roots(lines, gap, closed)    root-first lines in order across, roots that coincide spread along the root row
   spread_placed(lines, gap, cap)      the same after place_flow(): roots it brought together, apart again on the cap
@@ -208,9 +209,40 @@ def _rise_report(stroke, unit, report, what):
     return did
 
 
+def _check_lead_in(lead_in, rise, root_on_cap):
+    if not 0. <= lead_in <= 0.05:
+        raise ValueError("Lead In must be from 0 to 0.05 (world units): the radius the root bends round into the trace")
+    if lead_in and rise:
+        raise ValueError("Lead In replaces Root Rise: pass rise=0 with lead_in")
+    if lead_in and root_on_cap:
+        raise ValueError("Lead In and Root On Cap root a stroke two ways: pass one of them")
+
+
+def _lead_in(get, root, P, unit, pts, normals, gaps, depth, deeper, lead_in, report, what):
+    """Lead In (1.2.171) on a stroke in model space, as freehand.leadInAnchors places it: (model points, the report
+    dict in world units). left: how deep the course of the root's way up and its bend goes under the skin of the
+    project's head past its first ops_draw.RISE_ROOT (0: clear; the traced part is not judged: it is as traced)"""
+    F, D = get("core.freehand"), get("blender.ops_draw")
+    out, info = F.leadInAnchors(pts, list(normals), depth / unit, list(gaps), deeper / unit, lead_in / unit)
+    did = {k: (v * unit if isinstance(v, float) else v) for k, v in info.items() if k != "bend_end"}
+    did["root"] = "lead_in"
+    did["left"] = 0.
+    depth_of = get("blender.pick").head_depth(P) if info["added"] else None
+    if depth_of is not None:
+        way = F.course(P, out[:info["bend_end"] + 2], F.COURSE_PER)
+        did["left"] = max((s[2] for s in F.underSkin(way, depth_of, D.RISE_STEP / unit, D.RISE_ROOT / unit)),
+                          default=0.) * unit
+    if did["left"] > D.RISE_LIES and what:
+        print(f"{what}: Lead In's way up goes {did['left'] * 1000:.1f} mm under the head's skin (an ear beside the "
+              "root?): check it with through_head(), or trace from further off the ear")
+    if report is not None:
+        report.append(did)
+    return out, did
+
+
 def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., cap=None, through=0., smooth_depth=0,
                    clearance=0., depth_slope=0., clear_head=True, report=None, root_on_cap=False, off_skin=0.001,
-                   bridge="AUTO", lean=0.):
+                   bridge="AUTO", lean=0., lead_in=0.):
     """Freehand > Project On Reference with Keep All, in world units. Each (origin, direction) ray must hit.
     The rays can change direction through a turn, for instance round the back of the head. Return world points
     for curve(). A miss is reported by index, never silently replaced by a point on the view plane.
@@ -229,7 +261,18 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
     Depth, Deeper at Tip and Smooth Depth are measured from the head (which has the ear and the face), every point
     stays at least off_skin off its skin, and the root goes on the cap: drawn down onto it over Root Rise where the
     first point lies over the cap, bridged from the cap along the skin where it lies past it (place_flow()).
-    clear_head is not used then; report= gets place_flow()'s Root On Cap dict."""
+    clear_head is not used then; report= gets place_flow()'s Root On Cap dict.
+    lead_in=r (1.2.171, world units, 0 off; with rise=0): Lead In. Root Rise draws the stroke's start down to the
+    root along the stroke: a trace that lies 25 mm over the cap beside a part fell to its root within 3-4 mm, and the
+    two sides made a slot 8 mm wide and 25 mm deep with a bank either side. With Lead In the trace stays up: the root
+    goes on the surface right under the first point (the cap's closest point with cap=, else the head's), the curve
+    runs straight up from it and bends round over radius r into the trace, arriving along it. Points within r of the trace's
+    start go down onto the bend (r at most); every other point is as traced, with Depth, Deeper at Tip, Max Height
+    and Smooth Depth. r is also held to half the trace's height at its start and a quarter of its length. Points
+    are added on the way up and on the bend. clear_head is not used; report= gets a dict: root "lead_in", radius,
+    lead (the straight way up), added, lowered, lowered_max, root_from, skipped (why no lead was made, or None) and
+    left (how deep the way up and the bend go under the head's skin; 0 is clear)."""
+    _check_lead_in(lead_in, rise, root_on_cap)
     if root_on_cap:
         _check_on_cap(cap, off_skin, bridge, lean)
     if not 0. <= through <= 1.:
@@ -281,6 +324,10 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
         if report is not None:
             report.append(info["lines"][0])
         return out[0]
+    if lead_in:
+        out, _did = _lead_in(get, root, P, unit, points, normals, gaps, depth, deeper, lead_in, report,
+                             "reference_path")
+        return [root.matrix_world @ Vector(coords.to_blender(p)) for p in out]
     rise /= unit
     if clear_head:
         stroke = _rise_stroke(get, root, P, unit, points, normals, gaps, depth, rise * unit, deeper)
@@ -344,7 +391,7 @@ def _flow_stroke(line, depth, rise, deeper, cap, relax):
 
 
 def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None, relax=0, clear_head=True, report=None,
-               root_on_cap=False, off_skin=0.001, bridge="AUTO", lean=0.):
+               root_on_cap=False, off_skin=0.001, bridge="AUTO", lean=0., lead_in=0.):
     """Apply Project On Reference's depth and root rise to a root-first flow line. Keep every step.
     Measure to the project's head, or just the cap to avoid ears. All distances in world units.
     relax smooths the path before placement, preserving both ends and the number of points.
@@ -376,7 +423,12 @@ def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None, relax=0, clear_h
     judges). Limits: a bridge follows the skin and goes nowhere else, so it can cross where the head's surface
     has hair over it or cut under an overhang the head has no faces for; a line through a thin part of the head
     between two of its points (an ear's flap) is reported in left, not mended; walls between lines are only
-    reported (place_sheet())."""
+    reported (place_sheet()).
+    lead_in=r (1.2.171, with rise=0): Lead In, as reference_path() makes it: the line kept at its height, a root
+    under its first point and a bend of radius r from that root up into it. A line traced off a sculpt (its points on
+    the sculpt's surface, as flow_lines() gives them, with Depth) is placed so; report= gets reference_path()'s Lead
+    In dict."""
+    _check_lead_in(lead_in, rise, root_on_cap)
     if root_on_cap:
         out, info = _on_cap([line], depth=depth, rise=rise, deeper=deeper, cap=cap, relax=relax, off_skin=off_skin,
                             bridge=bridge, lean=lean)
@@ -384,6 +436,12 @@ def place_flow(line, *, depth=0., rise=0., deeper=0., cap=None, relax=0, clear_h
             report.append(info["lines"][0])
         return out[0]
     stroke, world, unit = _flow_stroke(line, depth, rise, deeper, cap, relax)
+    if lead_in:
+        _pkg, get = _mods()
+        root, P = _current()
+        out, _did = _lead_in(get, root, P, unit, stroke.pts, stroke.normals, stroke.gaps, depth, deeper, lead_in,
+                             report, "place_flow")
+        return world(out)
     if clear_head:
         stroke.clear()
         _rise_report(stroke, unit, report, "place_flow")
@@ -416,10 +474,31 @@ def place_sheet(lines, *, closed=False, segs=3, clear_head=True, **placement):
     given a bridge), bridge_max (the longest bridge), root_from_max (the furthest a first point lay from the cap),
     roots_row (bridged roots moved along the rim for that row), walls_mended (walls that went under the skin
     between two clear lines, both lines eased out there: cap_root.mend_walls), and lines (place_flow()'s dict for each, with
-    root_row: how far the root was moved along the rim)."""
-    unknown = set(placement) - {"depth", "rise", "deeper", "cap", "relax"} - set(ON_CAP_KEYS)
+    root_row: how far the root was moved along the rim).
+    lead_in=r (1.2.171, with rise=0): each line placed as place_flow(lead_in=r) places it, nothing lengthened; the
+    report has rises 0, rises_walls 0, rise_max 0, moved_max (the furthest a traced point went down onto a bend),
+    through (lines whose way up goes under the skin), walls_through 0 (not looked at: through_head()), lead_in
+    (lines given a lead) and lines (place_flow()'s Lead In dict for each)."""
+    unknown = set(placement) - {"depth", "rise", "deeper", "cap", "relax", "lead_in"} - set(ON_CAP_KEYS)
     if unknown:
         raise TypeError(f"place_sheet() got unexpected placement settings {sorted(unknown)}")
+    if placement.get("lead_in"):
+        _check_lead_in(placement["lead_in"], placement.get("rise", 0.), placement.get("root_on_cap", False))
+        for key in ON_CAP_KEYS[1:]:
+            if key in placement:
+                raise TypeError(f"place_sheet(): {key} is a Root On Cap setting, not Lead In's")
+        _pkg, get = _mods()
+        lies = get("blender.ops_draw").RISE_LIES
+        info = {"rises": 0, "rises_walls": 0, "rise_max": 0., "moved_max": 0., "through": 0, "walls_through": 0,
+                "lead_in": 0, "lines": []}
+        out = []
+        for line in lines:
+            out.append(place_flow(line, report=info["lines"], **placement))
+            did = info["lines"][-1]
+            info["moved_max"] = max(info["moved_max"], did["lowered_max"])
+            info["through"] += did["left"] > lies
+            info["lead_in"] += did["added"] > 0
+        return out, info
     if placement.get("root_on_cap"):
         return _on_cap(lines, closed=closed, segs=segs, **{k: v for k, v in placement.items() if k != "root_on_cap"})
     for key in ON_CAP_KEYS[1:]:
@@ -849,6 +928,8 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     in the band of a mesh tie, and tie_kinks, as always, the joins that turn more than 60 degrees. stubs and
     ends_short measure the curves as they will be made, kept points included. Lines a stubs share leaves out
     still go: that is asked for (keep_points with stubs=0 leaves out no line). Read those lists before growing.
+    placement=dict(cap=cap, depth=..., lead_in=r) (1.2.171): Lead In (place_flow()), each line rooted under its first
+    point and bent up into it over r; the report has place_sheet()'s Lead In keys (lead_in, moved_max, through).
     Convert afterwards, as for any group. With several projects use() one first."""
     if placement and placement.get("root_on_cap"):
         if tie is not None:
@@ -946,6 +1027,8 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
         # hairline)
         lines, placed = list(lines), {"rises": 0, "rises_walls": 0, "rise_max": 0., "moved_max": 0., "through": 0,
                                       "walls_through": 0}
+        if placement.get("lead_in"):
+            placed["lead_in"] = 0                                   # (Lead In, 1.2.171: lines given a lead)
         if on_cap:                                                  # (the whole group at once: one root row on the rim)
             got, did = _on_cap(lines, runs=sheets, closed=walls == "CLOSED", segs=segs,
                                **{"root_gap": root_gap, **{k: v for k, v in placement.items() if k != "root_on_cap"}})
