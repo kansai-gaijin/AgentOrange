@@ -510,7 +510,7 @@ def _on_cap(lines, *, depth=0., rise=0., deeper=0., cap=None, relax=0, off_skin=
         if closed and len(run) >= 3:
             pairs.append((run[-1], run[0]))
     # the walls between neighbours off the skin too: both lines out where the wall between them would cut it
-    placed, info["walls_mended"] = CR.mend_walls(skin, placed, pairs, max(1, segs - 1), RISE_ROOT / unit)
+    placed, info["walls_mended"] = CR.mend_walls(skin, placed, pairs, max(1, segs - 1), RISE_ROOT / unit, P)
     if info["walls_mended"]:                                        # (what is left under the skin, once the walls are out)
         info["through"] = 0
         for pts, did in zip(placed, info["lines"]):

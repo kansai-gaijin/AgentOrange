@@ -2,8 +2,9 @@
 """Run with blender -b --factory-startup --python-exit-code 1 -P tests/cap_root.py.
 
 Root On Cap, Length Off Head (1.2.163) on a made-up head: a ball 9 cm across with an ear, a slab that stands 2 mm off
-the side and 12 mm out; the hair cap is the top of a ball 0.3 mm bigger, open below a hairline 1 cm over the
-middle, so the face, the cheeks and the ear have no cap. A lock traced on a sculpt whose cheek lies 5 mm inside the
+the side and 12 mm out, and by the other ear a plate leaning out from a foot half a mm off the head (1.2.169); the
+hair cap is the top of a ball 0.3 mm bigger, open below a hairline 1 cm over the middle, so the face, the cheeks and
+the ears have no cap. A lock traced on a sculpt whose cheek lies 5 mm inside the
 head's (the cheek blades of a fitted bust) begins 5 cm below the hairline."""
 import math
 import sys
@@ -23,6 +24,9 @@ HAIRLINE = CENTRE.z + .01                                           # the cap's 
 EAR_X = (HEAD + .002, HEAD + .014)
 EAR_Y = .005
 EAR_Z = (1.50, 1.53)
+TRAGUS = (.003, .012, .014)                                         # thick, deep, tall: the plate by the other ear
+TRAGUS_FOOT = 1.494
+TRAGUS_GAP = .0005                                                  # its foot this far off the head
 OFF = .001                                                          # off_skin's default
 TOL = .00015                                                        # the ball's faces lie up to 0.1 mm inside it
 
@@ -34,6 +38,7 @@ def ball(name, radius, ear=False, above=None):
         size = (EAR_X[1] - EAR_X[0], 2 * EAR_Y, EAR_Z[1] - EAR_Z[0])
         middle = (sum(EAR_X) / 2, 0., sum(EAR_Z) / 2)
         bmesh.ops.create_cube(bm, size=1., matrix=Matrix.Translation(middle) @ Matrix.Diagonal((*size, 1.)))
+        bmesh.ops.create_cube(bm, size=1., matrix=tragus())
     if above is not None:
         bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.calc_center_median().z < above], context='FACES')
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
@@ -152,6 +157,99 @@ def test_ear(head, cap):
     shapes.delete(["Ear"])
 
 
+def tragus():
+    """a plate 3 mm thick by the other ear (-X), leaning out 30 degrees from where it all but meets the head (half a
+    mm off it at its foot): over its foot a crease that closes, under it open skin, as where an ear joins a head"""
+    tilt = math.radians(30.)
+    foot = at(HEAD + TRAGUS_GAP, math.pi, math.asin((TRAGUS_FOOT - CENTRE.z) / (HEAD + TRAGUS_GAP)))
+    turn = Matrix.Rotation(-tilt, 4, 'Y')                          # (its top out along -X)
+    middle = foot + (turn @ Vector((-TRAGUS[0] / 2, 0., TRAGUS[2] / 2)))
+    return Matrix.Translation(middle) @ turn @ Matrix.Diagonal((*TRAGUS, 1.))
+
+
+def crease_lines(count=5):
+    """a sideburn traced 1 mm inside the head down past the plate, roots higher, over the cap: pushed 1 mm out, each
+    line would run into the plate's foot (the sculpt lay in the ear)"""
+    out = []
+    for i in range(count):
+        y = -.004 + .002 * i
+        line = []
+        for k in range(46):
+            z = 1.522 - .001 * k
+            r = math.sqrt(max((HEAD - .001) ** 2 - y * y - (z - CENTRE.z) ** 2, 0.))
+            line.append(Vector((-r, y, z)))
+        out.append(line)
+    return out
+
+
+def test_crease(head, cap):
+    """A sheet traced through the foot of a crease that closes (1.2.169): every traced point kept, no curve and no
+    wall through the head. Before, the points that lay in the head by the plate's foot went out each to its own
+    closest skin, some into the crease and some under the plate, and the course between them, and the walls, ran
+    through the plate's foot."""
+    get = shapes._mods()[1]
+    flow, coords = get('blender.flow'), get('blender.coords')
+    lines = crease_lines()
+    assert all(off_head(head, p) < -.0008 for line in lines for p in line)
+    trace = flow.trace
+    flow.trace = lambda *a, **k: ([list(l) for l in lines], {"lines": len(lines)})
+    try:
+        info = shapes.flow_group(None, "Crease", walls="OPEN", segs=2, root_end="HIGHER", spacing=.002,
+                                 placement=dict(cap=cap, rise=.006, root_on_cap=True))
+    finally:
+        flow.trace = trace
+    assert info["sheets"] == [5], info
+    project = shapes._current()[1]
+    curves = [[Vector(coords.to_blender(a.pos)) for a in project.items[c].anchors] for c in info["curves"]]
+    assert all(len(c) >= 46 for c in curves), [len(c) for c in curves]
+    found = shapes.through_head(["Crease"])["Crease"]
+    assert not found["through"] and not found["rest"], found
+    assert info["through"] == 0 and info["walls_through"] == 0, info
+    shapes.delete(["Crease"])
+
+
+def test_crease_points(head):
+    """keep_out() on lines through the crease's foot: no point dropped or left under the skin, the course clear, and
+    no straight step through the plate"""
+    get = shapes._mods()[1]
+    CR, coords = get('blender.cap_root'), get('blender.coords')
+    root, P = shapes._current()
+    unit = root.matrix_world.to_scale().x
+    skin = CR.Skin(P, OFF / unit)
+    inv = root.matrix_world.inverted()
+    for line in crease_lines(3):
+        pts = [Vector(coords.from_blender(*(inv @ p))) for p in line]
+        got, _far = CR.keep_out(skin, pts, first=0, P=P)
+        assert len(got) == len(pts)
+        assert all(skin.depth(p) <= 0. for p in got), [i for i, p in enumerate(got) if skin.depth(p) > 0.]
+        deep = CR._course_depth(P, skin, got, 0.) * unit
+        assert deep < .0003, deep                                    # (Check Through Head: hair this near lies on it)
+        # the steps that stood 1 mm apart still join: none through the tragus
+        cuts = [(i, skin.cut(a, b) * unit) for i, (a, b) in enumerate(zip(got, got[1:])) if skin.cut(a, b) > 0.]
+        assert not cuts, cuts
+
+
+def test_narrow_crease(head):
+    """Skin.clear() in a crease narrower than twice the distance: half way across it, and a point there stays"""
+    get = shapes._mods()[1]
+    CR, coords = get('blender.cap_root'), get('blender.coords')
+    root, P = shapes._current()
+    unit = root.matrix_world.to_scale().x
+    skin = CR.Skin(P, .002 / unit)                                  # (the ear 2 mm off: no room for 2 mm each side)
+    inv = root.matrix_world.inverted()
+    x = Vector(coords.from_blender(*(inv @ Vector((HEAD + .0004, 0., 1.5015)))))
+    q, n = skin.clear(x)
+    assert n is not None
+    gap = skin.bvh.find_nearest(q)[3] * unit
+    assert .0009 < gap < .0011, gap
+    again, n2 = skin.clear(q)
+    assert n2 is None or (again - q).length * unit < 1e-6, (again - q).length * unit
+    # with room for it, the full distance as before
+    wide = CR.Skin(P, OFF / unit)
+    q, _n = wide.clear(Vector(coords.from_blender(*(inv @ Vector((HEAD + .0002, 0., 1.5015))))))
+    assert abs(wide.bvh.find_nearest(q)[3] * unit - OFF) < 1e-6
+
+
 def made(name, lines, segs=2):
     with shapes.batch():
         gid = shapes.group(name)
@@ -252,6 +350,9 @@ if __name__ == "__main__":
     test_scalp(head, cap)
     test_ear(head, cap)
     test_group(head, cap)
+    test_narrow_crease(head)
+    test_crease_points(head)
+    test_crease(head, cap)
     test_reference(head, cap)
     test_errors(cap)
     print("Cap root checks passed")

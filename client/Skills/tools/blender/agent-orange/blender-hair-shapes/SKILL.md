@@ -2755,6 +2755,22 @@ only adds the root of each converted lock and the strands.
         normal, and its neighbours ease out with it. The curve's course between points is checked too,
         not only the points. No traced point is dropped, added or reordered. Points that already stand
         clear stay where they were traced, except inside that easing.
+      - **Tight creases** (1.2.169): by an ear, and where an ear joins the head.
+        - In a crease narrower than twice `off_skin` a point goes half way across it, and a point already
+          there stays. Before, a point pushed off one wall landed by the other, and the next pass pushed it
+          back.
+        - The points under the skin come out together. Alone, each goes to the skin nearest to it. Beside
+          an ear two neighbours can lie nearest to different walls: one went out over the ear's foot, the
+          next under it, and the step between them went through the ear. A point can now also come out the
+          way its neighbours come out, on past the far wall of a crease or over the ear. Each line takes
+          the ways whose straight steps stay out of the skin (deeper than a quarter of `off_skin` counts),
+          then the fewest points moved off their nearest way, then the steps nearest the traced ones.
+        - The check of the course keeps its best round, not its last. A round counts as better only when
+          the course goes less deep under the skin.
+        - Mending a wall never takes either line deeper under the skin. Before, two neighbours on either
+          side of an ear had their wall through it, and pushing them out of it left steps of a centimetre
+          through the ear.
+        - Still no traced point is dropped, added or reordered.
       - **Root.** The root goes on the cap. How depends on `bridge`:
         - `"AUTO"` (the default) decides per line:
           - A line whose first point lies over the cap is drawn down onto it over Root Rise (0: twice
@@ -2789,6 +2805,10 @@ only adds the root of each converted lock and the strands.
         - a scalp line is drawn down under its first point and is unchanged past Root Rise;
         - a line along the ear has nothing left under the skin;
         - an eight-line group gets a row of roots on the rim and keeps every root after Convert;
+        - in a crease narrower than twice the distance a point lies half way across (1.2.169);
+        - a five-line sheet traced 1 mm inside the head past a plate that leans out from a foot half a
+          mm off the head: no point left under the skin, no step through the plate, and no curve or wall
+          through the head (1.2.169; 1.2.167 failed all three);
         - Max Height is measured from the head;
         - the errors.
       - **Results on a fitted bust's face locks** (background Blender, its own traces, Check Through Head
@@ -2799,6 +2819,12 @@ only adds the root of each converted lock and the strands.
         - A sideburn by the ear: roots on the cap (they lay up to 4.7 mm off it). Through-head
           stretches fell from 11 to 8, and the deepest from 1.7 to 1.2 mm. They are left in the ear
           crease (see Limits).
+        - 1.2.169, the seven face locks from one set of earlier traces, placed with Root On Cap in one
+          file: the sideburn's through-head stretches fell from 7 to 1 (1.1 mm deep), and the converted
+          mesh's deepest vertex under the skin from 1.1 to 0.5 mm. The sideburn ran down a crease over a
+          lump in front of the ear, which closes where the lump joins the head. Two of its lines now go
+          over the lump, up to 10 mm off the head. The cheek blades, the crown's steps and their return
+          came out exactly as with 1.2.167, roots included.
         - Four steps of a lock that starts on the crown: no point under the skin deeper than 0.2 mm, and
           more roots kept (76/84, 61/66, 63/68, 16/16 against 70, 45, 50 and 16).
         - Five fringe locks whose roots were already on the cap: the one with stretches through the
@@ -2810,9 +2836,18 @@ only adds the root of each converted lock and the strands.
         - A bridge follows the head's skin and nothing else. It can cross skin that has hair over it,
           and it cannot go under an overhang the head has no faces for.
         - In a crease narrower than twice `off_skin` (between an ear and the head) there is no room
-          for the full distance on both sides, and long steps between traced points can still sag
-          into it. `left` and `through` count what is left. Check those locks with Check Through Head,
+          for the full distance on both sides: the hair lies half way across, nearer both sides than
+          `off_skin`. Where the crease closes, as where an ear joins the head, a line goes over the ear
+          or under it with its neighbours. It can stand a centimetre off the head there, and a line
+          with no clear way left still has a step through it (one curve, 1.1 mm deep, on the bust's
+          sideburn). `left` and `through` count what is left. Check those locks with Check Through Head,
           and draw them a little higher or with a smaller `off_skin`.
+        - A head made of shells that overlap, or with a hollow inside it (an ear canal), has open space
+          inside it as far as the skin can tell. A line can be set there, and Check Through Head does not
+          see it either. Look at such places in the viewport.
+        - Convert can lose a root where several sheets' bridges run up together from one corner of the
+          rim (1 of 38 on a cheek blade), and where two sheets of a lock meet in the trace itself (the
+          crown's steps). Neither comes from placement: the same lines unplaced lose as many or more.
         - Walls are mended only between neighbouring lines of one sheet.
         - Roots on the rim are kept apart, but a root drawn down over the cap is not moved along it
           (Root Gap's spread does that, as before).

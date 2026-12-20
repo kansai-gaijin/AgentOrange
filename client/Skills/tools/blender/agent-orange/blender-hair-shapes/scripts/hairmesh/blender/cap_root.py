@@ -45,6 +45,10 @@ SETTLE_ROUNDS = 6                                                   # the exact 
 SEGMENT_ROUNDS = 8                                                  # this many times at most
 WALL_ROUNDS = 6                                                     # walls between neighbours are mended this many rounds at most
 WALL_CLEAR = 0.5                                                    # a wall keeps this share of `off` off the skin
+CUT_LIES = 0.25                                                     # a step no deeper under the skin than this many `off` lies on it
+CUT_STEP = 0.25                                                     # a step is looked at this many `off` apart for where it goes under the skin
+EXIT_NEAR = 3                                                       # a point under the skin may come out the way the points this near it do
+EXIT_REACH = 16.0                                                   # `off`: a point under the skin is looked through this far for ways out
 ROOT_EASE = 4.0                                                     # over Root Rise, at least this many `off`: a root on the cap does not step up to `off`
 WAYS = ("AUTO", "ALWAYS", "NEVER")
 
@@ -77,20 +81,74 @@ class Skin:
             raise ValueError("Set the project's head before rooting on the cap")
         self.off = off
 
+    def room(self, c, way, reach):
+        """how far the open space reaches from the skin point c out along `way` before it meets skin again (the far
+        wall of a crease, between an ear and the head), up to `reach`: math.inf when nothing is met"""
+        start = c + way * (1e-2 * self.off)
+        hit, hn, _i, far = self.bvh.ray_cast(start, way, reach)
+        if hit is None or hn.dot(way) >= 0.0:                       # (nothing, or a face's back: not a wall in front)
+            return math.inf
+        return far + 1e-2 * self.off
+
     def clear(self, x, level=None):
+        """(x moved to `level` off the skin, the skin's normal) where x lies under the skin or nearer it than
+        `level`, else (x, None). In a crease narrower than twice `level` (1.2.169) there is no room for `level` off
+        both its sides: a point pushed off one wall by `level` lands in or by the other, and the next pass pushes it
+        back. There it goes half way across the crease, and a point that already lies half way stays."""
         level = self.off if level is None else level
         c, n, _i, far = self.bvh.find_nearest(x)
         if c is None:
             return x, None
         n = n.normalized()
-        if self.depth(x) > 0.0:                                     # under the skin: out along the skin's normal
-            return c + n * level, n
-        if far >= level:
-            return x, None
-        way = x - c
-        if way.length <= 1e-12 or way.dot(n) < 0.0:                 # (on the skin, or beside an open edge's back)
+        under = self.depth(x) > 0.0
+        if under:                                                   # under the skin: out along the skin's normal
             way = n
-        return c + way.normalized() * level, n
+        else:
+            if far >= level:
+                return x, None
+            way = x - c
+            if way.length <= 1e-12 or way.dot(n) < 0.0:             # (on the skin, or beside an open edge's back)
+                way = n
+            way = way.normalized()
+        room = self.room(c, way, 2.0 * level)
+        to = level if room >= 2.0 * level else 0.5 * room
+        if not under and far >= to * (1.0 - 1e-6):
+            return x, None
+        return c + way * to, n
+
+    def exits(self, x, way, level, most=6):
+        """for x under the skin: where it comes out going along `way` (up to EXIT_REACH `off`), each place it comes
+        out onto open space and on past what lies beyond (the far wall of a crease, an ear), cleared to `level`
+        (clear()); at most `most`, nearest first"""
+        out = []
+        if way is None or way.length <= 1e-12:
+            return out
+        way = way.normalized()
+        start, left = x, EXIT_REACH * self.off
+        for _ in range(8 * most):
+            hit, hn, _i, far = self.bvh.ray_cast(start, way, left)
+            if hit is None:
+                break
+            if hn.dot(way) > 0.0:                                   # (out through a face's back)
+                p = hit + way * (1e-3 * self.off)
+                if self.depth(p) <= 0.0:
+                    q, _n = self.clear(p, level)
+                    if self.depth(q) <= 0.0:
+                        out.append(q)
+                        if len(out) >= most:
+                            break
+            step = far + 1e-2 * self.off                            # (past the face: float precision)
+            start, left = start + way * step, left - step
+            if left <= 0.0:
+                break
+        return out
+
+    def cut(self, a, b):
+        """how deep the straight step from a to b goes under the skin past CUT_LIES `off`, on average, looked at
+        every CUT_STEP `off` along it (0.0: it stays out, or lies on the skin as Check Through Head lets hair lie)"""
+        n = max(3, math.ceil((b - a).length / (CUT_STEP * self.off)))
+        lies = CUT_LIES * self.off
+        return sum(max(0.0, self.depth(a.lerp(b, k / (n + 1))) - lies) for k in range(1, n + 1)) / n
 
     def entry(self, came, x, level):
         """for x under the skin, reached from `came` outside it: the point `level` (or less, down to a sixteenth of
@@ -116,15 +174,83 @@ class Skin:
         return self.clear(x)
 
 
+def _outward(skin, x):
+    """the way from the skin's closest point to x out to x (its normal there when x is on it), None without one"""
+    c, n, _i, _far = skin.bvh.find_nearest(x)
+    if c is None:
+        return None
+    d = x - c
+    return d.normalized() if d.length > 1e-12 and d.dot(n) >= 0.0 else n.normalized()
+
+
+def ways_out(skin, pts, level, first=1):
+    """where each point of `pts` from `first` on goes to stand clear of the skin, chosen together along the line
+    (1.2.169). Alone each point goes to its own closest place `level` off the skin (Skin.clear()). Where the line
+    lies under the skin by an ear, or a crease that closes, neighbours can lie nearest to different walls: each
+    pushed off its own, they land apart, one above the ear and one below it, and the step between them goes through
+    it. A point under the skin can also come out the way its neighbours come out (out of their skin, and on past
+    the far wall of a crease or over an ear: Skin.exits()); of every way, the line takes those whose steps stay
+    out of the skin, then the fewest changed from each point's own, then the steps nearest the traced ones.
+    Returns the points (None: as they are)."""
+    n = len(pts)
+    own = [None] * n
+    for i in range(first, n):
+        q, nn = skin.clear(pts[i], level(i))
+        own[i] = q if nn is not None else None
+    under = [i for i in range(first, n) if skin.depth(pts[i]) > 0.0]
+    if not under:
+        return own
+    outs = [_outward(skin, p) for p in pts]
+    opts = [[own[i] if own[i] is not None else pts[i].copy()] if i >= first else [pts[i]] for i in range(n)]
+    gap = 0.1 * skin.off
+    for i in under:
+        ways = []
+        for j in range(max(first, i - EXIT_NEAR), min(n, i + EXIT_NEAR + 1)):
+            w = outs[j]
+            if w is not None and all(w.dot(v) < 0.98 for v in ways):
+                ways.append(w)
+        for w in ways:
+            for q in skin.exits(pts[i], w, level(i)):
+                if all((q - o).length > gap for o in opts[i]):
+                    opts[i].append(q)
+    if all(len(o) == 1 for o in opts):
+        return own
+    # (cut, changed, bent): the least, from the start of the line on
+    start = max(first - 1, 0)
+    cost = [(0.0, int(k > 0), 0.0) for k in range(len(opts[start]))]
+    back = [[None] * len(o) for o in opts]
+    for i in range(start + 1, n):
+        step = pts[i] - pts[i - 1]
+        row = []
+        for k, b in enumerate(opts[i]):
+            got = None
+            for m, a in enumerate(opts[i - 1]):
+                c = cost[m]
+                c = (c[0] + skin.cut(a, b), c[1] + (k > 0), c[2] + ((b - a) - step).length)
+                if got is None or c < got[0]:
+                    got = (c, m)
+            row.append(got[0])
+            back[i][k] = got[1]
+        cost = row
+    k = min(range(len(cost)), key=lambda m: cost[m])
+    out = list(own)
+    for i in range(n - 1, start, -1):
+        if i >= first:
+            out[i] = opts[i][k] if k > 0 or own[i] is not None else None
+        k = back[i][k]
+    if start >= first:
+        out[start] = opts[start][k] if k > 0 or own[start] is not None else None
+    return out
+
+
 def settle(skin, out, level, first=1):
     """each point of `out` from `first` on moved to level(i) off the skin where it is under it or nearer (in place),
     again until it holds (in a crease a point pushed off one side comes nearer the other); a point still under the
     skin then comes out where the step to it from a clear neighbour went in (Skin.entry)"""
     for _ in range(SETTLE_ROUNDS):
         changed = False
-        for i in range(first, len(out)):
-            q, n = skin.clear(out[i], level(i))
-            if n is not None and (q - out[i]).length > 1e-12:
+        for i, q in enumerate(ways_out(skin, out, level, first)):
+            if q is not None and i >= first and (q - out[i]).length > 1e-12:
                 out[i] = q
                 changed = True
         if not changed:
@@ -161,9 +287,10 @@ def keep_out(skin, pts, ease=0.0, first=1, P=None):
         return off * max(1, k) / LEVELS
 
     moved = [Vector() for _ in pts]
+    goes = ways_out(skin, pts, level, first)
     for i in range(first, len(pts)):
-        q, n = skin.clear(pts[i], level(i))
-        if n is None:
+        q = goes[i]
+        if q is None:
             continue
         push = q - pts[i]
         size = push.length
@@ -184,8 +311,13 @@ def keep_out(skin, pts, ease=0.0, first=1, P=None):
     # the points pushed out of two of its faces), or sag into a crease between them. Where the curve's course (as
     # the curve will be sampled, with P; else the straight steps) comes nearer the skin than half the distance at
     # its two points, both go out as far as it has to there.
+    # Each round is kept only when it leaves the course less deep under the skin (then less short of its distance)
+    # than the best so far (1.2.169): in a crease that has no room for the distance, a round could carry a point
+    # across to the far wall and leave a step of centimetres through the ear, and the last round was kept whatever
+    # it did.
     per = freehand.COURSE_PER
-    for _ in range(SEGMENT_ROUNDS):
+    best = None
+    for r in range(SEGMENT_ROUNDS + 1):
         way = None
         if P is not None and len(out) >= 3:
             way = freehand.course(P, [_v3(p) for p in out], per)
@@ -197,19 +329,29 @@ def keep_out(skin, pts, ease=0.0, first=1, P=None):
         else:
             samples = [(i - 1, out[i - 1].lerp(out[i], t)) for i in range(1, len(out)) for t in SEGMENT_AT]
         push = [Vector() for _ in out]
+        deepest = short = 0.0
         for i, x in samples:
             least = 0.5 * min(level(i) if i >= first else 0.0, level(i + 1))
             q, n = skin.clear(x, least)
             if n is None:
                 continue
             v = q - x
+            if i >= first:
+                deepest = max(deepest, skin.depth(x))
+                short += v.length
             for j in (i, i + 1):
                 if j >= first and v.length > push[j].length:
                     push[j] = v
-        if not any(v.length > 1e-12 for v in push):
+        score = (round(deepest, 9), short)
+        if best is None or score < best[0]:
+            best = (score, [p.copy() for p in out])
+        elif score[0] > best[0][0]:                                 # (deeper than before: no further rounds)
+            break
+        if r == SEGMENT_ROUNDS or not any(v.length > 1e-12 for v in push):
             break
         out = [p + v for p, v in zip(out, push)]
         settle(skin, out, level, first)
+    out = best[1]
     far = max(((a - b).length for a, b in zip(out, pts)), default=0.0)
     return out, far
 
@@ -496,13 +638,21 @@ def _at_share(w, at, f):
     return w[k].lerp(w[k + 1], (s - at[k]) / max(at[k + 1] - at[k], 1e-18))
 
 
-def mend_walls(skin, placed, pairs, lines=2, start=0.0):
+def _cuts(skin, line, start, at, P=None):
+    """how deep `line` goes under the skin past `start` along it (`at`): (its course's deepest, with P, as the
+    curve will be sampled; its straight steps', all told (Skin.cut()))"""
+    deep = _course_depth(P, skin, line, start) if P is not None and len(line) >= 2 else 0.0
+    return round(deep, 9), sum(skin.cut(a, b) for a, b, s in zip(line, line[1:], at[1:]) if s >= start)
+
+
+def mend_walls(skin, placed, pairs, lines=2, start=0.0, P=None):
     """the walls between neighbouring placed lines (model space; `pairs` of indices) kept WALL_CLEAR x `off` off the
     skin: a wall runs straight from one line to the other, and two lines that each stand clear either side of a
     crease (the ear's, the nose's) or round a ridge have it through the skin between them. Where it goes under (on
     `lines` lines across it, each at one share of the way, point for point at the same share of each line's length,
     as a wall's rows join its curves), both lines go out by as much as it has to there, the points beside easing out
     with them (EASE_SPAN). Nothing within `start` of the roots moves, points never move inwards and none is added.
+    A line that would go deeper under the skin for it stays as it was (P: its course as the curve is sampled).
     Returns (lines, how many walls were mended)"""
     placed = [[p.copy() for p in l] for l in placed]
     off = skin.off
@@ -535,9 +685,8 @@ def mend_walls(skin, placed, pairs, lines=2, start=0.0):
                         need.append((t, way.normalized() * deep))
             if not need:
                 continue
-            moved = True
-            mended.add((a, b))
             for line, at in ((A, ata), (Bl, atb)):
+                was = [p.copy() for p in line]
                 push = [Vector() for _ in line]
                 for t, v in need:
                     span = max(EASE_SPAN * off, 2.0 * v.length)
@@ -554,6 +703,15 @@ def mend_walls(skin, placed, pairs, lines=2, start=0.0):
                 for k in range(len(line)):
                     line[k] = line[k] + push[k]
                 settle(skin, line, lambda k, at=at: off if at[k] >= start else 0.0, 1)
+                # A line never goes through the skin for a wall's sake (1.2.169): two neighbours either side of an
+                # ear, one over it and one under, have their wall through it, and pushing them out of it carried
+                # points off over the ear and left steps of a centimetre through it.
+                now, then = _cuts(skin, line, start, at, P), _cuts(skin, was, start, at, P)
+                if now[0] > then[0] or now[1] > then[1] + 1e-9:
+                    line[:] = was
+                else:
+                    moved = True
+                    mended.add((a, b))
         if not moved:
             break
     return placed, len(mended)
