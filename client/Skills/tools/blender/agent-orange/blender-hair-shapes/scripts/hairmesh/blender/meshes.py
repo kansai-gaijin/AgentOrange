@@ -186,8 +186,10 @@ def sync(context, root, P, commit=True):
                     for k, s in enumerate(mats):
                         if s is not None and s.name == MAT_PREVIEW and s.get('hairmesh_material'):
                             mats[k] = mat
-                ob.show_wire = pend
-                ob.hide_select = pend                               # a preview is not a deliverable yet
+                if ob.show_wire != pend:
+                    ob.show_wire = pend
+                if ob.hide_select != pend:                          # a preview is not a deliverable yet (1.2.170: set only when it
+                    ob.hide_select = pend                           # changes, as any hide flag, set even to its own value, re-evaluates all hair)
                 ob['hairmesh_pending'] = pend
             object_tint(ob, P, m)
             hide = not edit.isVisible(P, m)
@@ -227,9 +229,10 @@ def adopt(context, root, P, pairs):
     root_col = next((c for c in bpy.data.collections if c.get('hairmesh_root') == root.name), None) or context.scene.collection
     for new_id, old_id in pairs.items():
         old, new = existing.get(old_id), existing.get(new_id)
-        if old is None or new is None or new_id not in P.items:
+        if old is None or new_id not in P.items:
             continue
-        _remove(new)
+        if new is not None:                                         # (none when Convert and Confirm ran as one: 1.2.170)
+            _remove(new)
         old['hairmesh_id'] = new_id
         old['hairmesh_token'] = ''                                  # (MADE_KEY: the new id is there since the preview; sync drops the old one)
         if old.data is not None and old.data.shape_keys is not None:

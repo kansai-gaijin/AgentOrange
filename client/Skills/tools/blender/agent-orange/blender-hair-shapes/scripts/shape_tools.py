@@ -1304,15 +1304,10 @@ def convert(groups=None):
         for g in ids:
             GR.tickGroup(P, P.items[g], True)
     try:
-        # The operators read the same project. A temporary change of checkboxes affects neither
-        # the wall grids nor the row tables. Avoid rebuilding every lock twice just to tick and untick.
+        # A temporary change of checkboxes affects neither the wall grids nor the row tables. Avoid rebuilding every
+        # lock twice just to tick and untick.
         with bpy.context.temp_override(active_object=root, object=root):
-            r = bpy.ops.hairmesh.convert()
-            if r != {"FINISHED"}:
-                raise RuntimeError(f"Convert: {r}")
-            r = bpy.ops.hairmesh.confirm_conversion()
-            if r != {"FINISHED"}:
-                raise RuntimeError(f"Confirm conversion: {r}")
+            _build_and_confirm(root)
     finally:
         if ticked is not None:
             session = get("blender.session")
@@ -1322,6 +1317,47 @@ def convert(groups=None):
                 P.settings.convChecked[:] = restore
                 session.save_project(root, P)
     return [o for o in bpy.data.objects if o.get("hairmesh_type") == "mesh" and o.get("hairmesh_root") == root.name]
+
+
+def _build_and_confirm(root):
+    """Build Meshes, then Confirm (the operators hairmesh.convert and hairmesh.confirm_conversion), in one pass: the
+    same steps on the model in the same order, and the mesh objects made once, as confirmed meshes (1.2.170).
+    Run as two operators from here, Blender evaluated the scene before and after each of them, and the orange preview
+    the first one made was set unselectable, recoloured and its material removed by the second. In Blender 5.3.1 an
+    object's hide flags, set to any value, and the removal of any datablock mark every collection changed, so every
+    hair object of the file, each reading its section's collection, was evaluated again three times for one section's
+    Grow Hair. Raises RuntimeError where the operators were cancelled."""
+    _pkg, get = _mods()
+    session, meshes, live = get("blender.session"), get("blender.meshes"), get("blender.live")
+    owner, convert_op = get("blender.owner"), get("blender.convert_op")
+    CONV, CR = get("core.conversion"), get("core.crown")
+    context = bpy.context
+    if not owner.visible(context):                                  # (the operators' poll)
+        raise RuntimeError("Convert: Hair Shapes is filtered out of this workspace (Filter Add-ons)")
+    P = session.get_project(root)
+    why = convert_op.nothing_to_convert(P)
+    if why:
+        raise RuntimeError(f"Convert: {why}")
+    reuse, _stats = meshes.reuser(root, P)                          # (convert: before startConversion cancels a pending one)
+    steps = CONV.startConversionSteps(P, lambda: meshes.tables(root, P), CR.crownData, reuse, replace=True)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as e:
+            msg = e.value
+            break
+    if msg:
+        session.forget_model(root.name)
+        raise RuntimeError(f"Convert: {msg}")
+    made = [P.items[i] for i in P.conv["entries"]]
+    meshes.remember(root, P, made)
+    session.save_project(root, P)
+    meshes.just_built(root, P, made)
+    pairs = CONV.adoptions(P)                                       # (confirm: before Confirm forgets what each replaces)
+    CONV.confirmConversion(P)
+    meshes.adopt(context, root, P, pairs)                           # (the user's object of a replaced mesh stays, refilled)
+    session.save_project(root, P)
+    live.update(context, root)
 
 
 def sections(root=None):

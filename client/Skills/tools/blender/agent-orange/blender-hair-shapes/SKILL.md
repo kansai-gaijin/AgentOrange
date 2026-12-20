@@ -3117,6 +3117,8 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     inside it at Viewport 0.1.
   - Python: `bpy.ops.hair_shapes.grow_hair(section="Bangs", ...)` (`section="__ALL__"` for all);
     `grow.build_plan(root, P, group_id)` says what it would build and why; `grow.hair_collection(project)`.
+  - Since 1.2.170 it builds and confirms the meshes in one pass, so the rest of the hair is evaluated again once per
+    grow, not three times (see "Growing section after section" in Gotchas).
   - Tested in background (`tests/grow.py`, a made-up ball head): on a drawn group, on curve locks and on a bun the
     modifier stack (every input) and `strand_counts` equal the old buttons' with the same settings; a group never
     built, one with a new wall and one with a moved curve are built first, one without edits is not; a live
@@ -4065,5 +4067,47 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   - `tests/group_reuse.py`: a made-up file with an older groom grown and then made older, and a second project
     grown beside it. Every old group keeps its name, contents and modifiers, and the new hair gets the .001
     groups, reused after a save and reload. On 1.2.162, 28 of its checks fail.
+- **Growing section after section** (1.2.170). Each Grow Hair used to take longer than the one before it.
+  - The cause, in Blender 5.3.1: every hair object reads its section's collection. Blender then evaluates all the hair
+    of the file again at the next update after any of these, even when nothing about the hair changed:
+    - an object's hide_viewport, hide_render or hide_select is set, on any object, even to the value it already has;
+    - any datablock is removed (an object, a mesh, a material, a node group), even an unused one;
+    - Display As or Disable in Renders is changed on an object inside a section's collection.
+    Hiding with the eye (`hide_set`), renaming, parenting, linking, new data, collection visibility and edits to other
+    meshes do not do it.
+  - Up to 1.2.169, Grow Hair on a drawn section ran Build Meshes and Confirm as two operators. Blender evaluates the
+    scene around every operator called from Python. The first one also made orange preview objects, which the second
+    set unselectable, recoloured and stripped of their material. So every older hair object was evaluated three
+    times per grow.
+  - From 1.2.170, the steps of both operators run in one pass (`shape_tools._build_and_confirm`). They are the same
+    steps on the model, in the same order, and each mesh object is made once, already confirmed.
+    - A mesh object you renamed, or gave a material or a modifier, still takes over the new mesh that replaces its mesh.
+    - The Build Meshes tab and its two buttons are unchanged.
+  - Two more flags are now set only when they change: a mesh's selectability when a preview is confirmed
+    (`meshes.sync`), and the stand-in's hide_viewport in `hs.strand_counts`, which used to evaluate all the hair
+    once more inside each call.
+  - What still evaluates all the hair again, once each, because the result needs it:
+    - a grow that builds new meshes (they stop rendering: Disable in Renders);
+    - growing a section again (its old hair is removed);
+    - each `hs.strand_counts` call (its stand-in copy is removed): count once per section where you can;
+    - hiding a group with the Hair Shapes eye (its curves and meshes are disabled in viewports).
+  - New hair is first evaluated at the scene's Viewport share (default 0.1) until a script sets its own with
+    `hs.strand_layers(..., viewport=...)`. That costs one evaluation of the new section only, and it does not grow
+    with the project.
+  - The project's text and mesh coordinates are written a few times per grow. That grows slowly with the project:
+    about 0.03 s per grow at the first section and 0.06 s at the twelfth, in the test below.
+  - Measured on a made-up head (6 sections of about 100 curves at Viewport 0.1, one thread), growing as a groom script
+    does: Grow Hair, a material, Strand Layers, `strand_counts` twice, and the eye.
+    - Grow Hair took 6.7 s in all, against 2.8 s now. With everything else, the loop took 14.7 s against 8.2 s.
+    - The older hair was evaluated 3 times per grow, and is now evaluated once.
+    - The cost still grows with each section, but its slope is about a third of what it was for Grow Hair, and half
+      for `strand_counts`. Not measured on a real groom.
+  - `tests/grow_speed.py`: two projects with the same groups on one head, one built the old way (the two operators)
+    and one in one pass. Their meshes match exactly: vertices, faces, attributes, properties, names, collections,
+    visibility, display, materials and modifiers. So do the written project and mesh texts, after a first build and
+    after an edit that replaces a mesh the user renamed and gave a material and a modifier (kept). The hair grown on
+    them has the same stacks, settings, strand counts, flags and material. Grown section after section, the older
+    hair is evaluated once per Grow Hair (3 times the old way), once per `strand_counts` call and once for the eye.
+    It prints the times of both ways. Run it as well as `tests/grow.py` and `tests/group_reuse.py` (older node groups).
 - **Where the method comes from:** the mesh-to-hair technique shared by Xeofrios (80 Level, 2023)
   and others. This script is Agent Orange's own build of it.

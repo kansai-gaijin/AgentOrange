@@ -5147,7 +5147,8 @@ def _stand_in_counts(obs, guides=True):
             if not guides:
                 for _md, inputs in _children(t):
                     inputs["viewport"].value = 1.0
-            t.hide_viewport = False
+            if t.hide_viewport:                                     # (1.2.170: only when it is set, as any hide flag
+                t.hide_viewport = False                             # set, even to its own value, re-evaluates all hair)
             bpy.context.scene.collection.objects.link(t)
             temps[ob] = t
         dg = bpy.context.evaluated_depsgraph_get()
