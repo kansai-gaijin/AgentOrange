@@ -2340,6 +2340,85 @@ only adds the root of each converted lock and the strands.
     strands, `hs.taper_roots(ob, length=0.005, root=0.1, variation=0.5)` starts at 10% radius
     and reaches full width after 2.5–5 mm. Setting length to zero restores the old profile.
     **Root fade** controls how far the strands wander. Both controls keep roots attached.
+  - **A feathered start for an exposed hairline** (1.2.172). A nape or a hairline whose roots all
+    lie on one row (the cap's rim, a traced root row) starts on one line, however soft each strand
+    is: every strand fades in over the same few millimetres from the same place, and the edge reads
+    as cut out with a ruler.
+    - **Root stagger** gives each strand its own start. It stays at Root radius for a random 0 to
+      Stagger along it, then eases to full width over Root taper as before. So the strands come in
+      at different heights and the edge feathers, as a real nape does.
+      - Nothing else changes. No root moves, and no strand is added, removed, cut or lengthened.
+        The tips, Tip fade and Thin tips stay as they were, and so do the shapes.
+      - On short hair the stagger is at most **Stagger Limit** (a quarter) of each strand's own
+        length, so a short strand stays mostly full. Set Stagger Limit on the modifier.
+      - Root taper 0 still leaves the profile as it is, whatever the stagger.
+    - **Grow Hair** now has the taper's own settings under Root taper in its redo panel. They show
+      while Root taper is over 0:
+      - **Root radius**: the width at the root, as a share of the full width; 0.1 by default.
+      - **Taper variation**: each strand's taper is shortened by a random share up to this, 0.5 by
+        default.
+      - **Root stagger**: 0 (off) by default.
+      With Root stagger 0 these are what Grow Hair always gave, so the defaults grow the same hair.
+    - 5 Style: Hair Settings shows Root Stagger (mm) on the Root Taper modifier, beside Root Taper,
+      Root Radius, Variation and Seed.
+    - From code:
+      ```python
+      hs.hair(..., root_taper=0.004, root_radius=0.1, root_variation=0.5, root_stagger=0.012)
+      S.strands(groups, ..., root_taper=0.004, root_stagger=0.012)       # passed on to hair()
+      bpy.ops.hair_shapes.grow_hair(section="Nape", root_taper=0.004, root_radius=0.05,
+                                    root_variation=0.3, root_stagger=0.012)
+      hs.taper_roots(ob, length=None, root=None, variation=None, seed=None, stagger=0.012)
+      ```
+      `taper_roots(ob, ...)` changes a grown hair in place. A setting passed as None keeps the
+      modifier's value, so the last line adds a stagger and keeps the rest. It also takes
+      `stagger_limit`.
+    - **Count the points in the taper first.** A strand has Points points along its whole length.
+      24 points on a 25 cm lock lie about 11 mm apart, so a 5 mm taper has no point inside it. It
+      fades in one step, straight from the thin root to full width at the next point. That reads as
+      a hard edge whatever Root radius, Taper variation and Root stagger say.
+      - `hs.root_taper_points(ob)` reads the strands as the viewport evaluates them and changes
+        nothing. It returns the median spacing at the root (`step`), the median number of points
+        strictly inside the taper (`inside`), and how many strands have none there
+        (`one_point`, `share`).
+      - When half the strands or more have no point there, `hint` names the Points, or the Root
+        taper, that would give it about three. Example: "Coarse: Root taper 5 mm has no point inside
+        it on 100% of the strands (points 14.3 mm apart), so it fades in one step. Points 62 (now 8),
+        or Root taper 42.9 mm or more, would give it about 3 points".
+      - Grow Hair reports that line as a warning when it grows hair with a Root taper. It never
+        changes a setting for you.
+      - The stagger itself is no smoother than the points either. Its starts fall between points,
+        so give the stagger a few points too.
+    - **Older hair.** The node group is now version 2 (`hs_version`), with Stagger and Stagger Limit.
+      It follows the 1.2.166 rule (see "Older grooms keep their node groups" in the Gotchas).
+      - Hair that has the older "HS Root Taper" keeps it, its name, nodes and settings. That holds
+        when new hair is grown beside it, and when `taper_roots` is called on it without a stagger.
+      - New hair gets the new group, "HS Root Taper.001" in such a file, and later hair reuses it.
+      - `taper_roots(ob, ..., stagger=...)` over 0 moves only that hair's modifier to the new group.
+        Its Length, Root, Variation and Seed are kept. The older group is never changed or renamed.
+    - **Tested** in background Blender on made-up straight locks with no children, frizz or noise,
+      reading every strand's evaluated radii (`tests/root_taper.py`):
+      - Stagger 0 against a copy of the 1.2.171 group, at Variation 0 and 0.6 and two seeds: the
+        same radii to the bit. Length 0 with a 10 mm stagger changes no radius.
+      - 64 strands of 10 cm with points 0.5 mm apart, Root taper 4 mm, Root radius 0.1, Variation
+        0, Root stagger 12 mm. The last point at Root width lies 0.0 to 12.0 mm from the root,
+        the first at full width 4.5 to 16.5 mm. Full width at 4.5 mm: 3 % of the strands; at
+        8 mm: 25 %; at 19.2 mm: all. Every point, strand length, point count and tip radius is
+        that of the hair without a taper. No strand thins again on its way up.
+      - Strands of 9.7 to 16.3 mm with a 20 mm stagger: Root width reaches at most 25 % of a
+        strand's length, and on average 71 % of each strand's points are at full width.
+      - Older groups, the Hair Settings slider, the hint (8 points on a 10 cm lock: every strand
+        one step; 101 points: 4 points in a 5 mm taper, no hint), and Grow Hair's settings, warning
+        and redo panel.
+      - `tests/grow.py`, `tests/group_reuse.py`, `tests/panels.py` and the Root Taper part of
+        `tests/density.py` pass unchanged.
+    - **Not done:** nothing was rendered, and it was not tried by hand in a window or on a real
+      head. To judge it, grow a nape with Root taper 4 to 6 mm and Root stagger 8 to 15 mm, Points
+      enough for about three in the taper (Grow Hair's warning says), and render the back at render
+      density beside the reference. A viewport picture at the working share shows a tenth of the
+      strands and reads sparser.
+      - The stagger does not lower the hairline. Hair still roots only on the cap. A nape that
+        grows lower than the cap needs a larger cap.
+      - The starts are spread evenly over the stagger: about as many strands begin late as early.
   - **Clump shape** says where along the strands the clumps gather. Up to 0.5 the pull starts at the
     root (grooves down the hair; 0.5 grows evenly). Over 0.5 the hair stays whole and only its last part
     gathers: 0.8 the last 40%, 0.85 the last 30%. Before 1.2.28 the values over 0.5 still pulled a fifth
@@ -4147,8 +4226,8 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
       names as the plain ones.
   - Older hair moves to the new group only when you ask, one object at a time: `hs.update_keep_out(hair)`,
     `hs.strand_layers`, `hs.fill_volume`, `hs.thin_tips`, `hs.big_clumps`, `hs.update_hair_material(mat)`
-    (the panel's Update Material), a bun's covering, or growing that section again. Each one keeps the settings
-    it always kept.
+    (the panel's Update Material), a bun's covering, `hs.taper_roots(hair, stagger=...)` over 0 (1.2.172, HS Root
+    Taper), or growing that section again. Each one keeps the settings it always kept.
   - Files changed by 1.2.123–1.2.165 keep their "(vN)" names: 1.2.166 renames nothing, so rename them back by
     hand if you need to. First give the newer group a numbered name, then give the old group its name back.
   - Blender leaves a group with no users out of a save, as with any data: an old group that every hair has moved

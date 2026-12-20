@@ -2775,7 +2775,7 @@ SETTINGS = {
     "Hair Curves Noise": (("Distance", "Noise", 3), ("Scale", None, None), ("Seed", None, None)),
     "Set Hair Curve Profile": (("Radius", "Strand Radius", 0.2), ("Shape", "Taper", None)),
     "HS Root Taper": (("Length", "Root Taper", 15), ("Root", "Root Radius", None),
-                      ("Variation", None, None), ("Seed", None, None)),
+                      ("Variation", None, None), ("Stagger", "Root Stagger", 15), ("Seed", None, None)),
     "AO Keep Out Of Head": (("Margin", None, 3),),
 }
 PLAIN = {"NodeSocketFloat", "NodeSocketInt", "NodeSocketBool", "NodeSocketVector"}

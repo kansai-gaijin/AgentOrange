@@ -37,6 +37,9 @@ Hair:
                                      (hair(thin=...) adds it too)
   tip_fade(hair, fade)               each strand eases to a point over the last `fade` share of its length
                                      (hair(fade=...))
+  taper_roots(hair, length, root, variation, stagger)  a soft hairline: each strand eases in from its root, the
+                                     starts staggered (hair(root_taper=...)); root_taper_points(hair) says how
+                                     many points the taper covers
   big_clumps(hair, size, factor, shape)  clumps of many strands about `size` across; shape over 0.5 gathers them
                                      only over the strands' last part (thin_tips clump_amount: per-clump lengths)
   hair_material(name, colours, gradient, by_clump, ...)   Principled Hair: each strand (or clump) takes one of
@@ -2348,7 +2351,8 @@ def update_keep_out(hair):
 def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0, density=0, children=60, spread=0.0025, clump=0.55, clump_shape=0.3,
          tip_spread=0.0, trim=0.02, frizz=0.0006, noise=0.0012, noise_scale=40.0, curl=0.0, strand_radius=0.00006,
          material=None, parent=None, viewport=0.1, seed=0, cumulative=False, cap=None, avoid=None, layers=None,
-         taper=0.1, clumps=None, thin=None, fade=0.0, volume=0.0, even_roots=True, root_taper=0.0):
+         taper=0.1, clumps=None, thin=None, fade=0.0, volume=0.0, even_roots=True, root_taper=0.0, root_radius=0.1,
+         root_variation=0.5, root_stagger=0.0):
     """Strand hair from every lock in `collection`. Guides: `guides` per lock round its edge, two inner
     rings (at `fill` and fill x 0.4 of its radius) and the centre line, each `points` long. Mesh shapes (rooted
     by a creased edge or a UV seam) are first smoothed (`smoothness` Catmull-Clark levels) and made denser
@@ -2363,7 +2367,9 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
       Frizz (m) -> Noise (m, scale) -> Curl (m radius, 0 = none) -> Profile (strand radius; `taper`: how
       early the strand thins, 0.1 full down to the last few percent, 0.5 thinning evenly from the root) ->
       Tip Fade (`fade` > 0: each strand eases to a point over that last share of its length, see tip_fade()) ->
-      Root Taper (`root_taper` > 0: soften the hairline over this distance in metres, see taper_roots()).
+      Root Taper (`root_taper` > 0: soften the hairline over this distance in metres, from `root_radius` of the
+      width at the root, each strand's fade shortened by a random share up to `root_variation`; `root_stagger` > 0:
+      each strand starts its fade up to that far from its root, a feathered edge; see taper_roots()).
     Frizz and noise are plain offsets in metres (`cumulative` False), the same on a short bang and a
     long braid; True gives the bundled groups' default, where offsets add up along the strand.
     Last before the profile, Keep Out Of Head (with `parent`, the head): each strand's root onto the
@@ -2429,7 +2435,7 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     if fade > 0:
         tip_fade(ob, fade=fade)
     if root_taper > 0:
-        taper_roots(ob, length=root_taper, seed=seed)
+        taper_roots(ob, length=root_taper, root=root_radius, variation=root_variation, stagger=root_stagger, seed=seed)
     if material:
         ob.data.materials.append(material)
     return ob
@@ -3102,14 +3108,22 @@ def tip_fade(ob, fade=0.2, tip=0.0):
 
 
 ROOT_TAPER = "HS Root Taper"
+ROOT_TAPER_VERSION = 2  # 2 (1.2.172): Stagger and Stagger Limit; with Stagger 0 the same radii as the first
+STAGGER_LIMIT = 0.25    # the most of a strand's own length its stagger takes, so short strands stay mostly full
 
 
 def root_taper_group():
-    """Soften the start of a strand by scaling its existing profile over a distance from the root."""
-    ng = bpy.data.node_groups.get(ROOT_TAPER)
-    if ng:
+    """Soften the start of a strand by scaling its existing profile over a distance from the root. Each strand eases
+    from Root (a share of its radius) to full width over Length, shortened by a random share up to Variation. With
+    Stagger (version 2, 1.2.172) each strand first stays at Root for a random distance of 0 to Stagger along it, so
+    the strands of an exposed hairline come in at different places and its edge is feathered, not ruler-sharp. The
+    stagger is at most Stagger Limit of the strand's own length, so short hair stays mostly full. No point moves, and
+    no strand is added, removed, lengthened or shortened. Length 0 changes nothing; Stagger 0 gives the radii of the
+    first version. An older group in the file keeps its name and contents for the hair that uses it (1.2.166)."""
+    ng = current_group(ROOT_TAPER, version=ROOT_TAPER_VERSION)
+    if ng is not None:
         return ng
-    ng = bpy.data.node_groups.new(ROOT_TAPER, "GeometryNodeTree")
+    ng = new_group(ROOT_TAPER, version=ROOT_TAPER_VERSION)  # an older one stays as it is, for the hair that uses it
     ng.is_modifier = True
     io = ng.interface
     io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
@@ -3122,57 +3136,166 @@ def root_taper_group():
         socket.default_value, socket.min_value, socket.max_value = default, 0., 1.
         socket.subtype, socket.description = subtype, desc
     io.new_socket("Seed", in_out="INPUT", socket_type="NodeSocketInt")
+    for name, default, subtype, desc in (
+        ("Stagger", 0.0, "DISTANCE", "Each strand stays at Root width for a random distance up to this before its "
+                                     "taper starts: a feathered edge instead of a sharp line. No root moves and no "
+                                     "strand is added, cut or removed. 0: off"),
+        ("Stagger Limit", STAGGER_LIMIT, "FACTOR", "The most of each strand's own length the stagger takes, so short "
+                                                   "strands stay mostly full"),
+    ):
+        socket = io.new_socket(name, in_out="INPUT", socket_type="NodeSocketFloat")
+        socket.default_value, socket.min_value, socket.max_value = default, 0., 1.
+        socket.subtype, socket.description = subtype, desc
     io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     N, L = ng.nodes.new, ng.links.new
     gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
+
+    def math_node(op, a, b):
+        node = N("ShaderNodeMath")
+        node.operation = op
+        for sock, v in zip(node.inputs, (a, b)):
+            if isinstance(v, (int, float)):
+                sock.default_value = v
+            else:
+                L(v, sock)
+        return node.outputs[0]
+
+    index = _out(N("GeometryNodeCurveOfPoint"), "Curve Index")
     # Sample a single distance for each strand. Varying this per point would give the strand a beaded profile.
     rnd = N("FunctionNodeRandomValue")
     rnd.data_type = "FLOAT"
-    L(_out(N("GeometryNodeCurveOfPoint"), "Curve Index"), _in(rnd, "ID"))
+    L(index, _in(rnd, "ID"))
     L(_out(gin, "Seed"), _in(rnd, "Seed"))
     L(_out(gin, "Variation"), _in(rnd, "Max"))
-    share = N("ShaderNodeMath")
-    share.operation = "SUBTRACT"
-    share.inputs[0].default_value = 1.
-    L(_out(rnd, "Value"), share.inputs[1])
-    length = N("ShaderNodeMath")
-    length.operation = "MULTIPLY"
-    L(share.outputs[0], length.inputs[0])
-    L(_out(gin, "Length"), length.inputs[1])
+    length = math_node("MULTIPLY", math_node("SUBTRACT", 1., _out(rnd, "Value")), _out(gin, "Length"))
+    # The stagger: a random number of its own per strand (another seed), at most Stagger Limit of the strand's own
+    # length, and none while Length is 0 (which leaves the profile as it is). With Stagger 0 the start is exactly 0
+    # and the end exactly the length above: the first version's radii.
+    rnd2 = N("FunctionNodeRandomValue")
+    rnd2.data_type = "FLOAT"
+    L(index, _in(rnd2, "ID"))
+    L(math_node("ADD", _out(gin, "Seed"), 7919.), _in(rnd2, "Seed"))
+    most = math_node("MINIMUM", _out(gin, "Stagger"),
+                     math_node("MULTIPLY", _out(N("GeometryNodeSplineLength"), "Length"), _out(gin, "Stagger Limit")))
+    start = math_node("MULTIPLY", math_node("MULTIPLY", _out(rnd2, "Value"), most),
+                      math_node("GREATER_THAN", _out(gin, "Length"), 0.))
+    end = math_node("ADD", start, length)
     along = _out(N("GeometryNodeSplineParameter"), "Length")
     ease = N("ShaderNodeMapRange")
     ease.data_type, ease.interpolation_type, ease.clamp = "FLOAT", "SMOOTHSTEP", True
     L(along, _in(ease, "Value"))
-    L(length.outputs[0], _in(ease, "From Max"))
+    L(start, _in(ease, "From Min"))
+    L(end, _in(ease, "From Max"))
     L(_out(gin, "Root"), _in(ease, "To Min"))
     _in(ease, "To Max").default_value = 1.
-    mul = N("ShaderNodeMath")
-    mul.operation = "MULTIPLY"
-    L(N("GeometryNodeInputRadius").outputs[0], mul.inputs[0])
-    L(_out(ease, "Result"), mul.inputs[1])
-    sel = N("ShaderNodeMath")
-    sel.operation = "LESS_THAN"
-    L(along, sel.inputs[0])
-    L(length.outputs[0], sel.inputs[1])
     setr = N("GeometryNodeSetCurveRadius")
     L(_out(gin, "Geometry"), _in(setr, "Curve"))
-    L(sel.outputs[0], _in(setr, "Selection"))
-    L(mul.outputs[0], _in(setr, "Radius"))
+    L(math_node("LESS_THAN", along, end), _in(setr, "Selection"))
+    L(math_node("MULTIPLY", N("GeometryNodeInputRadius").outputs[0], _out(ease, "Result")), _in(setr, "Radius"))
     L(setr.outputs[0], gout.inputs[0])
     return ng
 
 
-def taper_roots(ob, length=0.005, root=0.1, variation=0.5, seed=0):
+def _has_input(group, name):
+    return group is not None and any(getattr(i, "in_out", "") == "INPUT" and getattr(i, "name", "") == name
+                                     for i in group.interface.items_tree)
+
+
+def _held_value(md, name):
+    """a node modifier's input value by name, or None when its group has no such input"""
+    sock = next((i for i in md.node_group.interface.items_tree
+                 if getattr(i, "in_out", "") == "INPUT" and getattr(i, "name", "") == name), None)
+    held = getattr(md.properties.inputs, sock.identifier, None) if sock is not None else None
+    return held.value if held is not None else None
+
+
+def taper_roots(ob, length=0.005, root=0.1, variation=0.5, seed=0, stagger=0.0, stagger_limit=None):
     """Ease each strand from a fraction of its radius to full width over at most length metres.
-    Update in place. The roots stay attached and the existing profile and tip fade still apply."""
-    md = ob.modifiers.get("Root Taper") or _modifier(ob, root_taper_group(), {}, name="Root Taper")
-    _set_inputs(md, {"Length": length, "Root": root, "Variation": variation, "Seed": seed})
+    Update in place. The roots stay attached and the existing profile and tip fade still apply.
+    stagger (1.2.172): each strand first stays at `root` width for a random 0 to `stagger` metres along it, so an
+    exposed hairline feathers instead of starting on one line; never more than `stagger_limit` (0.25 by default) of
+    the strand's own length. Roots, strand counts, lengths, tips and the shapes are not touched.
+    A setting given as None keeps the modifier's value (on a new modifier, the group's default).
+    Hair whose Root Taper has an older group (before 1.2.172, no Stagger) keeps it unless a stagger over 0 is asked
+    for: then this hair's modifier alone moves to the current group, its Length, Root, Variation and Seed kept. The
+    older group itself is never changed or renamed. Returns the modifier."""
+    md = ob.modifiers.get("Root Taper")
+    if md is None:
+        md = _modifier(ob, root_taper_group(), {}, name="Root Taper")
+    elif md.type == "NODES" and not _has_input(md.node_group, "Stagger") and (stagger or 0.0) > 0.0:
+        kept = {k: _held_value(md, k) for k in ("Length", "Root", "Variation", "Seed")}
+        md.node_group = root_taper_group()
+        _set_inputs(md, {k: v for k, v in kept.items() if v is not None})
+    vals = {"Length": length, "Root": root, "Variation": variation, "Seed": seed}
+    if _has_input(md.node_group, "Stagger"):
+        vals.update({"Stagger": stagger, "Stagger Limit": stagger_limit})
+    _set_inputs(md, {k: v for k, v in vals.items() if v is not None})
     names = [m.name for m in ob.modifiers]
     after = max((names.index(n) for n in ("Set Hair Curve Profile", "Tip Fade") if n in names), default=-1)
     if after >= 0:
         i = names.index(md.name)
         ob.modifiers.move(i, after + 1 if i > after else after)
     return md
+
+
+def root_taper_points(ob, share=0.5):
+    """How many points of each strand of live hair `ob` its Root Taper covers (1.2.172), read off the strands as
+    Blender evaluates them now (at the viewport share of the children). A taper with no point between the root and
+    its Length fades in one step, from the root's thin width straight to full width at the next point, and reads as
+    a hard edge whatever Root, Variation and Stagger say. Changes nothing. None when the hair has no Root Taper, its
+    Length is 0, or it is not evaluated (disabled in viewports, or in an excluded collection).
+    Returns {"length": the taper's Length, "stagger", "strands", "step": the median distance from a root to the next
+    point, "strand": the median strand length, "points": the median points a strand, "inside": the median number of
+    points strictly between the root and Length, "one_point": the strands with none there, "share": their share of
+    all, "hint": '' or, when at least `share` of the strands have none there, the Points or Length that would give
+    the taper about three points}. Length is the longest a fade is: Variation shortens some strands' fades."""
+    md = ob.modifiers.get("Root Taper")
+    if md is None or md.type != "NODES" or md.node_group is None:
+        return None
+    length = _held_value(md, "Length") or 0.0
+    if length <= 0:
+        return None
+    stagger = _held_value(md, "Stagger") or 0.0
+    ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    if not ev.is_evaluated:
+        return None
+    cv = ev.data
+    n, m = len(cv.curves), len(cv.points)
+    if n == 0 or m == 0:
+        return None
+    offs = np.zeros(n + 1, dtype=np.int32)
+    cv.curve_offset_data.foreach_get("value", offs)
+    pos = np.zeros(m * 3, dtype=np.float32)
+    cv.attributes["position"].data.foreach_get("vector", pos)
+    pos = pos.reshape(-1, 3).astype(np.float64)
+    starts, counts = offs[:-1].astype(np.int64), np.diff(offs).astype(np.int64)
+    seg = np.zeros(m)
+    seg[1:] = np.linalg.norm(pos[1:] - pos[:-1], axis=1)
+    seg[starts[counts > 0]] = 0.0                                   # (no step from one strand into the next)
+    run = np.cumsum(seg)
+    along = run - np.repeat(run[np.minimum(starts, m - 1)], counts)  # each point's distance from its own root
+    inside = np.zeros(n, dtype=np.int64)
+    np.add.at(inside, np.repeat(np.arange(n), counts), (along > 0.0) & (along < length))
+    ok = counts >= 2
+    first = seg[np.minimum(starts + 1, m - 1)]
+    strand = along[np.maximum(starts + counts - 1, 0)]
+    one = int(np.count_nonzero(ok & (inside == 0)))
+    out = {"length": length, "stagger": stagger, "strands": n,
+           "step": float(np.median(first[ok])) if ok.any() else 0.0,
+           "strand": float(np.median(strand[ok])) if ok.any() else 0.0,
+           "points": int(np.median(counts)), "inside": int(np.median(inside)),
+           "one_point": one, "share": one / n, "hint": ""}
+    if out["share"] >= share and out["step"] > 0:
+        pts = out["points"]
+        want = int(math.ceil((pts - 1) * out["step"] * 3.0 / length)) + 1
+
+        def mm(v):
+            return f"{v * 1000:.1f}".rstrip("0").rstrip(".")
+        out["hint"] = (f"{ob.name}: Root taper {mm(length)} mm has no point inside it on "
+                       f"{round(out['share'] * 100)}% of the strands (points {mm(out['step'])} mm apart), so it fades "
+                       "in one step. " + (f"Points {want} (now {pts}), or " if want <= 100 else "")
+                       + f"Root taper {mm(out['step'] * 3)} mm or more, would give it about 3 points")
+    return out
 
 
 VOLUME = "HS Volume"

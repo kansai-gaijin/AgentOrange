@@ -271,6 +271,18 @@ class HS_OT_grow_hair(bpy.types.Operator):
     root_taper: FloatProperty(name="Root taper", default=0.0, min=0.0, max=1.0, unit="LENGTH", precision=4,
                               description="Soften a sharp hairline by thinning each strand over this distance from "
                                           "its root. 0 keeps the full radius")
+    root_radius: FloatProperty(name="Root radius", default=0.1, min=0.0, max=1.0, subtype="FACTOR",
+                               description="Root taper: each strand's width at its root, as a share of its full "
+                                           "width. 0 starts it from nothing")
+    root_variation: FloatProperty(name="Taper variation", default=0.5, min=0.0, max=1.0, subtype="FACTOR",
+                                  description="Root taper: each strand's taper is shortened by a random share up to "
+                                              "this, so the strands reach full width at different distances")
+    root_stagger: FloatProperty(name="Root stagger", default=0.0, min=0.0, max=1.0, soft_max=0.03, unit="LENGTH",
+                                precision=4,
+                                description="Root taper: each strand stays at Root radius for a random distance up to "
+                                            "this before its taper starts, so a ruler-sharp hairline breaks into a "
+                                            "feathered edge. No root moves and no strand is added, cut or removed; "
+                                            "on short strands at most a quarter of the strand. 0: off")
     strand_radius: FloatProperty(name="Strand radius", default=0.00006, min=0.0, unit="LENGTH", precision=5)
     taper: FloatProperty(name="Tip taper", default=0.1, min=0.0, max=1.0,
                          description="How early each strand thins towards its tip: 0.1 stays full almost to the end; "
@@ -330,7 +342,8 @@ class HS_OT_grow_hair(bpy.types.Operator):
                     smoothness=self._smoothness(kind), density=self.density, even_roots=self.even_roots,
                     volume=self.volume, children=self.children, spread=self.spread, clump=factor, trim=self.trim,
                     frizz=self.frizz, noise=self.noise, curl=self.curl, strand_radius=self.strand_radius,
-                    taper=self.taper, fade=self.fade, root_taper=self.root_taper,
+                    taper=self.taper, fade=self.fade, root_taper=self.root_taper, root_radius=self.root_radius,
+                    root_variation=self.root_variation, root_stagger=self.root_stagger,
                     thin=addon._thin(self.thin, self.thin_bias, self.clump_lengths if clumps else 0.0))
 
     # ---- growing
@@ -353,7 +366,7 @@ class HS_OT_grow_hair(bpy.types.Operator):
                 self.report({"ERROR"}, "No sections yet: draw a group with the Hair Shapes tool, or add a braid or "
                                        "a bun")
                 return {"CANCELLED"}
-        grown, built, kept, empty = [], [], [], []
+        grown, built, kept, empty, made = [], [], [], [], []
         for coll in todo:
             try:
                 if addon._drawn(coll):
@@ -368,6 +381,7 @@ class HS_OT_grow_hair(bpy.types.Operator):
                 continue
             obs, made_meshes = r
             built += made_meshes
+            made += obs
             (grown if obs else kept).append(coll.name)
             hc = hair_collection(shapes)
             if hc is not None and obs:
@@ -390,7 +404,12 @@ class HS_OT_grow_hair(bpy.types.Operator):
             msg += f"; kept the hair of {', '.join(kept)} (pick one to grow it again)"
         if empty:
             msg += f"; nothing to grow from in {', '.join(empty)}"
-        self.report({"INFO"}, msg + ". Tune it in the redo panel or Hair Settings")
+        hints = taper_hints(made) if self.root_taper > 0 else []
+        if hints:                                                   # (1.2.172) said, never changed for you
+            self.report({"WARNING"}, msg + ". " + hints[0] + (f" ({len(hints) - 1} more sections alike)"
+                                                               if len(hints) > 1 else ""))
+        else:
+            self.report({"INFO"}, msg + ". Tune it in the redo panel or Hair Settings")
         return {"FINISHED"}
 
     def _lock(self, context, coll, one):
@@ -479,6 +498,20 @@ class HS_OT_grow_hair(bpy.types.Operator):
         return out, made
 
 
+def taper_hints(obs):
+    """(1.2.172) For hair just grown with a Root taper: a line for each object whose taper has no point inside it on
+    most strands (hair_shapes.root_taper_points), saying which Points or Root taper would give it about three. It
+    reads the strands as the viewport evaluates them; nothing is changed."""
+    out = []
+    for ob in obs:
+        if ob is None or ob.type != "CURVES" or ob.modifiers.get("Root Taper") is None:
+            continue
+        info = hs.root_taper_points(ob)
+        if info and info["hint"]:
+            out.append(info["hint"])
+    return out
+
+
 def _wire(obs):
     """The shapes hair grew from, drawn as wireframes: in Solid view a mesh drawn whole hides the strands inside it
     (Viewport share 0.1). Display As in the object's Viewport Display puts one back."""
@@ -527,6 +560,10 @@ def draw_operator(op_lay, op, context):
     for k in ("trim", "thin", "thin_bias", "clump_lengths", "fade", "frizz", "noise", "curl", "root_taper",
               "strand_radius", "taper"):
         col.prop(op, k)
+        if k == "root_taper" and op.root_taper > 0:                 # (1.2.172) its own settings, while it is on
+            sub = col.column(align=True)
+            for r in ("root_radius", "root_variation", "root_stagger"):
+                sub.prop(op, r)
     lay.prop(op, "strays")
 
 
