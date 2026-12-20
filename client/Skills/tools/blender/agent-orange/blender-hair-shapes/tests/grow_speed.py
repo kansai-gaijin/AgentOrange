@@ -26,7 +26,9 @@ shape_tools._build_and_confirm is swapped for the two operators, the way it buil
 3. Fewer evaluations. Sections are grown one after another, the way a groom script does it: Grow Hair, a material,
    Strand Layers with its viewport share, strand_counts twice, and the group hidden with the add-on's eye. A depsgraph
    handler counts how often each older hair object is evaluated. In "onepass" that is at most once per Grow Hair (three
-   times in "twoops"), once per strand_counts call (twice before), and once for the eye. The times of both are printed.
+   times in "twoops"), never in a strand_counts call (1.2.173: the new section is read in place; on a stand-in, as
+   strand_counts(in_place=False) still counts, once per call, and twice before 1.2.170), and once for the eye. The
+   times of both are printed.
    A section grown again with no edits builds nothing and evaluates the older hair at most twice (it removes and
    replaces its own hair). The strands, settings, visibility flags and meshes match between the projects.
 Older node groups (1.2.166) are covered by tests/group_reuse.py: run it as well.
@@ -373,7 +375,12 @@ def groom(project, sections, mat):
             assert bpy.ops.hairmesh.toggle_visible(item=gid) == {"FINISHED"}
         evaluate()
         h = older(done)
-        rows.append((time.perf_counter() - t, g, c1, c2, h))
+        took = time.perf_counter() - t
+        evaluated.clear()                                           # the same count on a stand-in (not timed above)
+        t_stand = time.perf_counter()
+        hs.strand_counts([ob], quiet=True, in_place=False)
+        evaluate()
+        rows.append((took, g, c1, c2, h, older(done), time.perf_counter() - t_stand))
     return rows
 
 
@@ -400,13 +407,16 @@ def test_fewer_evaluations():
     for p in NAMES:
         tot = sum(r[0] for r in rows[p])
         print(f"   {p}: " + ", ".join(f"{r[0]:.2f}s (grow {r[1]}, counts {r[2]}+{r[3]}, eye {r[4]})" for r in rows[p])
-              + f"; {tot:.2f}s in all")
+              + f"; {tot:.2f}s in all; a count on a stand-in: "
+              + ", ".join(f"{r[6]:.2f}s ({r[5]})" for r in rows[p]))
     one, ops = rows["onepass"], rows["twoops"]
     check(all(r[1] <= 1 for r in one), f"Grow Hair evaluates the older hair at most once: {[r[1] for r in one]}")
     check(all(r[1] >= s[1] for r, s in zip(ops, one)),
           f"(the operators, as up to 1.2.169: {[r[1] for r in ops]})")
-    check(all(r[2] <= 1 and r[3] <= 1 for r in one),
-          f"each strand_counts call evaluates it at most once: {[(r[2], r[3]) for r in one]}")
+    check(all(r[2] == 0 and r[3] == 0 for r in one),
+          f"no strand_counts call evaluates it (read in place): {[(r[2], r[3]) for r in one]}")
+    check(all(r[5] >= 1 for r in one),
+          f"(on a stand-in, strand_counts(in_place=False), each call evaluates it: {[r[5] for r in one]})")
     check(all(r[4] <= 1 for r in one), f"the eye evaluates it at most once: {[r[4] for r in one]}")
     # a section grown again with no edits: nothing built, its own hair replaced
     use("onepass")

@@ -5281,6 +5281,62 @@ def _stand_in_counts(obs, guides=True):
             bpy.data.objects.remove(t)
 
 
+# Strand Layers versions whose viewport share _shown_per_guide() rounds as their nodes do (checked in tests/density.py
+# and tests/grow_speed.py). A new version is read off a stand-in until it has been checked the same way.
+SHOWN_LAYERS_VERSIONS = (3,)
+
+
+def _in_place_ready(ob, plan):
+    """Why the guides of `ob` can't be read off its own evaluated strands, '' when they can (1.2.173). They can when
+    the viewport runs exactly the stack that renders, so the strands it evaluates are guides x _shown_per_guide(): Shapes
+    to Hair first, at most one child generator of a known kind, and nothing else but modifiers that keep every strand;
+    every modifier shown in viewports exactly when it renders; the object in Object Mode and not disabled in viewports."""
+    if plan is None or not plan["core"]:
+        return "its guides are its own curves"
+    if plan["inputs"] is None or plan["why"]:
+        return plan["why"] or "it has more than one child generator"
+    if ob.mode != "OBJECT":
+        return f"it is in {ob.mode} mode"
+    if ob.hide_viewport:
+        return "it is disabled in viewports"
+    differ = [m.name for m in ob.modifiers if m.show_viewport != m.show_render]
+    if differ:
+        return f"{', '.join(differ)} shows in viewports and renders differently"
+    for md, _inputs in _children(ob):
+        ng = md.node_group
+        if is_group(ng, LAYERS) and ng.get("hs_version", 1) not in SHOWN_LAYERS_VERSIONS:
+            return f"its {ng.name} is version {ng.get('hs_version', 1)}"
+    return ""
+
+
+def _in_place_guides(obs, plans):
+    """The guides of each object that _in_place_ready() passes, read off the object itself: the strands its viewport
+    evaluates, divided by the strands each guide shows there (1.2.173). Each object is first tagged for update, so its
+    strands are evaluated again from its settings and section as they are now, never left from an earlier evaluation;
+    that evaluates the object itself once, and no other hair. An object that is not evaluated (in a collection that is
+    disabled or left out of the view layer), whose depsgraph is not the viewport's, or whose strands don't divide
+    evenly, is left out: strand_counts() counts it on a stand-in. Returns {object: guides}."""
+    ready = [ob for ob in obs if not _in_place_ready(ob, plans[ob])]
+    if not ready:
+        return {}
+    for ob in ready:
+        ob.update_tag()
+    dg = bpy.context.evaluated_depsgraph_get()
+    if dg.mode != "VIEWPORT":
+        return {}
+    out = {}
+    for ob in ready:
+        ev = ob.evaluated_get(dg)
+        if not ev.is_evaluated:
+            continue
+        inputs = plans[ob]["inputs"]
+        per = _shown_per_guide(inputs, inputs["viewport"].value) if inputs else 1
+        n = len(ev.data.curves)
+        if per > 0 and n % per == 0:
+            out[ob] = n // per
+    return out
+
+
 def _count_plan(ob):
     """How an object's strands can be counted, from its modifiers that render. None: plain curves with no modifier
     (a bake). Else a dict: core (Shapes to Hair comes first and makes the guides, so they are counted on a stand-in;
@@ -5307,11 +5363,18 @@ def _count_plan(ob):
     return plan
 
 
-def strand_counts(objects, evaluate=False, quiet=False):
-    """How many strands hair renders, without evaluating its children: each object's guides (its Shapes to Hair
-    alone, read off a stand-in copy) times the children per guide its Strand Layers (Layer 1 x Layer 2) or
+def strand_counts(objects, evaluate=False, quiet=False, in_place=True):
+    """How many strands hair renders, without evaluating its children at render density: each object's guides (its
+    Shapes to Hair alone, read off a stand-in copy) times the children per guide its Strand Layers (Layer 1 x Layer 2) or
     Duplicate (1 + Amount) makes. Viewport pictures show only the viewport share of the children, so count here
     before judging how thick hair is, and before showing or rendering it at full density.
+    in_place (1.2.173): hair shown in viewports whose viewport runs the very stack that renders (Shapes to Hair, one
+    Strand Layers or Duplicate, modifiers that keep every strand, each shown in viewports exactly when it renders,
+    the object in Object Mode) has its guides read off its own strands instead: the strands its viewport evaluates,
+    divided by what each guide shows at its share. The object is evaluated again first, so nothing is read from an
+    earlier evaluation. The numbers are the stand-in's. Removing a stand-in makes Blender evaluate all the hair of the
+    file again, so this is what keeps counting each new section of a large groom fast. Any other object, or all with
+    in_place=False, is counted on a stand-in as before.
     objects: hair objects, their names, or collections of them (objects that are not curves are skipped). Hair
     that is disabled in viewports or hidden is counted too, and every visibility flag and setting stays as it is.
     An object that is disabled in renders is counted like any other: leave it out if it won't render.
@@ -5329,7 +5392,9 @@ def strand_counts(objects, evaluate=False, quiet=False):
     counted from guides}}, "uncounted": [names]}."""
     obs = [ob for ob in dict.fromkeys(_expand(objects)) if ob.type == "CURVES"]
     plans = {ob: _count_plan(ob) for ob in obs}
-    guides = _stand_in_counts([ob for ob in obs if plans[ob] is not None and plans[ob]["core"]])
+    core = [ob for ob in obs if plans[ob] is not None and plans[ob]["core"]]
+    guides = _in_place_guides(core, plans) if in_place else {}
+    guides.update(_stand_in_counts([ob for ob in core if ob not in guides]))
     guides.update({ob: len(ob.data.curves) for ob in obs if plans[ob] is not None and not plans[ob]["core"]})
     out = {}
     for ob in obs:

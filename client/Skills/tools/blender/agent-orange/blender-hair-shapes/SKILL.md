@@ -3977,6 +3977,10 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
       too, and every visibility flag stays as it was. (Before 1.2.110 `game_budget` counted hair
       that was disabled in viewports as no strands.) Hair disabled in renders is counted like
       any other: leave it out of the list if it won't render.
+    - Since 1.2.173, hair that the viewport shows with the very stack that renders has its guides
+      read off its own strands instead of a stand-in. The numbers are the same, and counting each
+      new section of a large groom no longer evaluates all the other hair. See "Counting a section
+      reads it in place" in the Gotchas for when it applies, and `in_place=False` for the stand-in.
     - Hair without Shapes to Hair first has its own curves as guides: a `bake_guides` copy counts
       its curves times the children, and flyaways or a bake with `follow` count their curves.
     - Keep Share, Clear Of and custom modifiers can change the count, so such an object is listed
@@ -4259,7 +4263,8 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   - What still evaluates all the hair again, once each, because the result needs it:
     - a grow that builds new meshes (they stop rendering: Disable in Renders);
     - growing a section again (its old hair is removed);
-    - each `hs.strand_counts` call (its stand-in copy is removed): count once per section where you can;
+    - each `hs.strand_counts` call that counts on a stand-in (the copy is removed). Since 1.2.173 a section shown in
+      the viewport is read in place instead: see the next note;
     - hiding a group with the Hair Shapes eye (its curves and meshes are disabled in viewports).
   - New hair is first evaluated at the scene's Viewport share (default 0.1) until a script sets its own with
     `hs.strand_layers(..., viewport=...)`. That costs one evaluation of the new section only, and it does not grow
@@ -4277,7 +4282,67 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
     visibility, display, materials and modifiers. So do the written project and mesh texts, after a first build and
     after an edit that replaces a mesh the user renamed and gave a material and a modifier (kept). The hair grown on
     them has the same stacks, settings, strand counts, flags and material. Grown section after section, the older
-    hair is evaluated once per Grow Hair (3 times the old way), once per `strand_counts` call and once for the eye.
+    hair is evaluated once per Grow Hair (3 times the old way), once for the eye, and since 1.2.173 never in a
+    `strand_counts` call (once per call on a stand-in).
     It prints the times of both ways. Run it as well as `tests/grow.py` and `tests/group_reuse.py` (older node groups).
+- **Counting a section reads it in place** (1.2.173). A groom script counts each new section once or twice
+  (`hs.strand_counts([hair])`) to keep it under a budget. Each count took longer than the one before.
+  - The cause: up to 1.2.172 every count made a stand-in copy of the hair, read its guides, and removed it.
+    Removing any datablock makes Blender 5.3.1 evaluate all the hair of the file again at the next update (see
+    the note above). So the cost of one count grew with the whole groom, not with the section counted.
+  - Now, by default (`in_place=True`), a section's guides are read off its own strands where that gives the
+    stand-in's answer exactly. The strands its viewport evaluates are divided by what each guide shows at the
+    viewport share (`_shown_per_guide`, rounded in single precision as the nodes round it). The rest of the count
+    is unchanged: guides × children per guide.
+  - It applies only when all of these hold. Otherwise that object is counted on a stand-in, as before:
+    - Shapes to Hair comes first, and the stack has at most one child generator: Strand Layers of a version checked
+      against `_shown_per_guide` (`SHOWN_LAYERS_VERSIONS`, now 3), or Duplicate;
+    - every other modifier that renders keeps every strand (the list `strand_counts` already used): no Keep Share,
+      Clear Of or modifier the add-on doesn't know;
+    - every modifier is shown in viewports exactly when it renders. A filter shown only in viewports, or children
+      only in renders, goes to a stand-in;
+    - the object is in Object Mode, not disabled in viewports, and Blender evaluates it. In a collection that is
+      excluded from the view layer or disabled in viewports it is not evaluated. Its eye, or its collection's
+      eye, may be off: such hair is still evaluated;
+    - the depsgraph is the viewport's, and the strands divide evenly by what a guide shows.
+  - **Nothing is read from an earlier evaluation.** Each object read in place is tagged for update first, so its
+    strands are evaluated again from its settings and its section as they are at the call. That evaluates the
+    counted object once, and no other hair. Right after Grow Hair, a material or Strand Layers the object is due
+    for that update anyway. Nothing is stored between calls.
+  - The returned numbers, the printed table and every visibility flag are as before. No object or datablock is
+    made or removed for an object read in place. `in_place=False` counts every object on a stand-in as up to 1.2.172.
+    `render_density`, `game_budget` and Check > Count Strands count the same way.
+  - Measured in background Blender, one thread, on made-up hair: 12 sections of 8 locks, each 176 guides × 6 × 10
+    copies at a viewport share of 0.5 (10,560 strands, 5,280 shown each), counted twice after each grows.
+    - On stand-ins: each count took 1.0 s at the first section, 3.7 s at the sixth and 6.8 s at the twelfth, 101 s for
+      the 24 counts. Every older section was evaluated once per count.
+    - In place: 0.51 to 0.96 s at every section, 13.8 s in all, and no older section evaluated. There each count
+      re-evaluated an unchanged section (the tag above); in a groom script the section has just changed.
+    - All twelve counted in one call: 16.7 s on stand-ins, 6.9 s in place.
+    - Both ways gave the same guides, strands and shown strands for every section.
+    - `tests/grow_speed.py` (4 small sections): no count evaluates the older hair. A count on a stand-in evaluates it
+      once.
+  - `tests/density.py`, `test_in_place`. These must give the stand-in's numbers in place, and hand the right objects
+    to a stand-in:
+    - Layers, Duplicate, Layers after Duplicate, and `hair()`'s default stack at 16 viewport shares from 0 to 1
+      (0.0625, 0.19, 0.3125, 0.56 and 0.95 among them). Each object's `shown` equals its evaluated strands.
+    - After live edits: new Layer counts, more guides per lock, a lock added to the section, moved and removed.
+    - Fallbacks: children only in renders, a Keep Share only in viewports, a Keep Share that renders (uncounted as
+      before), disabled in viewports, an excluded or disabled collection, an older Strand Layers, and Edit Mode.
+    - Strands that don't divide evenly.
+    - Counting one object three times among 21 other shown section hair objects: 3 evaluations (that object) in
+      0.024 s, against 75 evaluations in 0.33 s on stand-ins.
+    - No visibility flag, setting or datablock is left changed.
+  - **Limits.**
+    - A count read in place costs one evaluation of the counted object at its viewport share. On a section shown at
+      share 1 that is a full evaluation of its strands. A stand-in only ran Shapes to Hair, but its removal then
+      evaluated every section anyway.
+    - Duplicate is Blender's bundled node group and carries no version. A copy of it edited to make another number
+      of children in the viewport than `_shown_per_guide` expects would be counted wrongly when the result still
+      divides evenly. Such a copy is wrong for `strand_counts` already, which multiplies by 1 + Amount.
+    - Strands a "count-keeping" modifier did remove would show as an uneven division and go to a stand-in, which
+      does not see them either.
+    - Not run on a real groom. The groom script's pattern (Grow Hair, a material, Strand Layers, two counts) was
+      measured only on the made-up sections above.
 - **Where the method comes from:** the mesh-to-hair technique shared by Xeofrios (80 Level, 2023)
   and others. This script is Agent Orange's own build of it.

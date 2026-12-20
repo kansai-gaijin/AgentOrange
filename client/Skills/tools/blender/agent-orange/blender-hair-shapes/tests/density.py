@@ -327,6 +327,173 @@ def test_strand_counts():
             assert now["shown"] == visible(ob) and now["strands"] == 264, (ob.name, share, now, visible(ob))
 
 
+def test_in_place():
+    """1.2.173: hair shown in viewports whose viewport runs the stack that renders has its guides read off its own
+    strands, evaluated again first, with the stand-in's numbers; anything else is counted on a stand-in, as before.
+    Counting one section then evaluates only that section: removing a stand-in re-evaluated every hair object."""
+    import time
+    stood = []
+    real = hs._stand_in_counts
+
+    def recording(obs, guides=True):
+        stood.extend(ob.name for ob in obs)
+        return real(obs, guides)
+
+    evaluated = []
+
+    def on_update(scene, depsgraph):
+        for u in depsgraph.updates:
+            if isinstance(u.id, bpy.types.Object) and u.id.type == "CURVES" and u.is_updated_geometry:
+                evaluated.append(u.id.name)
+
+    def both(obs):
+        """(in place, on stand-ins), and which objects went to a stand-in in place"""
+        stood.clear()
+        fast = hs.strand_counts(obs, quiet=True)
+        went = list(stood)
+        slow = hs.strand_counts(obs, quiet=True, in_place=False)
+        return fast, slow, went
+
+    def agrees(obs, stand=(), what=""):
+        fast, slow, went = both(obs)
+        assert fast == slow, (what, fast, slow)
+        assert sorted(went) == sorted(ob.name for ob in stand), (what, went)
+        return fast
+
+    def core_input(ob, name, value):
+        hs._set_inputs(ob.modifiers["Shapes to Hair"], {name: value})
+
+    hs._stand_in_counts = recording
+    try:
+        layered, duplicate, switched = make("Layered"), make("Duplicate"), make("Switched")
+        usual = hs.hair("Usual", guides=4)                                # every default modifier of hair()
+        group = [layered, duplicate, switched, usual]
+        before = state(group)
+        got = agrees(group, what="the usual stacks")
+        assert state(group) == before
+        for ob in (layered, duplicate, switched):
+            assert got["objects"][ob.name] == {"guides": 11, "per_guide": 24, "strands": 264, "share": 0.125,
+                                               "shown": 33}, got["objects"][ob.name]
+        # every share as the nodes round it, in single precision
+        for share in (0., .01, .0625, .1, .125, .19, .3, .3125, .333, .5, .56, .7, .9, .95, .99, 1.):
+            for ob in group:
+                set_share(ob, share)
+            got = agrees(group, what=f"share {share}")
+            for ob in group:
+                assert got["objects"][ob.name]["shown"] == visible(ob), (ob.name, share)
+        for ob in group:
+            set_share(ob, .125)
+        # live edits: the counts follow the settings and the section, read again each time
+        hs.strand_layers(layered, layer1=5, layer2=3, viewport=.2)
+        got = agrees(group, what="new layers")
+        assert got["objects"][layered.name]["per_guide"] == 15 and got["objects"][layered.name]["strands"] == 165
+        for ob in group:
+            core_input(ob, "Guides per Lock", 6)
+        got = agrees(group, what="more guides")
+        g = got["objects"][duplicate.name]["guides"]
+        assert g > 11 and all(got["objects"][ob.name]["guides"] == g for ob in group), got
+        more = hs.lock("Another", [(.02, 0, 0), (.02, .003, -.05), (.02, 0, -.1)])
+        got = agrees(group, what="a lock added to the section")
+        assert all(got["objects"][ob.name]["guides"] == 2 * g for ob in group), got
+        more.data.splines[0].points[2].co = (.02, .01, -.14, 1.)
+        agrees(group, what="a lock moved")
+        bpy.data.objects.remove(more)
+        got = agrees(group, what="the lock removed")
+        assert all(got["objects"][ob.name]["guides"] == g for ob in group), got
+        for ob in group:
+            core_input(ob, "Guides per Lock", 4)
+        assert agrees(group)["objects"][layered.name]["guides"] == 11
+        # what goes to a stand-in: the viewport would not run the stack that renders, or the object isn't evaluated
+        md = next(hs._children(duplicate))[0]
+        md.show_viewport = False                                      # children only in renders
+        got = agrees(group, [duplicate], "children only in renders")
+        assert got["objects"][duplicate.name]["shown"] == 11 and got["objects"][duplicate.name]["strands"] == 264
+        md.show_viewport = True
+        cut = hs._modifier(usual, hs.keep_share_group(), {"Share": 0.4, "Seed": 3})
+        cut.show_render = False                                       # thins the viewport only
+        assert visible(usual) < 11 * (1 + next(hs._children(usual))[1]["amount"].value)
+        got = agrees(group, [usual], "a filter in viewports only")
+        assert got["objects"][usual.name]["strands"] == 11 * got["objects"][usual.name]["per_guide"]
+        cut.show_render = True                                        # a filter that renders: not counted, as before
+        got = agrees(group, [usual], "a filter")
+        assert usual.name in got["uncounted"] and got["objects"][usual.name]["at_most"] > 0
+        usual.modifiers.remove(cut)
+        layered.hide_viewport = True
+        agrees(group, [layered], "disabled in viewports")
+        layered.hide_viewport = False
+        layered.hide_set(True)                                        # the eye: still evaluated, read in place
+        agrees(group, (), "the eye off")
+        layered.hide_set(False)
+        aside = bpy.data.collections.new("Aside")
+        bpy.context.scene.collection.children.link(aside)
+        homes = list(switched.users_collection)
+        for home in homes:
+            home.objects.unlink(switched)
+        aside.objects.link(switched)
+        lc = bpy.context.view_layer.layer_collection.children[aside.name]
+        lc.exclude = True
+        agrees(group, [switched], "in an excluded collection")
+        lc.exclude = False
+        aside.hide_viewport = True
+        agrees(group, [switched], "in a collection disabled in viewports")
+        aside.hide_viewport = False
+        lc.hide_viewport = True
+        agrees(group, (), "in a collection with its eye off")
+        lc.hide_viewport = False
+        old = next(hs._children(layered))[0]
+        newer = old.node_group
+        older = newer.copy()
+        older["hs_version"] = 2                                       # a version _shown_per_guide was not checked on
+        old.node_group = older
+        agrees(group, [layered], "an older Strand Layers")
+        old.node_group = newer
+        bpy.data.node_groups.remove(older)
+        for ob in bpy.context.scene.objects:
+            ob.select_set(ob == layered)
+        bpy.context.view_layer.objects.active = layered
+        bpy.ops.object.mode_set(mode="EDIT")
+        agrees(group, [layered], "in Edit Mode")
+        bpy.ops.object.mode_set(mode="OBJECT")
+        # strands that don't divide evenly by what a guide shows are never read in place
+        plans = {ob: hs._count_plan(ob) for ob in group}
+        keep = hs._shown_per_guide
+        hs._shown_per_guide = lambda inputs, share: 7
+        try:
+            assert hs._in_place_guides(group, plans) == {}
+        finally:
+            hs._shown_per_guide = keep
+        assert set(hs._in_place_guides(group, plans)) == set(group)
+        assert state(group)[1:] == before[1:]                         # no object or hair data left behind
+        # evaluations: in place, counting one section evaluates that section alone, each time
+        bpy.app.handlers.depsgraph_update_post.append(on_update)
+        try:
+            bpy.context.evaluated_depsgraph_get()
+            rows = {}
+            for way in (True, False):
+                evaluated.clear()
+                t = time.perf_counter()
+                for _ in range(3):
+                    hs.strand_counts([layered], quiet=True, in_place=way)
+                    bpy.context.evaluated_depsgraph_get()                # the update the next step would make
+                rows[way] = (time.perf_counter() - t, list(evaluated))
+        finally:
+            bpy.app.handlers.depsgraph_update_post.remove(on_update)
+        # the other section hair that is shown (it reads the section's collection)
+        others = [ob.name for ob in bpy.data.objects if ob.type == "CURVES" and ob != layered and ob.visible_get()
+                  and ob.modifiers and hs._count_plan(ob) is not None and hs._count_plan(ob)["core"]]
+        fast, slow = rows[True][1], rows[False][1]
+        assert len(others) >= 3 and fast == [layered.name] * 3, (others, fast)
+        assert all(slow.count(n) >= 3 for n in others), (others, slow)
+        print(f"in place: 3 counts {rows[True][0]:.3f}s, {len(fast)} evaluations; on stand-ins {rows[False][0]:.3f}s, "
+              f"{len(slow)} evaluations ({len(others)} other section hair objects shown)")
+        for home in homes:
+            home.objects.link(switched)
+        aside.objects.unlink(switched)
+        bpy.data.collections.remove(aside)
+    finally:
+        hs._stand_in_counts = real
+
+
 def test_render_density():
     """Made-up hair again. Shares are found from the counts; what shows is then read off the evaluated hair."""
     assert hs.RENDER_DENSITY_STRANDS == 100000
@@ -584,6 +751,7 @@ test_tie()
 test_mixed()
 test_filtered()
 test_strand_counts()
+test_in_place()
 test_render_density()
 test_pictures()
 test_full_report()
