@@ -3555,6 +3555,9 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
   the cap, and the length stays `off_skin` off the skin: Root On Cap, Length Off Head, above.
   With `lead_in=0.003` and no `rise` (1.2.171) the trace keeps its height to the part, and the root goes on the
   surface under the first point with a 3 mm bend up into it: Lead In, above.
+  Tracing strokes in turn on the full reference and on a tie or ring keeps both trees (1.2.176). Before that, each
+  switch rebuilt the full reference's tree. `S.reference_trees()` lists what is kept, `S.forget_references()` frees
+  it: Reference trees kept, under Gotchas.
 - **The root** of each lock is its walls' first row: every curve's first point (a lock rooted on a
   crown's connector roots there). Draw every curve root first; the mesh's `hs_roots` says how many
   root edges it got (segs × walls, twice with symmetry). 0 means no strands from it.
@@ -4478,5 +4481,50 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
       does not see them either.
     - Not run on a real groom. The groom script's pattern (Grow Hair, a material, Strand Layers, two counts) was
       measured only on the made-up sections above.
+- **Reference trees kept** (1.2.176). Project On Reference, `S.reference_path` and the warm-up when a reference is
+  picked trace on a BVH tree of the reference mesh's own data. Building it is the slow part: about 114 ms for a
+  made-up ball of 146,688 triangles, and seconds for a sculpt of millions.
+  - Up to 1.2.175 one tree was kept. A groom script that traced each stroke on the full sculpt and then on a tie
+    rebuilt the sculpt's tree on every stroke.
+  - Now one large tree (over 65,536 triangles, `pick.REF_SMALL_TRIS`) is kept. Beside it the small ones stay: at most
+    8 (`REF_SMALL_COUNT`) with 262,144 triangles together (`REF_SMALL_BUDGET`), the least recently used dropped first.
+    So the most memory held is one large tree plus about 262,000 small triangles. A second large mesh replaces the
+    large tree. The old tree is dropped before the new one is built, so two large trees never exist at once.
+  - Nothing is simplified. Each tree is built from the mesh as it is, in its own space; the object's transform is read
+    on every ray, so moving, hiding or disabling a reference builds nothing.
+  - **No stale tree.** Two checks keep a tree true to its mesh:
+    - On every ray the mesh's vertex, corner and face counts are compared, as before.
+    - Once a stroke (`ops_draw.reference_projection`, which the viewport stroke and `S.reference_path` both call),
+      `pick.reference_fresh` compares a hash of its positions and vertex normals. The normals follow the faces, so a
+      turned edge with every count kept is seen too. This costs about 0.9 ms on that ball's 73,346 vertices.
+    - So an edit, an undo, a change from Python (told to Blender with `mesh.update()` or not), a mesh swapped under
+      the object, a deleted mesh and a new file each get a tree built from the mesh as it is now. Trees are keyed by
+      the mesh's session id, not its name. The trees of deleted meshes go at the next stroke. Loading a file and
+      turning the add-on off drop them all.
+  - From code: `S.reference_trees()` lists the kept trees, least recently used first; `S.forget_references(mesh)`
+    drops one (no argument: all) and says how many went. `pick.reference_bvh` and `pick.reference_span` are unchanged.
+  - Measured in background Blender, one thread, on made-up meshes at the default limits: 12 strokes taking turns on a
+    ball of 146,688 triangles and two rings of 384 triangles.
+    - One tree at a time (as up to 1.2.175): 12 builds, 432 ms.
+    - Now: 3 builds, 119 ms. A stroke of 5 rays on the kept ball took 1.8 ms, its check included.
+    - Peak memory of that run 292 MB.
+    - The same points every way, and the same as on a tree built for each stroke alone.
+  - `tests/reference_cache.py`, on a ball head, a ball of 3,968 triangles and rings of 384, with the limits lowered so
+    the ball counts as large:
+    - The interleaved strokes: 12 builds one tree at a time against 3 kept, the same points, and the same as fresh trees.
+    - The bounds: the oldest small tree goes past the triangle budget and past the count; a used tree moves to the end;
+      a second large mesh replaces the first, never kept beside it.
+    - Edits: positions moved, told to Blender or not; put back as an undo does; an edge turned on a bent ring with
+      every count kept; a mesh swapped under the object and back; a deleted mesh; hidden, disabled and moved objects
+      (no build; the points move with the object); `forget_references`, `clear_caches` and a new file.
+    - Peak memory 182 MB.
+  - **Limits.**
+    - Two large meshes traced in turn still rebuild on each switch, as before; that is the memory bound.
+    - A face change made from Python with every count, position and vertex normal unchanged (normals not recomputed,
+      with no `mesh.update()`) is not seen. Call `S.forget_references(mesh)` after such a change.
+    - Within a stroke each ray checks the counts only. A mesh changed in the middle of a stroke is seen at the next.
+    - The trees made for an unevaluated tie, cap or proxy (`pick.nearest_on`, `ray_on`) are still keyed by name and
+      counts. A same-count edit there can be missed until a file is loaded. The cap's own tree is keyed by its content.
+    - Checked only in background Blender on made-up meshes, not in a window, on a real sculpt or with real undo.
 - **Where the method comes from:** the mesh-to-hair technique shared by Xeofrios (80 Level, 2023)
   and others. This script is Agent Orange's own build of it.

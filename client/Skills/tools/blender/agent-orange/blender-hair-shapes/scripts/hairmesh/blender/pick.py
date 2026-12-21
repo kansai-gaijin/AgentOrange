@@ -1036,33 +1036,168 @@ def meshes_hit(context, root, P, ray):
 
 # ---------------- Hair from Shapes 1.2.17 (ours): Project On Reference ----------------
 
-_ref_bvh = {}                                                       # mesh key -> BVHTree in local space, shared by a fitted copy
-_ref_span = {}                                                      # diagonal of the same mesh, for casting from behind it
-
-
 def _ref_key(ob):
     me = ob.data
     return (me.name, getattr(me, 'session_uid', id(me)), len(me.vertices), len(me.polygons))
 
 
-def reference_bvh(ob):
-    """a BVH tree of a reference mesh's own data (no modifiers; shown or hidden), in the object's space: built once and
-    kept while its data keeps its name and size (a generated mesh of a million vertices takes seconds)"""
+# 1.2.176: the trees of several reference meshes. Up to 1.2.175 one tree was kept, and a tree of another mesh threw it
+# away: strokes traced in turn on a sculpt and on a tie built the sculpt's tree again for every stroke on it. Now one
+# large tree (more triangles than REF_SMALL_TRIS) is kept, as before, and beside it small ones (a tie, a ring, an
+# ornament) up to REF_SMALL_COUNT trees and REF_SMALL_BUDGET triangles together, the least recently used going first.
+# A new large tree replaces the large one, which goes before the new one is built. A tree answers for its mesh while
+# the mesh keeps its number of vertices, corners and faces (every ray), and its positions and vertex normals (once a
+# stroke: reference_fresh), so an edit, an undo or a script's change of the mesh is built again, never read stale.
+REF_SMALL_TRIS = 65536                                              # a tree of at most this many triangles is small
+REF_SMALL_BUDGET = 262144                                           # the small trees' triangles together
+REF_SMALL_COUNT = 8                                                 # small trees kept at most
+
+_refs = {}                                                          # mesh session uid -> _RefTree, least recently used first
+ref_stats = {'built': 0, 'checked': 0, 'stale': 0, 'evicted': 0}    # what the cache did, for the tests and a report
+
+
+class _RefTree:
+    """a reference mesh's tree and what it was built from"""
+    __slots__ = ('tree', 'name', 'counts', 'tris', 'sign', 'span')
+
+    def __init__(self, tree, name, counts, sign):
+        self.tree, self.name, self.counts, self.sign, self.span = tree, name, counts, sign, None
+        self.tris = _tris(counts)
+
+    @property
+    def large(self):
+        return self.tris > REF_SMALL_TRIS
+
+
+def _mesh_uid(me):
+    uid = getattr(me, 'session_uid', None)
+    return uid if uid is not None else me.as_pointer()
+
+
+def _ref_counts(me):
+    """(vertices, corners, faces): read on every ray, so a change of topology never meets an old tree"""
+    return len(me.vertices), len(me.loops), len(me.polygons)
+
+
+def _tris(counts):
+    """the triangles of the faces: corners - 2 x faces"""
+    return max(0, counts[1] - 2 * counts[2])
+
+
+def _ref_sign(me):
+    """a hash of the mesh's positions and vertex normals (which follow its faces): what a tree is checked against once a
+    stroke. Two copies of memory and a hash: about 1 ms for 90,000 vertices"""
+    n = len(me.vertices)
+    if not n:
+        return 0
+    pos = np.empty(3 * n, np.float32)
+    nor = np.empty(3 * n, np.float32)
+    att = me.attributes.get('position')
+    if att is not None and att.data_type == 'FLOAT_VECTOR' and att.domain == 'POINT':
+        att.data.foreach_get('vector', pos)
+    else:
+        me.vertices.foreach_get('co', pos)
+    me.vertex_normals.foreach_get('vector', nor)
+    return hash((pos.tobytes(), nor.tobytes()))
+
+
+def _build_tree(me):
+    """a BVH tree of mesh `me` as it is (no modifiers), in its own space"""
     import bmesh
     from mathutils.bvhtree import BVHTree
-    key = _ref_key(ob)
-    if key in _ref_bvh:
-        return _ref_bvh[key]
     bm = bmesh.new()
     try:
-        bm.from_mesh(ob.data)
-        tree = BVHTree.FromBMesh(bm)
+        bm.from_mesh(me)
+        return BVHTree.FromBMesh(bm)
     finally:
         bm.free()
-    _ref_bvh.clear()                                                # (one reference at a time: a big one is memory)
-    _ref_span.clear()
-    _ref_bvh[key] = tree
-    return tree
+
+
+def _drop_ref(uid):
+    if _refs.pop(uid, None) is not None:
+        ref_stats['evicted'] += 1
+
+
+def _prune_refs():
+    """the trees of meshes no longer in the file go"""
+    if not _refs:
+        return
+    import bpy
+    alive = {_mesh_uid(m) for m in bpy.data.meshes}
+    for uid in [u for u in _refs if u not in alive]:
+        _drop_ref(uid)
+
+
+def _new_ref(me, uid, counts):
+    """build the tree of mesh `me` and keep it under the bounds above"""
+    _refs.pop(uid, None)                                            # (its stale tree, if any)
+    _prune_refs()
+    large = _tris(counts) > REF_SMALL_TRIS
+    if large:
+        for u in [u for u, e in _refs.items() if e.large]:
+            _drop_ref(u)                                            # (one large tree at a time, and never two at once)
+    e = _RefTree(_build_tree(me), me.name, counts, _ref_sign(me))
+    ref_stats['built'] += 1
+    _refs[uid] = e
+    if not large:
+        small = [(u, x) for u, x in _refs.items() if not x.large and u != uid]
+        count = len(small) + 1
+        total = sum(x.tris for _u, x in small) + e.tris
+        for u, x in small:                                          # (least recently used first)
+            if count <= REF_SMALL_COUNT and total <= REF_SMALL_BUDGET:
+                break
+            _drop_ref(u)
+            count -= 1
+            total -= x.tris
+    return e
+
+
+def _ref_entry(ob, check=False):
+    me = ob.data
+    uid = _mesh_uid(me)
+    counts = _ref_counts(me)
+    if check:
+        _prune_refs()                                               # (a deleted mesh's tree goes at the next stroke)
+    e = _refs.get(uid)
+    if e is not None and e.counts == counts:
+        if check:
+            ref_stats['checked'] += 1
+            if e.sign != _ref_sign(me):
+                ref_stats['stale'] += 1
+                return _new_ref(me, uid, counts)
+        _refs[uid] = _refs.pop(uid)                                 # (now the most recently used)
+        return e
+    if e is not None:
+        ref_stats['stale'] += 1
+    return _new_ref(me, uid, counts)
+
+
+def reference_bvh(ob):
+    """a BVH tree of a reference mesh's own data (no modifiers; shown or hidden), in the object's space: built once and
+    kept while its data keeps its number of vertices, corners and faces (a generated mesh of a million vertices takes
+    seconds). Several are kept (1.2.176, REF_SMALL_TRIS). Read on every ray: reference_fresh() checks the positions"""
+    return _ref_entry(ob).tree
+
+
+def reference_fresh(ob):
+    """reference_bvh(), first checking the kept tree against the mesh's positions and vertex normals: once a stroke
+    (ops_draw.reference_projection), so an edit, an undo or a change made from Python is never traced stale"""
+    return _ref_entry(ob, check=True).tree
+
+
+def forget_references(mesh=None):
+    """drop the kept reference trees: all, or those of `mesh` (a Mesh or a mesh object). Returns how many went"""
+    if mesh is None:
+        n = len(_refs)
+        _refs.clear()
+        return n
+    me = getattr(mesh, 'data', mesh)
+    return int(_refs.pop(_mesh_uid(me), None) is not None)
+
+
+def reference_trees():
+    """the kept reference trees, least recently used first: [(mesh name, triangles, 'large' or 'small')]"""
+    return [(e.name, e.tris, 'large' if e.large else 'small') for e in _refs.values()]
 
 
 def reference_matrix(ob):
@@ -1159,13 +1294,14 @@ def ray_on(ob, origin, direction):
 
 def reference_span(ob):
     """A bound on the distance through the mesh along any ray, in object space. A hidden reference may
-    have no evaluated bound_box. Read the vertices only the first time a stroke uses the far surface."""
-    key = _ref_key(ob)
-    if key not in _ref_span:
+    have no evaluated bound_box. Read the vertices only the first time a stroke uses the far surface; kept with the
+    mesh's tree (1.2.176)."""
+    e = _ref_entry(ob)
+    if e.span is None:
         xyz = np.empty((len(ob.data.vertices), 3), dtype=np.float32)
         ob.data.vertices.foreach_get('co', xyz.ravel())
-        _ref_span[key] = float(np.linalg.norm(xyz.max(axis=0) - xyz.min(axis=0)))
-    return _ref_span[key]
+        e.span = float(np.linalg.norm(xyz.max(axis=0) - xyz.min(axis=0))) if len(xyz) else 0.0
+    return e.span
 
 
 def reference_hit(root, ob, ray, through=0.0):
@@ -1727,6 +1863,7 @@ def clear_caches():
     """the click's arrays kept across files (a new file, the add-on off): dropped"""
     _conv_tris.clear(); _head_tris.clear(); _conv_box.clear(); _disc_tris.clear(); _screen.clear(); _segs.clear(); _corners.clear(); _head_bvh.clear()
     _head_sight_bvh.clear()
+    _refs.clear(); _own_trees.clear(); _cap_bvh.clear()            # (1.2.176: the mesh trees too: another file's meshes)
 
 
 def pickable(ob, scene):

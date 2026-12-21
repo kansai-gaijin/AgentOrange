@@ -941,6 +941,11 @@ def adjust_reference(P, points, normals, gaps, directions, under, passes, ceilin
 def reference_projection(root, P, ref, under, ceiling, through=0.0):
     """Shared by the viewport and shape_tools.reference_path. All distances here are in model space."""
     reach = P.S.scale * CEILING_REACH
+    if ref is not None and getattr(ref, 'type', None) == 'MESH':
+        try:
+            pick.reference_fresh(ref)                               # (1.2.176: once a stroke, the kept tree against the mesh)
+        except ReferenceError:
+            pass                                                    # (the mesh is gone: every ray misses, as before)
 
     def height(q):
         u = under(q)

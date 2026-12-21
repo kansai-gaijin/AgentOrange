@@ -644,7 +644,7 @@ def _warm_reference(self, context):
     if ob is not None and ob.type == 'MESH':
         try:
             from . import pick
-            pick.reference_bvh(ob)
+            pick.reference_fresh(ob)
         except Exception:
             from . import errorlog
             errorlog.record('props: the reference mesh for Project On Reference')

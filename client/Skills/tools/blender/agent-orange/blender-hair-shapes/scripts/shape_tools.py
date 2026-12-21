@@ -338,6 +338,23 @@ def reference_path(mesh, rays, *, depth=0., rise=0., deeper=0., max_height=0., c
     return [root.matrix_world @ Vector(coords.to_blender(p)) for p in lifted]
 
 
+def reference_trees():
+    """The reference meshes whose trees reference_path() and Project On Reference keep (1.2.176), least recently used
+    first: [(mesh name, triangles, "large" or "small")]. One large tree is kept, and beside it small ones (a tie, a
+    ring) up to 8 trees and 262,144 triangles together."""
+    _pkg, get = _mods()
+    return get("blender.pick").reference_trees()
+
+
+def forget_references(mesh=None):
+    """Drop the kept reference trees (1.2.176): all, or those of `mesh` (a mesh object or its Mesh). Returns how many
+    went. Not needed after an edit: each stroke checks the tree against the mesh's positions and vertex normals, and a
+    change of its counts is seen on every ray. Use it to free the memory, or after changing faces from Python without
+    mesh.update() while keeping every count and every position."""
+    _pkg, get = _mods()
+    return get("blender.pick").forget_references(mesh)
+
+
 def flow_field(mesh, faces=None, **kw):
     """Freeze a region and its direction field for repeated flow_lines() or flow_group() calls. Pass selection,
     mask, outside, head, texture, groove and smooth settings here. Prepare again if the reference moves or changes."""
