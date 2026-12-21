@@ -2353,7 +2353,7 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
          tip_spread=0.0, trim=0.02, frizz=0.0006, noise=0.0012, noise_scale=40.0, curl=0.0, strand_radius=0.00006,
          material=None, parent=None, viewport=0.1, seed=0, cumulative=False, cap=None, avoid=None, layers=None,
          taper=0.1, clumps=None, thin=None, fade=0.0, volume=0.0, even_roots=True, root_taper=0.0, root_radius=0.1,
-         root_variation=0.5, root_stagger=0.0):
+         root_variation=0.5, root_stagger=0.0, light=False):
     """Strand hair from every lock in `collection`. Guides: `guides` per lock round its edge, two inner
     rings (at `fill` and fill x 0.4 of its radius) and the centre line, each `points` long. Mesh shapes (rooted
     by a creased edge or a UV seam) are first smoothed (`smoothness` Catmull-Clark levels) and made denser
@@ -2380,6 +2380,9 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     Duplicate and Clump: copies of copies, each wandering on its own (see layers_group()). It breaks a
     big geometric shape up into clumps and strands like a groom; Duplicate and Clump suit thin locks,
     where a centimetre of wander would leave the lock.
+    `light` (1.2.177): with `layers`, Strand Layers' Light Preview, off by default: at a `viewport` share under one
+    second-layer copy per first-layer copy the viewport shows fewer first-layer copies too, one a guide at least;
+    renders are unchanged (see layers_group()). A `layers` dict's own "light" wins.
     `clumps` (True, or a dict of big_clumps() settings: size, factor, shape, along, tip_spread) gathers the strands
     into clumps of many strands, right after the children: on dense guides (a converted mesh) the only clumps
     that show. `thin` (True, or a dict of thin_tips() settings: amount, bias, clump_amount) cuts each strand to its
@@ -2397,7 +2400,8 @@ def hair(name, collection=SHAPES, guides=10, points=24, fill=0.55, smoothness=0,
     ident = next(i.identifier for i in core_group().interface.items_tree if getattr(i, "name", "") == "Shapes")
     getattr(md.properties.inputs, ident).value = bpy.data.collections[collection]
     if layers:
-        strand_layers(ob, **{"viewport": viewport, "seed": seed, **(layers if isinstance(layers, dict) else {})})
+        strand_layers(ob, **{"viewport": viewport, "seed": seed, "light": light,
+                             **(layers if isinstance(layers, dict) else {})})
         children = clump = 0
     if children > 0:
         _modifier(ob, g["Duplicate Hair Curves"], {"Amount": children, "Viewport Amount": viewport, "Radius": spread,
@@ -3438,7 +3442,8 @@ def fill_volume(ob, amount=1.0, bias=2.0, margin=0.0008, reach=0.04, smooth=4, s
 
 
 LAYERS = "HS Strand Layers"
-LAYERS_VERSION = 3  # 2: hs_streak on first-layer copies. 3: flyaways among the second-layer copies.
+LAYERS_VERSION = 4  # 2: hs_streak on first-layer copies. 3: flyaways among the second-layer copies. 4: Light Preview
+LIGHT = "Light Preview"  # (1.2.177) a Strand Layers input, off unless asked for: see layers_group() and light_preview()
 
 
 def layers_group():
@@ -3451,11 +3456,24 @@ def layers_group():
     Clumping fades it out towards the tips (1: tips meet their parent). Viewport: the share of Layer 2
     copies shown in the viewport (renders get all). Each first-layer copy and its copies share an hs_streak,
     which the hair material's Streaks colour together. Flyaways gives a fraction of the second-layer strands
-    more wander away from the root, without adding another object or changing the number of strands."""
+    more wander away from the root, without adding another object or changing the number of strands.
+    Light Preview (version 4, 1.2.177, off by default): the viewport shows at least one second-layer copy of every
+    first-layer copy, so at low shares it can't show fewer than Layer 1 strands a guide (11 guides x 4 at share 0.1
+    show 11 of 44, not 4). With Light Preview on, where round(Layer 2 x Viewport) is under one, the viewport shows
+    round(Layer 1 x Layer 2 x Viewport) first-layer copies of every guide instead, one at least and Layer 1 at most,
+    each with one copy of its own. Every guide stays. Each copy then draws its noise by its place among all the
+    copies the render makes, not by its place among those shown, so every strand the viewport shows is one the render
+    makes, at any share. Renders are the same with it on or off, and so is the viewport with it off: version 3's."""
     ng = current_group(LAYERS, version=LAYERS_VERSION)
     if ng is not None:
         return ng
-    ng = new_group(LAYERS, version=LAYERS_VERSION)  # an older one stays as it is, for the hair that uses it
+    # an older one stays as it is, for the hair that uses it
+    return _layers_build(new_group(LAYERS, version=LAYERS_VERSION), light=True)
+
+
+def _layers_build(ng, light=True):
+    """Builds Strand Layers into the empty group `ng`: version 4 with `light`, else version 3 node for node (what
+    light_preview() checks an older group against, LAYERS_V3_PRINT)."""
     ng.is_modifier = True
     io = ng.interface
     io.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
@@ -3480,6 +3498,12 @@ def layers_group():
     sock("Flyaway Wander", "NodeSocketFloat", 0.008, 0.0, 1.0,
          "Extra wander on those strands, starting at zero at the root", "DISTANCE")
     io.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    if light:                                       # last, so every older input keeps its identifier (and drivers)
+        s = io.new_socket(LIGHT, in_out="INPUT", socket_type="NodeSocketBool")
+        s.default_value = False
+        s.description = ("Below one second-layer copy per first-layer copy at this Viewport share, show fewer "
+                         "first-layer copies too: Layer 1 x Layer 2 x Viewport a guide, one at least. Each strand "
+                         "shown is one the render makes. Renders are unchanged")
     N, L = ng.nodes.new, ng.links.new
     gin, gout = N("NodeGroupInput"), N("NodeGroupOutput")
 
@@ -3504,17 +3528,20 @@ def layers_group():
     weight = math("MULTIPLY", grow, clump)
     freq = math("DIVIDE", 1.0, math("MAXIMUM", _out(gin, "Wave Length"), 1e-5))
 
-    def layer(geo, amount, wander, salt, flyaways=False):
+    def layer(geo, amount, wander, salt, flyaways=False, before=None, ident=None):
+        """before(dup): the geometry Set Position moves (the copies by default). ident(dup, curve index): the int
+        each copy draws its noise by (its curve index by default)."""
         dup = N("GeometryNodeDuplicateElements")
         dup.domain = "SPLINE"
         L(geo, _in(dup, "Geometry"))
         L(amount, _in(dup, "Amount"))
         # one W per strand (its index, hashed), so neighbours don't share a noise
         idx = N("GeometryNodeCurveOfPoint")
+        key = ident(dup, _out(idx, "Curve Index")) if ident else _out(idx, "Curve Index")
         rnd = N("FunctionNodeRandomValue")
         rnd.data_type = "FLOAT"
         _in(rnd, "Max").default_value = 1000.0
-        L(_out(idx, "Curve Index"), _in(rnd, "ID"))
+        L(key, _in(rnd, "ID"))
         L(math("ADD", _out(gin, "Seed"), salt), _in(rnd, "Seed"))
         noise = N("ShaderNodeTexNoise")
         noise.noise_dimensions = "4D"
@@ -3535,7 +3562,7 @@ def layers_group():
             # even with Root Share at 1 or Root Fade at 0. Reuse its smooth noise rather than shaking each point.
             pick = N("FunctionNodeRandomValue")
             pick.data_type = "FLOAT"
-            L(_out(idx, "Curve Index"), _in(pick, "ID"))
+            L(key, _in(pick, "ID"))
             L(math("ADD", _out(gin, "Seed"), 53), _in(pick, "Seed"))
             loose = math("LESS_THAN", _out(pick, "Value"), _out(gin, "Flyaways"))
             ramp = math("MINIMUM", math("MULTIPLY", math("MULTIPLY", _out(par, "Length"), freq), 4.0), 1.0)
@@ -3543,7 +3570,7 @@ def layers_group():
             distance = math("ADD", distance, extra)
         L(math("MULTIPLY", distance, 2.0), _in(scaled, "Scale"))
         setp = N("GeometryNodeSetPosition")
-        L(_out(dup, "Geometry"), _in(setp, "Geometry"))
+        L(before(dup) if before else _out(dup, "Geometry"), _in(setp, "Geometry"))
         L(scaled.outputs[0], _in(setp, "Offset"))
         return setp.outputs[0]
 
@@ -3555,24 +3582,89 @@ def layers_group():
     L(isvp.outputs[0], _in(amount2, "Switch"))
     L(_out(gin, "Layer 2"), _in(amount2, "False"))
     L(vp_amount, _in(amount2, "True"))
-    first = layer(_out(gin, "Geometry"), _out(gin, "Layer 1"), _out(gin, "Wander 1"), 0)
+    if not light:                                                   # version 3, node for node
+        first = layer(_out(gin, "Geometry"), _out(gin, "Layer 1"), _out(gin, "Wander 1"), 0)
+        # a streak: a first-layer copy and its Layer 2 copies, wandering together a few millimetres wide
+        second = layer(_store_streak(N, L, first), amount2.outputs[0], _out(gin, "Wander 2"), 7, flyaways=True)
+        L(second, gout.inputs[0])
+        return ng
+
+    def imath(op, a, b):
+        n = N("FunctionNodeIntegerMath")
+        n.operation = op
+        L(a, n.inputs[0])
+        L(b, n.inputs[1])
+        return n.outputs[0]
+
+    def pick_int(on, yes, no):
+        n = N("GeometryNodeSwitch")
+        n.input_type = "INT"
+        L(on, _in(n, "Switch"))
+        L(no, _in(n, "False"))
+        L(yes, _in(n, "True"))
+        return n.outputs[0]
+
+    def streak():
+        n = N("GeometryNodeInputNamedAttribute")
+        n.data_type = "INT"
+        _in(n, "Name").default_value = STREAK_ATTR
+        return _out(n, "Attribute")
+
+    on, layer1, layer2 = _out(gin, LIGHT), _out(gin, "Layer 1"), _out(gin, "Layer 2")
+    # Light Preview, in the viewport, where round(Layer 2 x Viewport) is under one: round(Layer 1 x Layer 2 x Viewport)
+    # first-layer copies of each guide, one at least and Layer 1 at most, each with one copy (amount2 is 1 there)
+    under = math("LESS_THAN", math("ROUND", math("MULTIPLY", layer2, _out(gin, "Viewport"))), 0.5)
+    thin = math("MULTIPLY", math("MULTIPLY", on, isvp.outputs[0]), under)
+    few = math("MINIMUM", math("MAXIMUM", math("ROUND", math("MULTIPLY", math("MULTIPLY", layer1, layer2),
+                                                               _out(gin, "Viewport"))), 1.0), layer1)
+    amount1 = pick_int(thin, few, layer1)
+
+    # With Light Preview each copy draws its noise by its place among all the copies the render makes: its parent's
+    # place there x the copies each parent gets in the render + which copy of it this is. Duplicate Elements lays an
+    # element's copies side by side, so in the render that place is the copy's own curve index, as in version 3. The
+    # first-layer place is stored as its hs_streak (the curve index without Light Preview, as in version 3), so its
+    # second-layer copies read their parent's place there.
+    def first_before(dup):
+        store = N("GeometryNodeStoreNamedAttribute")
+        store.data_type, store.domain = "INT", "CURVE"
+        _in(store, "Name").default_value = STREAK_ATTR
+        L(_out(dup, "Geometry"), _in(store, "Geometry"))
+        index = N("GeometryNodeInputIndex").outputs[0]
+        place = imath("ADD", imath("MULTIPLY", imath("DIVIDE_FLOOR", index, amount1), layer1),
+                      _out(dup, "Duplicate Index"))
+        L(pick_int(on, place, index), _in(store, "Value"))
+        return store.outputs[0]
+
+    def second_ident(dup, curve):
+        place = imath("ADD", imath("MULTIPLY", streak(), layer2), _out(dup, "Duplicate Index"))
+        return pick_int(on, place, curve)
+
+    first = layer(_out(gin, "Geometry"), amount1, _out(gin, "Wander 1"), 0, before=first_before,
+                  ident=lambda dup, curve: pick_int(on, streak(), curve))
     # a streak: a first-layer copy and its Layer 2 copies, wandering together a few millimetres wide
-    second = layer(_store_streak(N, L, first), amount2.outputs[0], _out(gin, "Wander 2"), 7, flyaways=True)
+    second = layer(first, amount2.outputs[0], _out(gin, "Wander 2"), 7, flyaways=True, ident=second_ident)
     L(second, gout.inputs[0])
     return ng
 
 
 def strand_layers(ob, layer1=7, wander1=0.012, layer2=10, wander2=0.004, wave=0.07, root_fade=0.03,
-                  root_share=0.3, clumping=0.0, viewport=0.1, seed=0, flyaways=0.0, flyaway_wander=0.008):
+                  root_share=0.3, clumping=0.0, viewport=0.1, seed=0, flyaways=0.0, flyaway_wander=0.008, light=None):
     """Adds (or updates) Strand Layers on live hair, right after Shapes to Hair: the children made the way
     a groom breaks up, big wandering clumps of finer wandering strands (see layers_group()). It takes
     the place of Duplicate and Clump, which it turns off. Strands: guides x layer1 x layer2. A share `flyaways`
-    of the second layer gets up to `flyaway_wander` m of extra wander, growing over a quarter wave."""
+    of the second layer gets up to `flyaway_wander` m of extra wander, growing over a quarter wave.
+    `light` (1.2.177): Light Preview on or off, None keeps what the modifier has (off on a new one). With it on, a
+    share under one second-layer copy per first-layer copy also shows fewer first-layer copies in the viewport, at
+    least one a guide; renders are unchanged (see layers_group()). An older Strand Layers is moved to the current
+    group with the settings given here: to turn Light Preview on and keep every setting, use light_preview()."""
     md = ob.modifiers.get("Strand Layers") or _modifier(ob, layers_group(), {}, name="Strand Layers")
     md.node_group = layers_group()                                  # an older Strand Layers is rebuilt
-    _set_inputs(md, {"Layer 1": layer1, "Wander 1": wander1, "Layer 2": layer2, "Wander 2": wander2, "Wave Length": wave,
-                     "Root Fade": root_fade, "Root Share": root_share, "Clumping": clumping, "Viewport": viewport,
-                     "Seed": seed, "Flyaways": flyaways, "Flyaway Wander": flyaway_wander})
+    vals = {"Layer 1": layer1, "Wander 1": wander1, "Layer 2": layer2, "Wander 2": wander2, "Wave Length": wave,
+            "Root Fade": root_fade, "Root Share": root_share, "Clumping": clumping, "Viewport": viewport,
+            "Seed": seed, "Flyaways": flyaways, "Flyaway Wander": flyaway_wander}
+    if light is not None:
+        vals[LIGHT] = bool(light)
+    _set_inputs(md, vals)
     names = [m.name for m in ob.modifiers]
     ob.modifiers.move(names.index("Strand Layers"), names.index("Shapes to Hair") + 1)
     # Duplicate's children are what the layers replace; its Clump (one clump per guide) goes too, but big_clumps'
@@ -3589,6 +3681,144 @@ def _set_inputs(md, vals):
         ident = next(i.identifier for i in md.node_group.interface.items_tree
                      if getattr(i, "in_out", "") == "INPUT" and i.name == k)
         getattr(md.properties.inputs, ident).value = v
+
+
+def _layers_print(ng):
+    """A fingerprint of a Strand Layers group: its inputs, and every node's kind, settings and unlinked input values
+    in order, and its links. A group someone edited (a node added, a value changed) has another."""
+    import hashlib
+    nodes = list(ng.nodes)
+    at = {n.as_pointer(): k for k, n in enumerate(nodes)}
+    rows = [tuple((i.name, i.socket_type) for i in ng.interface.items_tree if getattr(i, "in_out", "") == "INPUT")]
+    for n in nodes:
+        row = [n.bl_idname] + [str(getattr(n, a)) for a in ("operation", "data_type", "domain", "input_type",
+                                                            "noise_dimensions") if hasattr(n, a)]
+        for k, sock in enumerate(n.inputs):
+            if sock.is_linked or not hasattr(sock, "default_value"):
+                continue
+            v = sock.default_value
+            v = tuple(v) if hasattr(v, "__len__") and not isinstance(v, str) else v
+            row.append((k, repr(tuple(round(x, 6) for x in v) if isinstance(v, tuple) else
+                                round(v, 6) if isinstance(v, float) else v)))
+        rows.append(tuple(row))
+    rows.append(tuple(sorted((at[l.from_node.as_pointer()], l.from_socket.identifier, at[l.to_node.as_pointer()],
+                              l.to_socket.identifier) for l in ng.links)))
+    return hashlib.sha1(repr(rows).encode()).hexdigest()[:16]
+
+
+# The fingerprint of Strand Layers version 3 as the add-on built it (1.2.89 to 1.2.176). light_preview() moves only a
+# version 3 group that has it to version 4: there the render is the same, input for input (tests/light_preview.py).
+LAYERS_V3_PRINT = "047dc557701c232a"
+
+
+def _layer_inputs(md):
+    """{identifier: (name, socket type, {property: value})} of a node modifier's inputs: each value and how it is
+    given (a value, or an attribute and its name), every writable property of its holder."""
+    out = {}
+    for i in md.node_group.interface.items_tree:
+        if getattr(i, "in_out", "") != "INPUT" or i.socket_type == "NodeSocketGeometry":
+            continue
+        held = getattr(md.properties.inputs, i.identifier, None)
+        if held is None:
+            continue
+        props = {p.identifier: _plain(getattr(held, p.identifier)) for p in held.bl_rna.properties
+                 if not p.is_readonly and p.identifier != "rna_type"}
+        out[i.identifier] = (i.name, i.socket_type, props)
+    return out
+
+
+def _plain(v):
+    """A property's value to compare and set again: arrays as tuples."""
+    return tuple(v) if hasattr(v, "__len__") and not isinstance(v, (str, bpy.types.ID)) else v
+
+
+def _light_refusal(ob, force=False):
+    """(modifier, '') when light_preview() can set Light Preview on `ob`, else (None, why)."""
+    if getattr(ob, "type", None) != "CURVES":
+        return None, "it is not hair (a curves object)"
+    if ob.library is not None or ob.override_library is not None:
+        return None, "it is linked from another file"
+    mods = [m for m in ob.modifiers if m.type == "NODES" and m.node_group and m.node_group.name.startswith(LAYERS)]
+    if not mods:
+        return None, "it has no Strand Layers"
+    if len(mods) > 1:
+        return None, f"it has {len(mods)} Strand Layers modifiers"
+    md = mods[0]
+    ng = md.node_group
+    if ng.library is not None:
+        return None, f"its {ng.name} is linked from another file"
+    version = ng.get("hs_version", 1)
+    if version >= 4:
+        if not any(getattr(i, "in_out", "") == "INPUT" and i.name == LIGHT for i in ng.interface.items_tree):
+            return None, f"its {ng.name} (version {version}) has no {LIGHT} input"
+        return md, ""
+    if version != 3:
+        return None, (f"its {ng.name} is version {version}: moving it on changes how it renders (strand_layers() "
+                      "moves it on with the settings you give it)")
+    if not force and _layers_print(ng) != LAYERS_V3_PRINT:
+        return None, f"its {ng.name} (version 3) was edited, and an edit would be lost (force=True moves it anyway)"
+    return md, ""
+
+
+def light_preview(hair, on=True, force=False):
+    """Turns Light Preview on (or off) on the Strand Layers of the given hair only, keeping everything else (1.2.177).
+    With it on, a viewport share under one second-layer copy per first-layer copy shows round(Layer 1 x Layer 2 x
+    share) strands a guide, one at least, instead of Layer 1; every guide stays, and every strand shown is one the
+    render makes. Renders are unchanged. hair: hair objects, their names, or collections of them.
+    Hair on Strand Layers version 3 (grown with 1.2.89 to 1.2.176) is moved to the current group (version 4) first: every input
+    keeps its value, and its attribute if it reads one, under the same identifier, so keyframes and drivers on it
+    still find it. The version 3 group stays in the file for other hair that uses it. Turning it off on version 3
+    hair changes nothing.
+    Refused, and nothing changed on any of the hair, when one of them is not curves, is linked from another file, has
+    no Strand Layers or more than one, or has a Strand Layers that is linked, older than version 3 (strand_layers()
+    moves those on, with the settings you give it), or a version 3 that was edited (its nodes differ from the
+    add-on's: force=True moves it anyway, and the edit is lost). A forced group whose inputs differ from the current
+    group's is refused too, after the current group is made.
+    Returns {name: "on" | "off" | "unchanged"}."""
+    obs = list(dict.fromkeys(_expand(hair)))
+    plan, refused = [], []
+    for ob in obs:
+        md, why = _light_refusal(ob, force)
+        if why:
+            refused.append(f"{ob.name}: {why}")
+        else:
+            plan.append((ob, md))
+    if refused:
+        raise ValueError("Light Preview not set, nothing changed. " + "; ".join(refused))
+    move = {ob: _layer_inputs(md) for ob, md in plan if on and md.node_group.get("hs_version", 1) < 4}
+    if move:
+        new = layers_group()
+        ids = {i.identifier: (i.name, i.socket_type) for i in new.interface.items_tree
+               if getattr(i, "in_out", "") == "INPUT"}
+        refused = [f"{ob.name}: its inputs don't match {new.name}'s" for ob, kept in move.items()
+                   if any(ids.get(k) != v[:2] for k, v in kept.items())]
+        if refused:
+            raise ValueError("Light Preview not set, no hair changed. " + "; ".join(refused))
+    out = {}
+    for ob, md in plan:
+        if md.node_group.get("hs_version", 1) < 4:
+            if not on:
+                out[ob.name] = "unchanged"
+                continue
+            kept = move[ob]
+            md.node_group = new
+            for ident, (_name, _kind, props) in kept.items():
+                held = getattr(md.properties.inputs, ident)
+                for k, v in props.items():
+                    if _plain(getattr(held, k)) != v:
+                        setattr(held, k, v)
+            ob.update_tag()
+        if bool(_held_input(md, LIGHT).value) != bool(on):
+            _held_input(md, LIGHT).value = bool(on)
+            ob.update_tag()
+        out[ob.name] = "on" if on else "off"
+    return out
+
+
+def _held_input(md, name):
+    ident = next(i.identifier for i in md.node_group.interface.items_tree
+                 if getattr(i, "in_out", "") == "INPUT" and i.name == name)
+    return getattr(md.properties.inputs, ident)
 
 
 def thin_tips(ob, amount=0.4, bias=1.5, clump_amount=0.0, seed=0):
@@ -5376,14 +5606,15 @@ def _children(ob):
             continue
         if md.node_group.name.startswith(LAYERS):
             wanted = {"Viewport": "viewport", "Layer 1": "first", "Layer 2": "second"}
+            maybe = {LIGHT: "light"}                                # version 4 on (1.2.177)
         elif md.node_group.name.startswith("Duplicate Hair Curves"):
-            wanted = {"Viewport Amount": "viewport", "Amount": "amount"}
+            wanted, maybe = {"Viewport Amount": "viewport", "Amount": "amount"}, {}
         else:
             continue
-        sockets = {wanted[i.name]: getattr(md.properties.inputs, i.identifier)
+        sockets = {{**wanted, **maybe}[i.name]: getattr(md.properties.inputs, i.identifier)
                    for i in md.node_group.interface.items_tree
-                   if getattr(i, "in_out", "") == "INPUT" and i.name in wanted}
-        if len(sockets) == len(wanted):
+                   if getattr(i, "in_out", "") == "INPUT" and i.name in wanted.keys() | maybe.keys()}
+        if all(v in sockets for v in wanted.values()):
             yield md, sockets
 
 
@@ -5437,12 +5668,18 @@ REMOVES_STRANDS = (KEEP, CLEAR_OF)
 def _shown_per_guide(inputs, share):
     """Strands per guide a child generator shows in the viewport at `share`, as its nodes round it (in single
     precision): Strand Layers shows every first-layer copy with round(Layer 2 x share) copies each, one at least,
-    and Duplicate shows the guide with floor(Amount x share) children."""
+    and Duplicate shows the guide with floor(Amount x share) children. With Light Preview on (1.2.177), where
+    round(Layer 2 x share) is 0, Strand Layers shows round(Layer 1 x Layer 2 x share) first-layer copies, one at least
+    and Layer 1 at most, with one copy each."""
     share = np.float32(share)
     if "amount" in inputs:
         return 1 + int(np.floor(np.float32(inputs["amount"].value) * share))
+    first = inputs["first"].value
     second = int(np.floor(np.float32(inputs["second"].value) * share + np.float32(0.5)))
-    return inputs["first"].value * max(second, 1)
+    if second < 1 and "light" in inputs and inputs["light"].value:
+        few = int(np.floor(np.float32(first * inputs["second"].value) * share + np.float32(0.5)))
+        return min(max(few, 1), first)
+    return first * max(second, 1)
 
 
 def _stand_in_counts(obs, guides=True):
@@ -5477,7 +5714,7 @@ def _stand_in_counts(obs, guides=True):
 
 # Strand Layers versions whose viewport share _shown_per_guide() rounds as their nodes do (checked in tests/density.py
 # and tests/grow_speed.py). A new version is read off a stand-in until it has been checked the same way.
-SHOWN_LAYERS_VERSIONS = (3,)
+SHOWN_LAYERS_VERSIONS = (3, 4)
 
 
 def _in_place_ready(ob, plan):
@@ -5582,8 +5819,9 @@ def strand_counts(objects, evaluate=False, quiet=False, in_place=True):
     Prints a table, biggest first, unless quiet. Returns {"strands": the total, "shown": what viewports show of
     it at the shares set now, "objects": {name: {"guides", "per_guide", "strands", "share" (the viewport share
     now, None without children), "shown" (the strands a viewport shows at that share where the object is
-    visible; None where the strands were not counted from guides), and "why" and "at_most" where it could not be
-    counted from guides}}, "uncounted": [names]}."""
+    visible; None where the strands were not counted from guides), "light" (True where Strand Layers' Light Preview
+    is on, 1.2.177; left out otherwise), and "why" and "at_most" where it could not be counted from guides}},
+    "uncounted": [names]}."""
     obs = [ob for ob in dict.fromkeys(_expand(objects)) if ob.type == "CURVES"]
     plans = {ob: _count_plan(ob) for ob in obs}
     core = [ob for ob in obs if plans[ob] is not None and plans[ob]["core"]]
@@ -5606,6 +5844,8 @@ def strand_counts(objects, evaluate=False, quiet=False, in_place=True):
             info["per_guide"] = per
             if inputs:
                 info["share"] = round(inputs["viewport"].value, 4)
+                if "light" in inputs and inputs["light"].value:
+                    info["light"] = True                            # (1.2.177) Light Preview on
             if not plan["why"]:
                 now = _shown_per_guide(inputs, inputs["viewport"].value) if maker and maker.show_viewport else 1
                 info.update(strands=guides[ob] * per, shown=guides[ob] * now)
@@ -5629,6 +5869,8 @@ def strand_counts(objects, evaluate=False, quiet=False, in_place=True):
                 most = f", at most {info['at_most']:,}" if "at_most" in info else ""
                 note = (f"  (evaluated: {info['why']})" if info["strands"] is not None
                         else f"  (not counted: {info['why']}{most}; evaluate=True counts it)")
+            if info.get("light"):
+                note = "  (Light Preview)" + note
             print(f"  {cell(info['strands'], ','):>10} {cell(info['guides'], ','):>7} {cell(info['per_guide'], ','):>5} "
                   f"{cell(info['shown'], ','):>9} {cell(info['share'], '.3f'):>6}  {name}{note}")
         print(f"  {total:,} strands in {len(out) - len(uncounted)} object(s)" +
@@ -5650,8 +5892,8 @@ def render_density(objects, max_strands=RENDER_DENSITY_STRANDS):
     1), "full" (True when the share is 1)}. Raise max_strands, or pass fewer objects, for full density; None is no
     guard (the two counts are then None where an object can't be counted). The default is RENDER_DENSITY_STRANDS:
     on a 4 GB card about 400,000 strands at once crashed Blender.
-    A share cannot go under one strand per guide (per first-layer copy with Strand Layers): if even that is over
-    max_strands, or an object's strands can't be counted (strand_counts() says why), it raises ValueError and
+    A share cannot go under one strand per guide (per first-layer copy with Strand Layers, unless its Light Preview is
+    on: see light_preview()): if even that is over max_strands, or an object's strands can't be counted (strand_counts() says why), it raises ValueError and
     changes nothing. Hair with Keep Share or Clear Of is counted as if they removed nothing.
     Strands are counted with strand_counts(), not evaluated, and only those of the objects given, hidden or not:
     other hair in view keeps its own share. Objects stay hidden or shown as they are: show the ones you want in

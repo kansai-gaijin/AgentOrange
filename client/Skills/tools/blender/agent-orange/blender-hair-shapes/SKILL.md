@@ -3709,6 +3709,10 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
   - Crimped or wavy: `wander1` 24 mm, `wander2` 7 mm. Tips that meet: `clumping` 0.5–1.
   - Strands: guides × layer1 × layer2. The roots keep `root_share` (30%) of the wander and reach full
     wander `root_fade` (30 mm) out, so the roots stay near the scalp.
+  - The viewport shows `viewport` of the layer2 copies, but always at least one copy of each layer1 copy. So a
+    low share can't show fewer than layer1 strands a guide. **Light Preview** (1.2.177, off by default) lifts that
+    floor: `strand_layers(..., light=True)`, or `hs.light_preview(hair)` for hair already grown. See "Light Preview
+    for Strand Layers" in the Gotchas.
   - **Clumps on dense guides:** a converted mesh (Hair Shapes, cards) gives guides 1–2 mm apart, so
     `clumping` (each copy back to its own guide) never shows: the hair reads as one clean, plastic
     sheet however strong it is. Use `hair(..., clumps={"size": 0.006, "factor": 0.7, "shape": 0.8})`
@@ -4104,6 +4108,8 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
     prints how many strands it pictures, and `compare` and `sections` print that their picture
     shows all the children. A render evaluates all hair that renders at full density, hidden in
     the viewport or not: count first, and hide from renders what the picture doesn't need.
+  - With Strand Layers the viewport shows at least one strand per layer1 copy, whatever the share, unless
+    Light Preview is on (1.2.177, "Light Preview for Strand Layers" in the Gotchas).
   - **Count first: `hs.strand_counts(hair_objects)`** (1.2.110; in the panel, Use > Count Strands
     for the selected hair). It prints, biggest first, each object's guides, children per guide,
     the strands it renders and what the viewport shows of them at the share set now, then the
@@ -4343,6 +4349,7 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   Material Preview with all of them shown crashed Blender 5.3 (in EEVEE) on a 6 GB card. `hair()`
   shows a tenth of the children in the viewport (`viewport=0.1`); renders always get all of them. Keep
   the viewport under about 1–2 million points. The add-on's Viewport slider sets it on every hair object.
+  With Strand Layers the share can't go under Layer 1 strands a guide unless the hair has Light Preview on (1.2.177).
   `hs.strand_counts` counts what renders without evaluating it, and `hs.render_density` shows it in
   the viewport under a strand limit (see "Check the strands").
   Baked strands are all real, so bake and brush big sections one at a time.
@@ -4368,7 +4375,8 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
   - Older hair moves to the new group only when you ask, one object at a time: `hs.update_keep_out(hair)`,
     `hs.strand_layers`, `hs.fill_volume`, `hs.thin_tips`, `hs.big_clumps`, `hs.update_hair_material(mat)`
     (the panel's Update Material), a bun's covering, `hs.taper_roots(hair, stagger=...)` over 0 (1.2.172, HS Root
-    Taper), or growing that section again. Each one keeps the settings it always kept.
+    Taper), `hs.light_preview(hair)` (1.2.177, HS Strand Layers 3 to 4, every input kept), or growing that section
+    again. Each one keeps the settings it always kept.
   - Files changed by 1.2.123–1.2.165 keep their "(vN)" names: 1.2.166 renames nothing, so rename them back by
     hand if you need to. First give the newer group a numbered name, then give the old group its name back.
   - Blender leaves a group with no users out of a save, as with any data: an old group that every hair has moved
@@ -4433,7 +4441,7 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
     is unchanged: guides × children per guide.
   - It applies only when all of these hold. Otherwise that object is counted on a stand-in, as before:
     - Shapes to Hair comes first, and the stack has at most one child generator: Strand Layers of a version checked
-      against `_shown_per_guide` (`SHOWN_LAYERS_VERSIONS`, now 3), or Duplicate;
+      against `_shown_per_guide` (`SHOWN_LAYERS_VERSIONS`, now 3 and 4), or Duplicate;
     - every other modifier that renders keeps every strand (the list `strand_counts` already used): no Keep Share,
       Clear Of or modifier the add-on doesn't know;
     - every modifier is shown in viewports exactly when it renders. A filter shown only in viewports, or children
@@ -4526,5 +4534,103 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
     - The trees made for an unevaluated tie, cap or proxy (`pick.nearest_on`, `ray_on`) are still keyed by name and
       counts. A same-count edit there can be missed until a file is loaded. The cap's own tree is keyed by its content.
     - Checked only in background Blender on made-up meshes, not in a window, on a real sculpt or with real undo.
+- **Light Preview for Strand Layers** (1.2.177, HS Strand Layers version 4). A light viewport for a dense section,
+  with the render unchanged.
+  - The floor. The viewport shows round(Layer 2 × share) copies of each first-layer copy, and at least one. So
+    it shows at least Layer 1 strands a guide, whatever the share.
+    - Observed (1.2.174): a section of 857 guides, Layer 1 = 11 and Layer 2 = 4, renders 37,708 strands. At share
+      0.1 the viewport showed 9,427 (25 %), not about 3,770, and share 0 showed the same.
+    - Every Grow Hair evaluates new hair at least once in the viewport, and every count read in place (1.2.173)
+      evaluates it again. Each paid that floor.
+  - With Light Preview on, where round(Layer 2 × share) is 0, the viewport shows round(Layer 1 × Layer 2 × share)
+    first-layer copies of each guide, with one copy each. It shows at least one a guide and at most Layer 1. Every
+    guide keeps a strand.
+    - That section shows 3,428 at share 0.1 and 857 at share 0.
+    - Where round(Layer 2 × share) is 1 or more, the counts are those of Light Preview off.
+    - Duplicate needs nothing like this: it already shows one strand a guide at share 0.
+  - **Every strand it shows is one the render makes, at any share.** Each copy draws its noise by its place among
+    all the copies the render makes, not by its place among those shown. In the render that place is the copy's
+    own curve index, so the render is unchanged.
+    - A strand shown at one share is still shown, unmoved, at every higher share.
+    - Its `hs_streak` is the render's too.
+    - With Light Preview off the viewport is as before. At shares where Light Preview shows as many strands as
+      before, it shows other ones, all of them strands of the render.
+    - Modifiers after Strand Layers that draw a random value for each strand by its number, such as Trim, Thin Tips,
+      Frizz and the material's strand colours, number the strands as they arrive. In the viewport fewer arrive
+      than in the render, as at any share below 1, with Light Preview on or off. So the strands Strand Layers makes
+      are the render's, but their trim, frizz and colour in the viewport need not be.
+  - **Off unless asked for.** Nothing in a file changes by itself.
+    - Hair grown before 1.2.177 keeps the Strand Layers it was grown with (version 3 from 1.2.89), which has no
+      Light Preview. The Settings panel says so in its Strand Layers box.
+    - New hair gets version 4 with Light Preview off. In a file with an older groom the new group is "HS Strand
+      Layers.001" (see "Older grooms keep their node groups").
+    - With Light Preview off, version 4 is version 3, strand for strand, in the viewport and in the render.
+  - **From code:**
+    ```python
+    hs.light_preview(hair_objects)                 # hair already grown: every input kept; {name: "on"}
+    hs.light_preview(hair_objects, on=False)       # off again ("unchanged" on version 3 hair)
+    hs.strand_layers(ob, ..., light=True)          # with the settings given; light=None keeps what it has
+    hs.hair(..., layers={...}, light=True)         # new hair (a layers dict's own "light" wins)
+    bpy.context.scene.hs_light_preview = True      # Grow Hair and the other buttons: new hair gets it
+    ```
+  - **By hand.** Hair Settings > Strand Layers > **Light Preview**, on hair grown with 1.2.177 or after. 1 Setup has
+    **Light Preview for New Hair** under Viewport. It is off by default, and it changes no hair already grown.
+    - Grow Hair makes a section's hair again, so a section grown again takes that scene setting. It does not take
+      the one its old hair had.
+    - The Viewport slider sets the share on light hair as on any other hair.
+  - **`hs.light_preview(hair, on=True, force=False)` changes only the hair given.**
+    - Hair on version 3 is moved to the current version 4 group first. Every input keeps its value, or its
+      attribute and its name when it reads one, under the same identifier (Light Preview is a new one, Socket_14).
+      So keyframes and drivers on an input still find it.
+    - The version 3 group stays, under its own name, for the other hair that uses it. Blender leaves it out of a
+      save once no hair uses it.
+    - It is refused, and nothing changes on any of the hair given, when one of them:
+      - is not curves, or is linked from another file;
+      - has no Strand Layers, or more than one;
+      - has a Strand Layers group that is linked, or older than version 3. `strand_layers()` moves those on, but
+        with the settings you give it;
+      - has a version 3 group that was edited. Its fingerprint (inputs, nodes, settings, values, links) differs
+        from `LAYERS_V3_PRINT`, the group as 1.2.89 to 1.2.176 built it. `force=True` moves it anyway, and the
+        edit is lost. A forced group whose inputs no longer match the current group's is still refused, after the
+        current group has been made.
+  - **Counting.**
+    - `_shown_per_guide` rounds as the nodes do, in single precision. So `strand_counts` reads version 4 in place
+      as it reads version 3 (`SHOWN_LAYERS_VERSIONS` = (3, 4)), with the stand-in's numbers.
+    - Its entry for light hair has `"light": True`, and the table says "(Light Preview)".
+    - `render_density`, `report(render_density=True)`, `bake` and `export_groom` evaluate at share 1, so they get
+      every strand.
+    - Under a `max_strands` guard, `render_density` can now go down to one strand a guide on light hair.
+    - `game_budget` cuts Layer 1 and Layer 2 as before.
+  - **Tested** in background Blender on made-up hair only (`tests/light_preview.py`; one lock, 11 guides, Layer 1 =
+    11 and Layer 2 = 4 unless said otherwise). Everything below was read off the evaluated hair.
+    - Version 4 with Light Preview off is version 3, point for point and `hs_streak` for `hs_streak`, at 16 shares
+      from 0 to 1. With it on, at share 1 (the render's counts), it is version 3 too.
+    - The version 3 the test builds has the fingerprint of the group 1.2.174 builds. That was checked once,
+      against the add-on as committed.
+    - With Light Preview on, at each of those shares:
+      - every strand shown is one of the render's, with the render's `hs_streak`;
+      - every guide keeps the same number;
+      - the strands shown at a lower share are among those shown at a higher one.
+    - Share 0.1 shows 4 a guide (11 off), share 0 shows 1 a guide.
+    - The count is guides × `_shown_per_guide` for Layer 1 of 1 to 30, Layer 2 of 1 to 24 and 17 shares, on and
+      off: 1,224 combinations.
+    - `strand_counts` in place equals it on stand-ins, and no stand-in is made. `render_density` with and without
+      a guard, `report(render_density=True)`, and a bake (and unbake) give the full count.
+    - `light_preview` on one of three hair objects on one version 3 group (one of them in another collection) keeps
+      every input of that one, an input read from an attribute, a driver and a keyframe. It renders the same. The
+      other two keep their group, settings and evaluated strands exactly. The version 3 group keeps its name and
+      fingerprint.
+    - Each refusal above changes nothing, also in a list with hair it could change. `force` moves an edited group.
+      The two linked cases were not tested.
+    - A save and reload keeps both groups, the setting and the counts, and reuses the version 4 group.
+    - `hair()`, `strand_layers()`, the scene setting and the Settings row work as described.
+    - Also passed: `tests/group_reuse.py`, `tests/grow.py`, `tests/grow_speed.py`, `tests/panels.py`, and
+      `tests/density.py` run function by function. The whole file at once went over the test machine's memory
+      limit for one Blender.
+    - Timing on a made-up section of 78 locks, 858 guides, Layer 1 = 11 and Layer 2 = 4, 16 points (one thread):
+      - Light Preview off: share 0.1 shows 9,438 of 37,752 and evaluates in 570 ms. Share 0 shows the same.
+      - Light Preview on: share 0.1 shows 3,432 in 201 ms, and share 0 shows 858 in 56 ms.
+      - `strand_counts` in place: 971 ms off and 198 ms on.
+  - **Not done.** Not tried by hand in a window, not on a real groom, not rendered. Nothing here draws a viewport.
 - **Where the method comes from:** the mesh-to-hair technique shared by Xeofrios (80 Level, 2023)
   and others. This script is Agent Orange's own build of it.

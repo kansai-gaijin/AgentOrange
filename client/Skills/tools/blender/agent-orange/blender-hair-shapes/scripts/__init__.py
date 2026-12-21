@@ -576,6 +576,7 @@ class HS_OT_convert(bpy.types.Operator):
                      layers=layers, children=self.children, spread=self.spread,
                      clump=self.clump, trim=self.trim, frizz=self.frizz, noise=self.noise, curl=self.curl,
                      strand_radius=self.strand_radius, material=mat, parent=surf, viewport=context.scene.hs_viewport,
+                     light=context.scene.hs_light_preview,
                      cap=context.scene.hs_cap, taper=self.taper, clumps=clumps, fade=self.fade,
                      thin=_thin(self.thin, self.thin_bias, self.clump_lengths if clumps else 0.0))
         if self.strays:  # they curl like the section, or a little (straight hair's flyaways)
@@ -907,7 +908,8 @@ class HS_OT_shape_strands(bpy.types.Operator):
                                        points=self.points,
                                        clumps=clumps,
                                        smoothness=self.smoothness, density=self.density, strand_radius=self.strand_radius,
-                                       viewport=context.scene.hs_viewport, taper=self.taper, frizz=self.frizz,
+                                       viewport=context.scene.hs_viewport, light=context.scene.hs_light_preview,
+                                       taper=self.taper, frizz=self.frizz,
                                        noise=self.noise, strays=self.strays, trim=self.trim, fade=self.fade,
                                        volume=self.volume, even_roots=self.even_roots, root_taper=self.root_taper,
                                        thin=_thin(self.thin, self.thin_bias,
@@ -1053,7 +1055,7 @@ def _braid_hair(context, coll, obs, op, length=None):
                  children=op.children, spread=op.spread, clump=op.clump, trim=0.004, frizz=op.frizz,
                  noise=2 * op.frizz, layers=layers, clumps=clumps,
                  strand_radius=0.00005, material=context.scene.hs_material, parent=_surface(context),
-                 viewport=context.scene.hs_viewport, cap=context.scene.hs_cap)
+                 viewport=context.scene.hs_viewport, light=context.scene.hs_light_preview, cap=context.scene.hs_cap)
     coll.hide_render = True
     shapes = _shapes(context)  # (1.2.149) with a project, into its Hair collection, as Grow Hair puts hair
     hc = grow.hair_collection(shapes) if shapes is not None else None
@@ -2766,7 +2768,7 @@ SETTINGS = {
     "HS Strand Layers": (("Layer 1", None, None), ("Wander 1", None, 10), ("Layer 2", None, None),
                          ("Wander 2", None, 5), ("Wave Length", None, 200), ("Root Fade", None, 30),
                          ("Root Share", None, None), ("Clumping", None, None), ("Flyaways", None, None),
-                         ("Flyaway Wander", None, 25), ("Seed", None, None)),
+                         ("Flyaway Wander", None, 25), ("Seed", None, None), (hs.LIGHT, None, None)),
     "Duplicate Hair Curves": (("Amount", "Children", None), ("Radius", "Spread", 20), ("Seed", None, None)),
     "Clump Hair Curves": (("Factor", "Clumping", None), ("Shape", None, None), ("Tip Spread", None, None),
                           ("Guide Distance", "Clump Size", 30)),
@@ -2868,6 +2870,8 @@ class HS_PT_settings(bpy.types.Panel):
                 held = _held(md, name)
                 if held is not None:
                     col.prop(held, "value", text=label or name)
+            if base == "HS Strand Layers" and hs.LIGHT not in names:  # (1.2.177) grown before it: kept as grown
+                col.label(text="Light Preview: hs.light_preview()", icon="INFO")
             seen.add(base)
 
 
@@ -2922,6 +2926,7 @@ class HS_PT_project(bpy.types.Panel):
         row.operator("hair_shapes.fit_cap", text="", icon="MOD_SHRINKWRAP")
         col.prop(sc, "hs_material", text="Material")
         col.prop(sc, "hs_viewport", text="Viewport", slider=True)
+        col.prop(sc, "hs_light_preview")
         gathering.draw_notice(context, lay)                          # (1.2.148: a file from before one project)
 
 
@@ -3096,6 +3101,11 @@ def register():
     bpy.types.Scene.hs_viewport = FloatProperty(name="Viewport", default=0.1, min=0.0, max=1.0, update=_viewport_share,
                                                 description="Share of the hair shown in the viewport (renders get all). "
                                                             "A full head at 1 can crash Material Preview")
+    bpy.types.Scene.hs_light_preview = BoolProperty(
+        name="Light Preview for New Hair", default=False,
+        description="Hair grown from now on with Strand Layers gets Light Preview on: at a Viewport share under one "
+                    "strand per clump it shows fewer clumps too, one strand a guide at least. Renders are unchanged. "
+                    "Hair already grown keeps its own (its Hair Settings)")
     bpy.types.Scene.hs_bun_arrows = BoolProperty(name="Arrows root to tip", default=True,
                                                  description="Arrows on the selected bun shape, from its root to its "
                                                              "tips: the way its hair runs")
@@ -3194,6 +3204,7 @@ def unregister():
     check.unregister()
     studio.unregister()
     del bpy.types.Scene.hs_shapes, bpy.types.Scene.hs_surface, bpy.types.Scene.hs_material, bpy.types.Scene.hs_viewport
+    del bpy.types.Scene.hs_light_preview
     del bpy.types.Scene.hs_cap, bpy.types.Scene.hs_bun_arrows, bpy.types.Scene.hs_light_edit, bpy.types.Scene.hs_cover_live
     del bpy.types.Object.hs_cover, bpy.types.Object.hs_scalp
     bpy.utils.unregister_class(_COVER_CLS)

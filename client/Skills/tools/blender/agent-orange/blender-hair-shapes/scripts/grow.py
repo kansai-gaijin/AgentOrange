@@ -439,7 +439,7 @@ class HS_OT_grow_hair(bpy.types.Operator):
         sc, surf, mat = context.scene, addon._surface(context), had or context.scene.hs_material
         hs.preview(coll.name, on=False)
         ob = hs.hair(f"Hair {coll.name}", coll.name, material=mat, parent=surf, viewport=sc.hs_viewport, cap=sc.hs_cap,
-                     **self._args("lock", coll))
+                     light=sc.hs_light_preview, **self._args("lock", coll))
         out = [ob]
         if self.strays:                                             # they curl like the section, or a little
             out.append(hs.strays(f"Strays {coll.name}", coll.name, material=mat, parent=surf, cap=sc.hs_cap,
@@ -489,6 +489,7 @@ class HS_OT_grow_hair(bpy.types.Operator):
             args = self._args("drawn", coll)
             got = shape_tools.strands(groups=names, material=context.scene.hs_material, parent=addon._surface(context),
                                       cap=context.scene.hs_cap, viewport=context.scene.hs_viewport,
+                                      light=context.scene.hs_light_preview,
                                       strays=self.strays, **args)
             for n, k in kept.items():
                 hs.give_materials(addon._group_hair(n), *k)
