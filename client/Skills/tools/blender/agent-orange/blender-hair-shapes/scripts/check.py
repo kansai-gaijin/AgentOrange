@@ -176,8 +176,10 @@ def _names(names, most=3):
 def inside_lines(result, outside=()):
     """[(text, icon)] for report()'s dict. The first line is green only when strands were read in every object and
     none goes into the head, none is off the cap and none runs backwards. outside: names of hair left out (This
-    project only)."""
+    project only). An object whose direction could not be measured (report()'s `backwards` None, 1.2.175) is named
+    as untested, never counted as running the right way."""
     lines, total_in, total_off, total_back, read, empty, unread = [], 0, 0, 0, 0, [], []
+    untested = []
     for name, info in result.items():
         if info.get("strands") is None:
             unread.append(name)
@@ -196,6 +198,11 @@ def inside_lines(result, outside=()):
         if info.get("backwards"):
             total_back += info["backwards"]
             bits.append(f"{info['backwards']} backwards")
+        if "backwards" in info and info["backwards"] is None:
+            untested.append(name)
+            bits.append("direction untested")
+        elif info.get("direction_unjudged"):
+            bits.append(f"direction measured on {info.get('direction_checked', 0):,}")
         bad = info.get("inside") or info.get("off_cap") or info.get("backwards")
         lines.append((f"{name}: " + ", ".join(bits), "ERROR" if bad else "CHECKMARK"))
     missed = len(empty) + len(unread)
@@ -215,11 +222,14 @@ def inside_lines(result, outside=()):
     if total_off:
         top.append((f"{total_off} roots are more than 1 mm off the hair cap", "ERROR"))
     if total_back:
-        top.append((f"{total_back} strands run backwards (tip nearer the section's start than the root)", "ERROR"))
+        top.append((f"{total_back} strands run backwards (the tip further back along its own lock than the root)", "ERROR"))
     if empty:
         top.append((f"No strands in {len(empty)}: {_names(empty)}", "ERROR"))
     if unread:
         top.append((f"Not read (excluded from the view layer) {len(unread)}: {_names(unread)}", "ERROR"))
+    if untested:
+        top.append((f"Direction untested in {len(untested)} (baby hair, or no lock of the section lies along the "
+                    f"strands): {_names(untested)}", "INFO"))
     if outside:
         top.append((f"Not checked, outside this project: {_names(list(outside))} (1 Setup > Gather into Project)",
                     "INFO"))

@@ -3478,7 +3478,8 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
 - **Check panel (1.2.140):** buttons on checks the Python API already has, in the Hair tab after Sections and Hair.
   Their results open in a pop-up under the mouse; the first line also shows in the status bar.
   - **Hair Inside Head?** is `hs.report(hair, surface=Head, shapes=the project's collection, cap=Hair cap)`:
-    strands that go into the head (and how deep), roots more than 1 mm off the cap, strands that run backwards.
+    strands that go into the head (and how deep), roots more than 1 mm off the cap, strands that run backwards
+    along their own lock, and the objects whose direction is untested (baby hair, or no lock along them: 1.2.175).
   - **Bare Scalp** is `hs.coverage(Hair cap or Head, hair=hair)`: the share of the scalp no hair covers and each
     bare patch over 1 cm2 and where it is. It shows the cap (if hidden) with the bare scalp in red, and turns the
     3D views of the screen that are in Solid to Color: Attribute. **Clear Bare Scalp** (the X beside it) removes
@@ -3965,6 +3966,102 @@ The hairline points follow the edge of the scalp: forehead, temples, round the e
     As of 1.2.78 the check uses the Shapes collection on each object's live modifier, following
     a bake back to its source. A short lock can point straight at the roots of another section.
     Supply `shapes=` for imported strands or a bake whose source has been removed.
+  - **Each strand is measured along its own lock** (1.2.175).
+    - **What was wrong.** Up to 1.2.174 a strand counted as backwards when its tip lay nearer
+      any root of its section than its root did. The built-in selftest showed it:
+      - BabyHair: 410 of 928 strands backwards, with 0 inside and 0 off the cap.
+      - Hair: 32 of 3,227.
+      - At render density, Hair 371 of 28,121 and Strays 3 of 951.
+
+      None of them was reversed:
+      - Baby hair has no section, so it was measured against the fallback `shapes`, every lock
+        of the style. Its strands lay beside the braid strands' roots on the cap at the nape.
+      - The 32 were pigtail strands. Their tips end at the tie, where the braid strands start on
+        the cap, 1 mm away.
+      - The same happens wherever hair ends beside other roots: locks gathered into a tie, short
+        nape hair in shingled rows, a strip that runs on into the next.
+    - **The rule now** (`_LockPaths` in `hair_shapes.py`).
+      - Each lock of the section is a path from its root. A curve runs from its first point. A
+        mesh with a creased root edge runs over its edges from the root. A converted Hair Shapes
+        mesh runs only along edges that step to a later loop (`hs_row`), so the shared tip of a
+        fan is no shortcut back up a long column.
+      - A strand is measured against the one lock its points lie nearest, past that lock's
+        radius. It counts as backwards when its tip lies further back along that lock than its
+        root.
+      - It is judged only when all of these hold:
+        - its points lie, on average, within 20 mm of that lock past its radius
+          (`DIRECTION_REACH`);
+        - neither end lies more than 4 mm and half the lock's radius back past the lock's root
+          (`DIRECTION_BEFORE`);
+        - its further end gets past twice that, the root zone;
+        - its ends lie apart along the lock by at least half of how far apart they lie.
+      - Every condition reads the root and the tip alike. So any strand that is judged is also
+        judged when turned round, and then counts as backwards. A real reversal is never passed.
+    - **What `report()` returns.**
+      - `backwards` (an int, as before) is now a count among `direction_checked`, the strands
+        that were judged.
+      - `direction_unjudged` (when any) counts the strands no lock lies along: across a lock,
+        away from every lock, or only in a root zone. They are counted neither way.
+      - When nothing could be judged, `backwards` is **None** and `direction` says why, starting
+        "untested: ". A REPORT line is printed. Never read None as 0. The reasons:
+        - baby hair (`baby_hair()` tags it `hs_baby_hair`, and its bakes keep the tag through
+          `hs_source`): it grows from no lock;
+        - a section with no lock;
+        - no shapes at all (pass `shapes=`);
+        - no lock of the section lies along the strands, as with strands checked against the
+          wrong collection.
+      - Hair Inside Head? (6 Check) names untested objects in an INFO line ("Direction untested
+        in 1 ...: BabyHair"). On an object's own line it says "direction untested", or "direction
+        measured on N" when some strands were not judged. Untested is no error, and the first
+        line stays green.
+    - **The selftest scene** (built by `--selftest` with its renders left out):
+      - Hair: 0 of 3,225 judged, 2 not judged.
+      - Strays: 0 of 317.
+      - BabyHair: untested.
+      - At render density: Hair 0 of 28,088 judged (33 not), Strays 0 of 947 (4 not).
+      - Imported copies of that hair with every strand turned round: 3,225 of 3,225 and 317 of
+        317 counted backwards. Turned round one by one, every judged strand of Hair, Strays and
+        an untagged copy of BabyHair flips its verdict.
+    - **Cost.** `report()` on those three objects took 0.86 s where 1.2.174 took 0.43 s. At
+      render density it took 13.3 s where 1.2.174 took 10.6 s (inside checks included; background
+      Blender, one thread).
+    - **Tests: `tests/direction.py`.** Run it with
+      `blender -b --factory-startup --python-exit-code 1 -P tests/direction.py`. It runs on
+      made-up scenes, with no picture, and peaks at about 240 MB.
+
+      | Scene | 1.2.174 | 1.2.175 |
+      |---|---|---|
+      | Six locks gathered into a tie, three braid strands starting 1 mm from where they meet | 54 of 117 backwards | 0 |
+      | Three shingled rows of 15 mm nape locks, each row rooted 0.5 mm past the tips above | 244 of 468 | 0 |
+      | Two strips, the second rooted 1 mm under the first's tips | 0 of 10 | 0 |
+
+      - In each of those scenes, a copy with every strand turned round counts every judged
+        strand.
+      - A fan whose long column hooks back up to the shared tip: measured along its loops, a
+        piece up the hook runs forwards. By the shortest way over the mesh it would read as
+        reversed (167 mm against 37 mm to the column's last vertex).
+      - Baby hair under a nape section swept up from the hairline: untested, also its bake. An
+        untagged copy counts 11 of 740 (1.2.174: 361), with 729 not judged.
+      - An empty section, a missing collection, strands 20 cm from the lock and a strand across
+        it: each untested, with its reason.
+      - An imported copy with every third strand turned round: exactly those that are judged,
+        27 of 80. A bake turned round, found through its source: every judged strand.
+    - `tests/check.py` has the new pop-up lines. In `tests/density.py`, `test_section_roots`
+      checked strands against the wrong collection and expected `backwards` > 0: they are not
+      reversed. It now expects `backwards` None ("untested: no lock of ...").
+    - Passed unchanged: `tests/inside.py`, `hidden.py`, `gather.py`, `through.py`, `rest.py`,
+      `tie.py` and `move.py`.
+    - **Limits.**
+      - Baby hair from before 1.2.175 has no tag. It is judged like imported strands. A
+        hair rooted well inside a lock that runs the other way, reaching past its root zone, can
+        still count: the 11 above. Give such an object the tag
+        (`ob["hs_baby_hair"] = True`) and it is untested.
+      - A strand short enough to stay in its lock's root zone (about 1 cm, more on a thick lock)
+        is not judged either way, reversed or not. `direction_unjudged` counts it.
+      - Strands that Volume or Layers take more than 20 mm past a lock's radius are not judged.
+      - A Bezier lock is read along its control points, as before.
+      - Not run: a real groom, the scene, Check by hand in a window, any render. The built-in
+        selftest with its renders is yours to run.
   - **Hidden hair, cap or head (1.2.119): leave them hidden, `report()` and `coverage()` read them.**
     - What Blender 5.3.1 does, measured in background on a small test head: it does not evaluate
       an object that is disabled in viewports (the monitor icon), or that is in a collection that

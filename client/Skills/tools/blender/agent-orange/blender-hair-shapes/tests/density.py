@@ -666,7 +666,10 @@ def test_section_roots():
     # Without a source, the specified collection is authoritative.
     del baked["hs_source"]
     assert hs.report([baked], shapes=first.name)[baked.name]["backwards"] == 0
-    assert hs.report([baked], shapes=second.name)[baked.name]["backwards"] > 0
+    # Up to 1.2.174 the wrong collection gave backwards > 0: the strands' tips lie at the second lock's root. No lock
+    # of it lies along them, so their direction is untested, not wrong (1.2.175, tests/direction.py).
+    wrong = hs.report([baked], shapes=second.name)[baked.name]
+    assert wrong["backwards"] is None and wrong["direction"].startswith("untested: no lock of"), wrong
 
 
 def test_open_edge():

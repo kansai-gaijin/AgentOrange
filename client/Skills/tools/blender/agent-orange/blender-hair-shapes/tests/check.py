@@ -123,6 +123,15 @@ def lines_cases():
     assert ("No strands in 30: Old 0, Old 1, Old 2 and 27 more", "ERROR") in got and len(got) == 3, got
     got = check.inside_lines({"A": ok}, ["Hair X"])
     assert got[0][1] == "CHECKMARK" and got[1][1] == "INFO" and "Hair X" in got[1][0], got
+    # 1.2.175: direction not measured is said, and never read as 0 backwards
+    untested = {**ok, "backwards": None, "direction_checked": 0, "direction": "untested: baby hair"}
+    got = check.inside_lines({"A": ok, "Baby": untested})
+    assert got[0] == ("No hair inside the head", "CHECKMARK"), got
+    assert any(i == "INFO" and t.startswith("Direction untested in 1") and t.endswith(": Baby") for t, i in got), got
+    assert any(t.startswith("Baby: ") and "direction untested" in t and i == "CHECKMARK" for t, i in got), got
+    assert not any("run backwards" in t for t, _i in got), got
+    got = check.inside_lines({"A": {**ok, "direction_checked": 7, "direction_unjudged": 3}})
+    assert any(t.startswith("A: ") and "direction measured on 7" in t for t, _i in got), got
 
 
 def scoped():

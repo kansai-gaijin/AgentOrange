@@ -68,7 +68,8 @@ Match the references (hair_match.py):
 Check:
   look(cams, out, cap=cap)           the blockout as hair beside each reference: judge this, not the tubes
   coverage(cap, hair)                bare scalp: its share, each patch and where; the cap coloured red there (name=None: not coloured)
-  report(hair_objects, surface)      guide and strand counts, root gaps, roots-first, length range
+  report(hair_objects, surface)      guide and strand counts, root gaps, length range, strands inside the head,
+                                     roots off the cap, strands backwards along their own lock (None: untested)
   strand_counts(hair_objects)        the strands each object renders (guides x children), without evaluating them
   render_density(hair_objects)       a with-block for a viewport picture with all the children, under max_strands
 Hand it over:
@@ -2704,6 +2705,7 @@ def baby_hair(name, surface, hairline_points, band=0.008, length=0.012, density=
             if not _through(bvh, mwi, pts, n, slack=2.0 * min(0.06 * length if frizz is None else frizz, 0.1 * length)):
                 curves.append(pts)
     ob = _curves_object(name, parent=surf)
+    ob[BABY_TAG] = True  # (report(): it grows from no lock, so its direction is not measured against the shapes)
     if curves:
         ob.data.add_curves([6] * len(curves))
         ob.data.attributes["position"].data.foreach_set("vector", [x for cv in curves for p in cv for x in p])
@@ -4650,28 +4652,192 @@ def _strand_depth(tree, rim, points, near=None):
                        if h < -UNDER_SKIN and g and not rim(at[0], RIM_DISTANCE))))
 
 
-def _root_index(collection, dg):
-    """Nearest root of this section. A neighbouring section can start right at our tips."""
-    from mathutils.kdtree import KDTree
-    starts = []
-    for s in collection.all_objects:
-        if s.type == "CURVE":
-            mw = _world(s, dg)                                       # (the shapes are read as they are: hidden or not)
-            for spline in s.data.splines:
-                pts = spline.bezier_points if spline.type == "BEZIER" else spline.points
-                if pts:
-                    starts.append(mw @ Vector(pts[0].co[:3]))
-        elif s.type == "MESH" and "crease_edge" in s.data.attributes:
-            mw = _world(s, dg)
-            cr = s.data.attributes["crease_edge"].data
-            starts += [mw @ s.data.vertices[v].co for e in s.data.edges if cr[e.index].value > 0.5 for v in e.vertices]
-    if not starts:
-        return None
-    kd = KDTree(len(starts))
-    for i, p in enumerate(starts):
-        kd.insert(p, i)
-    kd.balance()
-    return kd
+DIRECTION_REACH = 0.02     # report(): a strand is judged against the lock it lies along only when its points lie, on
+                           # average, within the lock's radius and this of the lock's path (children, clumps, strays and
+                           # Volume wander off it that far); further off, no lock of its section is its lock
+DIRECTION_BEFORE = 0.004   # an end of a strand that lies further back than this (and half the lock's radius) past the
+                           # lock's root is not on the lock (baby hair below a root row): the strand is not judged.
+                           # Twice that along the lock is its root zone, where neighbouring rows' roots, baby hair and
+                           # the children's wander meet: a strand that never gets past it is not judged either
+DIRECTION_STEP = 0.002     # the locks' paths are sampled this finely
+BABY_TAG = "hs_baby_hair"  # on a baby_hair() object (1.2.175): it grows from the hairline, from no lock
+
+
+class _LockPaths:
+    """The locks of a section as paths from their roots, for report()'s `backwards` (1.2.175). Each lock is sampled
+    every DIRECTION_STEP with how far along it each sample lies from the root (s), the way it runs there (t) and its
+    radius (r). A curve: every spline from its first point. A mesh with a creased root edge: every vertex reached from
+    the root, by the shortest way along its edges; a converted Hair Shapes mesh (its loops along the lock, hs_row)
+    only along edges that step to a later loop, so the shared tips of a fan are no shortcut.
+    Up to 1.2.174 a strand ran backwards when its tip was nearer any root of the section than its root was. Hair whose
+    tips end at another lock's roots (locks gathered into a tie where a braid starts on the cap; short hair beside a
+    close root row) counted, and so did baby hair, which grows from no lock, against the fallback shapes. Now a strand is
+    measured along the one lock it lies along. See judge()."""
+
+    def __init__(self, collection, dg):
+        from mathutils.kdtree import KDTree
+        self._KDTree = KDTree
+        self.locks = []                                              # (KDTree, s, t, r) per lock
+        everything = []                                              # (point, lock)
+        for ob in collection.all_objects:
+            if ob.type == "CURVE":
+                mw = _world(ob, dg)                                  # (the shapes are read as they are: hidden or not)
+                scale = sum(abs(x) for x in mw.to_scale()) / 3
+                for spline in ob.data.splines:
+                    cps = spline.bezier_points if spline.type == "BEZIER" else spline.points
+                    self._add(everything, self._curve([mw @ Vector(p.co[:3]) for p in cps],
+                                                      [p.radius * scale for p in cps]))
+            elif ob.type == "MESH" and "crease_edge" in ob.data.attributes:
+                self._add(everything, self._mesh(ob, _world(ob, dg)))
+        self.kd = KDTree(max(1, len(everything)))
+        self.owner = [lock for _p, lock in everything]
+        for i, (p, _lock) in enumerate(everything):
+            self.kd.insert(p, i)
+        self.kd.balance()
+
+    def _add(self, everything, samples):
+        if not samples:
+            return
+        pts, s, t, r = samples
+        kd = self._KDTree(len(pts))
+        for i, p in enumerate(pts):
+            kd.insert(p, i)
+            everything.append((p, len(self.locks)))
+        kd.balance()
+        self.locks.append((kd, s, t, r))
+
+    @staticmethod
+    def _curve(co, rad):
+        pts, s, t, r, run = [], [], [], [], 0.0
+        for i in range(len(co) - 1):
+            seg = co[i + 1] - co[i]
+            n = seg.length
+            if n < 1e-9:
+                continue
+            way, k = seg / n, max(1, math.ceil(n / DIRECTION_STEP))
+            for j in range(k):
+                f = j / k
+                pts.append(co[i] + seg * f)
+                s.append(run + n * f)
+                t.append(way)
+                r.append(rad[i] * (1 - f) + rad[i + 1] * f)
+            run += n
+        if not pts:
+            return None
+        pts.append(co[-1].copy())
+        s.append(run)
+        t.append(t[-1])
+        r.append(rad[-1])
+        return pts, s, t, r
+
+    @staticmethod
+    def _mesh(ob, mw):
+        import heapq
+        me = ob.data
+        V = [mw @ v.co for v in me.vertices]
+        crease = me.attributes["crease_edge"].data
+        roots = {v for e in me.edges if crease[e.index].value > 0.5 for v in e.vertices}
+        if not roots:
+            return None
+        row = me.attributes.get("hs_row")
+        row = [d.value for d in row.data] if row is not None and row.domain == "POINT" and len(row.data) == len(V) else None
+        edges = [tuple(e.vertices) for e in me.edges]
+        near = [[] for _v in V]
+        for a, b in edges:
+            n = (V[a] - V[b]).length
+            near[a].append((b, n))
+            near[b].append((a, n))
+        s = [math.inf] * len(V)
+        todo = [(0.0, v) for v in roots]
+        for v in roots:
+            s[v] = 0.0
+        while todo:
+            d, i = heapq.heappop(todo)
+            if d > s[i]:
+                continue
+            for j, n in near[i]:
+                if row is not None and not row[j] > row[i]:
+                    continue
+                if d + n < s[j]:
+                    s[j] = d + n
+                    heapq.heappush(todo, (d + n, j))
+        way = []
+        for i, p in enumerate(V):                                    # the way s grows at each vertex: its neighbours' pull
+            g = Vector()
+            if s[i] < math.inf:
+                for j, n in near[i]:
+                    if s[j] < math.inf and n > 1e-9:
+                        g += (V[j] - p) * ((s[j] - s[i]) / (n * n))
+            way.append(g.normalized() if g.length > 1e-9 else None)
+        pts, ss, tt = [], [], []
+        for i, p in enumerate(V):
+            if way[i] is not None:
+                pts.append(p)
+                ss.append(s[i])
+                tt.append(way[i])
+        for a, b in edges:                                           # and along every edge, for coarse loops
+            if way[a] is None or way[b] is None:
+                continue
+            k = math.ceil((V[a] - V[b]).length / DIRECTION_STEP)
+            for j in range(1, k):
+                f = j / k
+                w = way[a].lerp(way[b], f)
+                if w.length < 1e-9:
+                    continue
+                pts.append(V[a].lerp(V[b], f))
+                ss.append(s[a] * (1 - f) + s[b] * f)
+                tt.append(w.normalized())
+        return (pts, ss, tt, [0.0] * len(pts)) if pts else None
+
+    def judge(self, pts):
+        """True: the strand runs backwards along its lock; False: it runs the way its lock runs; None: no lock of the
+        section lies along it, so it is not judged.
+        Its lock is the one its points lie nearest, on average, past the lock's radius: points at the root, the tip and
+        every eighth of the way, mirrored, so a strand and the same strand reversed find the same lock. It is judged
+        when that is within DIRECTION_REACH, when neither end lies further back past the lock's root than
+        DIRECTION_BEFORE and half the lock's radius, when its further end gets past twice that (the root zone: baby
+        hair under a lock swept up from the hairline lies there), and when its ends lie apart along the lock by at least
+        half of how far apart they lie (1 mm at least): a strand across a lock says nothing of its way. Each end's place along
+        the lock is that of its nearest sample, carried on along the lock's way there. Every condition reads the root
+        and the tip alike, so a strand that is judged is judged reversed too, and then the other way."""
+        n = len(pts)
+        if n < 2 or not self.locks:
+            return None
+        some = {round((n - 1) * k / 8) for k in range(9)}
+        some = sorted(some | {n - 1 - i for i in some})
+        candidates = {self.owner[j] for i in some for _co, j, _d in self.kd.find_n(pts[i], 4)}
+        best = None
+        for lock in candidates:
+            kd, _s, _t, r = self.locks[lock]
+            near = [kd.find(pts[i]) for i in some]
+            off = sum(d - r[j] for _co, j, d in near) / len(near)
+            if best is None or off < best[0]:
+                best = (off, lock, near)
+        off, lock, near = best
+        if off > DIRECTION_REACH:
+            return None
+        _kd, s, t, r = self.locks[lock]
+        ends = [(s[j] + (p - co).dot(t[j]), DIRECTION_BEFORE + 0.5 * r[j])
+                for p, (co, j, _d) in ((pts[0], near[0]), (pts[-1], near[-1]))]
+        if any(along < -zone for along, zone in ends):
+            return None
+        if max(ends)[0] < 2 * min(ends)[1]:                          # (the zone at the end nearer the root)
+            return None
+        run = ends[1][0] - ends[0][0]
+        if abs(run) < max(0.001, 0.5 * (pts[-1] - pts[0]).length):
+            return None
+        return run < 0
+
+
+def _grows_from_hairline(ob):
+    """baby_hair(), or a bake of it: hair that grows from the hairline, from no lock (BABY_TAG)"""
+    seen = set()
+    while ob is not None and ob not in seen:
+        seen.add(ob)
+        if ob.get(BABY_TAG):
+            return True
+        ob = bpy.data.objects.get(ob.get("hs_source", ""))
+    return False
 
 
 def _source_section(ob, fallback):
@@ -4688,8 +4854,12 @@ def _source_section(ob, fallback):
 
 def report(hair_objects, surface=None, shapes=SHAPES, cap=None, avoid=None, *, render_density=False):
     """Counts and checks on the evaluated hair: strands, length range, how far roots are from the
-    surface, and `backwards`: strands whose tip is nearer a lock's start than their root is (should
-    be about 0). With the head as `surface`, `inside`: strands that go into it, or into anything in
+    surface, and `backwards`: strands that run from the tip of the lock they lie along towards its root (should be
+    about 0), of the `direction_checked` strands that lie along a lock of their section (_LockPaths.judge, 1.2.175).
+    `direction_unjudged`, when there are any: strands no lock of the section lies along (they lie across it or away
+    from every lock), not counted either way. When no strand of an object can be judged, `backwards` is None and
+    `direction` says why ("untested: ..."), and a line is printed: baby hair grows from no lock, and hair whose section
+    has no lock or no lock along its strands has nothing to be measured against. With the head as `surface`, `inside`: strands that go into it, or into anything in
     `avoid` (horns...), by more than 0.5 mm (must be 0: no hair through the model). A strand goes in when it
     gets under the skin through the skin, or is under it from its root on (_strand_depth); one that passes an
     open edge of the mesh and hangs behind the faces there (below a bust's cut) is not inside (1.2.122). With `cap`,
@@ -4730,13 +4900,23 @@ def _report(hair_objects, surf, shapes, c, others, render_density):
         cap_bvh, _mesh, cap_mw = _mesh_tree(c, dg)
         cap_mi = cap_mw.inverted()
     fallback = bpy.data.collections.get(shapes) if isinstance(shapes, str) else shapes
-    roots = {None: None}
+    paths = {None: None}
 
     def inspect(ob, depsgraph):
         section = _source_section(ob, fallback)
-        if section not in roots:
-            roots[section] = _root_index(section, dg)
-        kd = roots[section]
+        if _grows_from_hairline(ob):
+            lock_paths, untested = None, ("baby hair grows from the hairline, from no lock, so no lock says which way "
+                                          "it should run")
+        else:
+            if section not in paths:
+                paths[section] = _LockPaths(section, dg)
+            lock_paths = paths[section]
+            untested = (None if lock_paths is not None and lock_paths.locks else
+                        "no shapes to measure it against (pass shapes=, the collection it was grown from)"
+                        if section is None else f"its section {section.name!r} has no lock (a curve, or a mesh with a "
+                        "creased root edge)")
+            if untested:
+                lock_paths = None
         if not _evaluated(ob, depsgraph):
             why = ("Blender does not evaluate this object in this view layer (it is in a collection that is "
                    "excluded from it, or in no collection of this scene): its strands were not read")
@@ -4750,6 +4930,7 @@ def _report(hair_objects, surf, shapes, c, others, render_density):
             pos = ev.attributes["position"].data
             offs = [c.first_point_index for c in ev.curves] + [len(pos)]
             lengths, gaps, backwards, checked, inside, deepest, off_cap = [], [], 0, 0, 0, 0.0, 0
+            judged = unjudged = 0
             step = 1 if render_density else max(1, n // 4000)
             for c in range(0, n, step):
                 a, b = offs[c], offs[c + 1]
@@ -4771,8 +4952,13 @@ def _report(hair_objects, surf, shapes, c, others, render_density):
                         deepest = max(deepest, deep)
                 if cap_bvh is not None and cap_bvh.find_nearest(cap_mi @ pts[0])[3] > 0.001:
                     off_cap += 1
-                if kd:
-                    backwards += kd.find(pts[-1])[2] < kd.find(pts[0])[2]
+                if lock_paths is not None:
+                    verdict = lock_paths.judge(pts)
+                    if verdict is None:
+                        unjudged += 1
+                    else:
+                        judged += 1
+                        backwards += verdict
             if solids:
                 info.update(inside=inside, inside_deepest_mm=round(deepest * 1000, 1))
             if cap_bvh is not None:
@@ -4783,8 +4969,16 @@ def _report(hair_objects, surf, shapes, c, others, render_density):
             if gaps:
                 gaps.sort()
                 info.update(root_gap_median_m=round(gaps[len(gaps) // 2], 4), root_gap_p95_m=round(gaps[int(len(gaps) * 0.95)], 4))
-            if kd:
-                info["backwards"] = backwards
+            if lock_paths is not None and not judged:
+                untested = (f"no lock of {section.name!r} lies along its strands (they lie across the locks, or away "
+                            f"from them by more than {DIRECTION_REACH * 1000:.0f} mm past a lock's radius)")
+            if untested:
+                info.update(backwards=None, direction_checked=0, direction=f"untested: {untested}")
+                print(f"REPORT {ob.name}: direction untested: {untested}")
+            else:
+                info.update(backwards=backwards, direction_checked=judged)
+                if unjudged:
+                    info["direction_unjudged"] = unjudged
         return info
 
     out = {}
