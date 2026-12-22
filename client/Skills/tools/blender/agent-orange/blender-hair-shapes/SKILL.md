@@ -1309,12 +1309,14 @@ ornaments):
           radius round it.
         - `kinks`: as before, every join that turns more than 60 degrees.
         `flow_group` gives the same as curve indices: `tie_opening`, `tie_hooks`, `tie_hooks_kept`,
-        `tie_band`, `tie_short` and `tie_kinks`. It also gives these counts: `tie_points_dropped`
+        `tie_band`, `tie_short`, `tie_kinks` and, since 1.2.178, `tie_eased`. It also gives these counts: `tie_points_dropped`
         (traced points the routing left out, 0 with `keep_points`), `tie_dropped` (short pieces left
         out after the cut) and `doubled`.
       - **What it does not do.** A kept hook, or a point that lies beside or on the band, is kept as
         traced and is not smoothed. Its join can be sharp. `tie_kinks` lists it when it turns more
-        than 60 degrees, and `tie_band` lists a trace on the band. Look at those curves before growing
+        than 60 degrees, and `tie_band` lists a trace on the band. Since 1.2.178 the add-on can
+        round the approach to the trace while preserving every traced point. See "Rounding sharp
+        bends after a tie" below. Look at the curves still listed before growing
         them. Keep the default where they would grow as spikes. By hand: Curves to Hair Shapes > Hangs
         From Tie > Keep Every Traced Point (1.2.174, next note).
       - **Tested on made-up lines** (`tests/tie.py`, `test_keep_points`).
@@ -1368,6 +1370,30 @@ ornaments):
         tests pass.
       - Not tried by hand: the redo panel in a Blender window, real traced tails, the scene,
         growing the hair, any picture.
+    - **Rounding sharp bends after a tie** (1.2.178). Turn on Keep Every Traced Point
+      (`keep_points=True`) to preserve the whole trace. A line that starts partway down a lock
+      follows a neighbour from the tie to the start of its own trace. A hook on that neighbour
+      can introduce a sharp bend on every line that follows it.
+      - The add-on tries to round each flagged bend, starting with the shortest stretch. It checks
+        the result against the same angle and spacing limits, the tie's band and the head. It keeps
+        the requested clearance from the head, or the existing distance if the curve was closer.
+      - All traced samples, their order, the number of points, the root and the passage through
+        the opening stay fixed. So do the next two opening radii along the line. On the remaining
+        generated segment each point can move by at most half the opening radius. Unflagged lines
+        and existing hair stay as they were. Run Curves to Hair Shapes, `flow_group` or
+        `through_tie` on the original lines to apply the change.
+      - In `flow_group`, read `tie_eased` for the curves that improved and `tie_kinks` for those
+        that still need a look. In `through_tie` these are `report["eased"]` and `report["kinks"]`.
+        The operator also reports how many bends it rounded.
+      - A hook within the trace stays. A bend can also remain if the tie or head leaves too
+        little room. Inspect the remaining curves before growing. The clearance test here samples
+        the points. Use Check Through Head on the finished curves and walls as well.
+      - Keep the original precision when saving traces for another run. Rounding a coordinate near
+        a choice between two guides can change which one the line follows and how many points connect
+        it to the tie. When comparing runs, verify the traced end of each line independently.
+      - In `tests/tie.py`, `test_round_way` starts with a 75-degree hook and six lines following
+        it. Only the hook remains flagged. The test also checks an unaffected second lock, a nearby
+        obstacle, the default behaviour with the option off, and the reports from both interfaces.
     - A closed lock left with two lines gets one wall, a ribbon (1.2.94). Before, it got no wall and
       converted to nothing.
     - **Wide point spacing at a tie** (1.2.96). On long strokes the usual distance between points

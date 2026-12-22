@@ -1531,6 +1531,174 @@ def test_keep_points(head, tie):
     bpy.data.objects.remove(ref)
 
 
+def test_round_way(head, tie):
+    """A sharp way from the tie is rounded with keep_points (1.2.178). A line that follows another down the lock
+    copied that one's hook onto its own way, where the bend was never traced. Only made points move: every traced
+    line stays whole and in its place, and a line with a sound way keeps it number for number."""
+    oc = shapes._mods()[1]('blender.ops_curves')
+    c, a, r, _foot = oc.tie_frame(tie, head)
+    top = TIE_CENTRE + Vector((.04, 0., 0.))
+    down = Vector((0., 0., -1.))
+    rounding = oc._round_tie_way
+
+    def fall(i, n, start, end, lock=.012):
+        t = math.tau * i / n
+        first = top + Vector((math.cos(t), math.sin(t), 0.)) * lock + down * start
+        return [first + down * (.01 * k) for k in range(int(round((end - start) / .01)) + 1)]
+
+    def hooked(line, degrees, size):
+        t = math.radians(degrees)
+        return [line[0] + Vector((0., math.sin(t), math.cos(t))) * size] + line
+
+    def opening(curve):
+        return next(k for k, p in enumerate(curve) if abs((p - c).dot(a)) < 1e-6)
+
+    def both(lines, **kw):
+        """the curves and the report without the rounding (1.2.177) and with it"""
+        got = []
+        for how in (lambda *_a: None, rounding):
+            oc._round_tie_way = how
+            try:
+                report = {}
+                got += [oc.through_tie(lines, tie, head, head=head, report=report, **kw), report]
+            finally:
+                oc._round_tie_way = rounding
+        return got
+
+    def check(lines, old, new, report):
+        """what holds for every line, rounded or not"""
+        assert len(new) == len(lines)
+        for i, (o, n, l) in enumerate(zip(old, new, lines)):
+            assert n[-len(l):] == l and len(n) == len(o), i             # the whole trace, in its place in the list
+            if i not in report["eased"]:
+                assert n == o, i                                        # (a sound way, and one that could not be rounded)
+                continue
+            at, k = 0., opening(o)
+            assert n[:k + 1] == o[:k + 1], i                            # the root and the place in the opening
+            for m in range(k + 1, len(o)):
+                at += (o[m] - o[m - 1]).length
+                assert at > 2 * r or n[m] == o[m], (i, m)               # the turn out of the hole
+                assert (n[m] - o[m]).length <= .5 * r + 1e-5, (i, m)
+            assert min((q - p).length for p, q in zip(n, n[1:])) > oc.DUP and n != o
+            end = len(n) - len(l)
+            assert oc._sharpest(n, k, end, 5 * r) <= 60 and oc._sharpest(n, end - 1, end, 0., None, True) <= 60
+            assert max(turns(n[k + 6:end + 1])) < 60
+
+    # 1. The earliest line begins with a hook of 75 degrees, and six clean lines begin below it and follow it. All
+    # were reported. The six are rounded. The first one's bend is in its trace: it stays, and stays reported.
+    lines = [hooked(fall(0, 7, .10, .30), 75, .0094)]
+    lines += [fall(i, 7, s, .30) for i, s in zip(range(1, 7), (.12, .12, .13, .13, .18, .18))]
+    given = [[p.copy() for p in l] for l in lines]
+    old, before, new, after = both(lines, keep_points=True)
+    assert before["kinks"] == list(range(7)) and before["eased"] == [], before
+    assert after["kinks"] == [0] and after["eased"] == [1, 2, 3, 4, 5, 6], after
+    assert lines == given and after["dropped"] == [] and after["hooks_kept"] == before["hooks_kept"] == [0]
+    assert {k: v for k, v in before.items() if k not in ("kinks", "eased")} == {
+        k: v for k, v in after.items() if k not in ("kinks", "eased")}
+    check(lines, old, new, after)
+    for o, n, l in list(zip(old, new, lines))[1:]:                      # (by the measure made here)
+        k, end = opening(o), len(o) - len(l)
+        far = sum((q - p).length for p, q in zip(o[:k + 1], o[1:k + 2])) + 5 * r
+        till = sum((q - p).length for p, q in zip(o[:end], o[1:end + 1]))
+        assert s_bend(n, far, till) < s_bend(o, far, till) - 10
+    # 2. A sound lock beside it, in the same call: its lines are the ones made without the rounding.
+    sound = [fall(i, 6, .03, .30, .03) for i in range(6)]
+    old, before, new, after = both(sound + lines, rows=[list(range(6)), list(range(6, 13))], closed=True,
+                                   keep_points=True)
+    assert after["eased"] and min(after["eased"]) >= 6 and set(after["eased"]) <= set(before["kinks"]), after
+    assert sorted(after["eased"] + after["kinks"]) == before["kinks"]
+    check(sound + lines, old, new, after)
+    # 3. Without keep_points nothing is rounded: the curves are the ones made before.
+    old, before, new, after = both(sound + lines)
+    assert old == new and before == after and after["eased"] == []
+
+    # 4. The rounding by itself, on a way that runs 20 cm down and turns 80 degrees 4 cm before its line begins.
+    t = math.radians(80)
+    turn = Vector((0., math.sin(t), -math.cos(t)))
+    corner = down * .16
+    way = [down * (.004 * k) for k in range(41)] + [corner + turn * (.004 * k) for k in range(1, 11)]
+    way = [p + Vector((.5, 0., 1.)) for p in way]
+    line = way + [way[-1] + turn * (.01 * k) for k in range(1, 12)]
+    end, corner = len(way) - 1, way[40]
+    free = lambda x, came=None: (x, None)
+
+    def go(lift=free, keep_out=None, line=line):
+        return rounding(line, 0, end, r, .0005, 60., lift, keep_out)
+    assert oc._tie_kink(line, 0, end, r, .0005, 60.)
+    got = go()
+    assert got[end:] == line[end:] and not oc._tie_kink(got, 0, end, r, .0005, 60.) and got[40] != corner
+    # The band in the way of it: refused, and the way stays reported.
+    assert go(keep_out=lambda X: False) is None
+    # A small ball on the inside of the turn. Rounded freely, the way comes within the clearance of it. With the
+    # ball there it is set back off it, and where that leaves no room for a round turn it stays as it was.
+    inward = (turn - down).normalized()
+
+    def ball(at, size):
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=size, location=at, segments=64, ring_count=32)
+        ob = bpy.context.active_object
+        bpy.context.view_layer.update()
+        return ob
+    size, clear = .002, .005
+    for gap, room in ((.0055, True), (.0051, False)):                   # (how far off the legs of the turn)
+        centre = corner + inward * ((size + gap) / math.cos(t / 2))
+        ob = ball(centre, size)
+        off = lambda l: min((p - centre).length for p in l[:end]) - size
+        assert off(got) < clear - .0005 and off(line) > clear
+        kept_off = go(oc._in_the_way(ob, clear))
+        assert (kept_off is not None) == room, gap
+        if room:                                                        # (3e-5: the ball's facets)
+            assert off(kept_off) > clear - 3e-5 and kept_off[end:] == line[end:]
+        bpy.data.objects.remove(ob)
+    # Skin 1 mm off the outside of the turn: the way lies nearer than the clearance already (as one does that comes
+    # down to a line at the skin). It is rounded all the same, and no point of it comes nearer than it lay.
+    ob = ball(corner - inward * .021, .02)
+    lift = oc._in_the_way(ob, .005)
+    kept_off = go(lift)
+    assert kept_off is not None and kept_off[end:] == line[end:]
+    assert all((lift(p)[0] - p).length <= (lift(q)[0] - q).length + 3e-5 for p, q in zip(kept_off, line[:end]))
+    bpy.data.objects.remove(ob)
+    # Nothing to move: a way of one step, a line of one point, a way no longer than the turn out of the hole.
+    assert rounding(line, end - 1, end, r, .0005, 60., free, None) is None
+    assert rounding(way, 0, end, r, .0005, 60., free, None) is None
+    assert rounding(line, end - 3, end, r, .0005, 60., free, None) is None
+
+    # 5. flow_group names the curves, in the order it makes them, and every traced point is in them.
+    ref = strips("Round", lines)
+    shapes.project(head, "Round test", attach_head=False)
+    info = shapes.flow_group(ref, "Round", guides=lines, walls="CLOSED", segs=2, tie=tie, hair_only=False,
+                             texture=False, keep_points=True)
+    print("round_way flow_group:", info["tie_eased"], info["tie_kinks"], len(info["curves"]))
+    assert info["tie_eased"] and not set(info["tie_eased"]) & set(info["tie_kinks"])
+    assert info["tie_points_dropped"] == 0
+    plain = shapes.flow_group(ref, "Round plain", guides=lines, walls="CLOSED", segs=2, tie=tie, hair_only=False,
+                              texture=False)
+    assert plain["tie_eased"] == []
+    for made in (info, plain):
+        shapes.delete(made["group"])
+    # 6. By hand: Curves to Hair Shapes says how many it rounded, and only with Keep Every Traced Point.
+    said, commit = [], oc.select.commit
+
+    def heard(*args, **kw):
+        said.append(kw.get("msg") or "")
+        return commit(*args, **kw)
+    oc.select.commit = heard
+    try:
+        for keep in (True, False):
+            ob = shapes._mods()[1]('blender.flow').curve_object(lines, "Round")
+            bpy.ops.object.select_all(action='DESELECT')
+            root, _project = shapes._current()
+            ob.select_set(True)
+            root.select_set(True)
+            bpy.context.view_layer.objects.active = root
+            assert bpy.ops.hairmesh.curves_to_shapes(root_end='TIE', tie=tie.name, join=0., stubs=0., walls='CLOSED',
+                                                     keep_points=keep, hide_source=False) == {'FINISHED'}
+            bpy.data.objects.remove(ob)
+            assert ("6 with the way from the tie rounded" in said[-1]) == keep, said[-1]
+    finally:
+        oc.select.commit = commit
+    bpy.data.objects.remove(ref)
+
+
 class Recorder:
     """a stand-in for the redo panel's layout (Blender draws nothing in background): what it offers, in order, and
     whether each row is active"""
@@ -1716,5 +1884,6 @@ if __name__ == "__main__":
     test_relayed_tail(head_object, tie_object)
     test_near_plume(head_object, tie_object)
     test_keep_points(head_object, tie_object)
+    test_round_way(head_object, tie_object)
     test_keep_points_operator(head_object, tie_object)
     print("Tie checks passed")

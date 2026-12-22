@@ -757,7 +757,10 @@ def through_tie(lines, tie, cap=None, fill=0.7, clearance=0.005, report=None, ga
     report["band"] lists the lines with a traced point in the band of a mesh tie. A join into a kept hook or into a
     point beside the band can be sharp: report["kinks"] lists it when it turns more than 60 degrees. Use it for a
     trace made with keep_all=True that is to stay whole (dedupe it first: a doubled point is no step), and read
-    those lists before growing.
+    those lists before growing. With keep_points a way that has such a kink is rounded (1.2.178): only its made
+    points move, those further than two radii of the opening along it, by half a radius at most, and never nearer
+    the head. report["eased"] lists the lines whose way then passes the same checks; report["kinks"] those that
+    still do not, their ways as they were. Every other line is as before.
     `tie`: the elastic, its hole along its local Z (hair_shapes.tie() makes one; an Empty's display size is its
     opening). Give the lines in order across for walls, as for curve(). Returns the new lines."""
     if not 0. < fill <= 1.:
@@ -942,7 +945,8 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
     curves whose first points are a hook the default would have left out, tie_opening the curves with traced
     points inside the opening (kept, or without keep_points left out), tie_points_dropped how many traced points
     the routing left out (0 with keep_points), tie_band the curves with a traced point
-    in the band of a mesh tie, and tie_kinks, as always, the joins that turn more than 60 degrees. stubs and
+    in the band of a mesh tie, and tie_kinks, as always, the joins that turn more than 60 degrees. tie_eased
+    (1.2.178) lists the curves whose way from the tie had such a kink and was rounded, the trace untouched. stubs and
     ends_short measure the curves as they will be made, kept points included. Lines a stubs share leaves out
     still go: that is asked for (keep_points with stubs=0 leaves out no line). Read those lists before growing.
     placement=dict(cap=cap, depth=..., lead_in=r) (1.2.171): Lead In (place_flow()), each line rooted under its first
@@ -1095,6 +1099,7 @@ def flow_group(mesh, name, faces=None, *, walls="OPEN", segs=3, bulge=0.15, root
                 for k in range(len(run) if walls == "CLOSED" and len(run) >= 3 else len(run) - 1)]
         info["tie_root_gap"] = round(min(near), 5) if near else None
         info["tie_kinks"] = [n for n, i in enumerate(made) if i in ways["kinks"]]
+        info["tie_eased"] = [n for n, i in enumerate(made) if i in ways["eased"]]
         info["tie_straight"] = [n for n, i in enumerate(made) if i in ways["straight"]]
         info["tie_hooks"] = [n for n, i in enumerate(made) if i in ways["hooks"]]
         info["tie_hooks_kept"] = [n for n, i in enumerate(made) if i in ways["hooks_kept"]]

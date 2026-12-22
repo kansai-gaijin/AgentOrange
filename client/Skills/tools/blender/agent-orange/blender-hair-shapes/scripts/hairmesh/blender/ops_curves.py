@@ -1917,7 +1917,9 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
     empty. 'band' lists the lines with a traced point in the band of a mesh tie (with a quarter of the cord's
     radius round it), as given: a trace that starts on the band. 'kinks' reads every join as before; a join
     into a kept hook or into a point beside the band can turn sharply there, and is listed when it turns more
-    than TIE_KINK degrees. Look at the lines these lists name before growing them."""
+    than TIE_KINK degrees. From 1.2.178 a sharp approach gets another try with keep_points. Only generated
+    points past the turn out of the opening may move. 'eased' lists the approaches that passed the same checks
+    after rounding; without keep_points it is empty. Look at the lines still in 'kinks' before growing them."""
     c, a, r, foot = tie_frame(tie, surface)
     band = _tie_band(tie, c, a, r)
     kept, whole, opened = [], [], []
@@ -2136,16 +2138,102 @@ def through_tie(lines, tie, surface, fill=TIE_FILL, head=None, clearance=TIE_CLE
             out[i] = new[:-1] + l
         else:
             out[i] = new + way + l[1:]
+    # Only after every line has followed its guide. Rounding one approach must not move a sound neighbour.
+    eased = []
     for i, l in enumerate(out):
         end = len(l) - len(kept[i])
-        if (_doubled(l, opening[i], end, TIE_TWIN * least[i]) or _sharpest(l, opening[i], end, TIE_EASED * r) > TIE_KINK
-                or _sharpest(l, max(opening[i], end - 1), end, 0.0, None, True) > TIE_KINK
-                or _swing(l, opening[i], end, TIE_EASED * r, reach) > max(TIE_KINK, like[i] + TIE_SAME)):
-            kinks.append(i)
+        twin = TIE_TWIN * least[i]
+        limit = max(TIE_KINK, like[i] + TIE_SAME)
+        if not _tie_kink(l, opening[i], end, r, twin, limit):
+            continue
+        if keep_points:
+            trial = _round_tie_way(l, opening[i], end, r, twin, limit, lift, keep_out)
+            if trial is not None:
+                out[i] = trial
+                eased.append(i)
+                continue
+        kinks.append(i)
     if report is not None:
-        report.update(kinks=kinks, straight=sorted(straight), hooks=hooks, **measured)
+        report.update(kinks=kinks, eased=eased, straight=sorted(straight), hooks=hooks, **measured)
         report.update(hooks_kept=hooked if keep_points else [], opening=opened, dropped=dropped, band=in_band)
     return out
+
+
+def _tie_kink(line, start, end, r, twin, limit):
+    """The same checks before and after easing. A guide's own swing sets the limit for a follower."""
+    return (_doubled(line, start, end, twin) or _sharpest(line, start, end, TIE_EASED * r) > TIE_KINK
+            or _sharpest(line, max(start, end - 1), end, 0.0, None, True) > TIE_KINK
+            or _swing(line, start, end, TIE_EASED * r, TIE_RUN * r) > limit)
+
+
+def _round_tie_way(line, start, end, r, twin, limit, lift, keep_out):
+    """Round only the generated part of a flagged way (1.2.178). A follower can copy a guide's sharp
+    join or even its hook well before reaching its own trace. On the follower those points are free.
+    Hold the first two radii out of the hole and every traced sample, including the first. Try the
+    smallest neighbourhood first, by distance along the way so a sparse step has the same weight as
+    several fine ones. Keep the same number of points and move none further than half a radius. A point
+    that would come nearer the head than the clearance is set back off it, to the clearance or to where it
+    lay (a way comes down to a line that begins under the skin). None when no width passes every check."""
+    if end <= start + 1 or end + 1 >= len(line):
+        return None
+    trace = line[end + 1] - line[end]
+    if trace.length <= DUP:
+        return None
+    P = np.array([tuple(p) for p in line[start:end + 1]], float)
+    at = np.r_[0., np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    free = np.maximum(0., at - 2 * r)
+    if free[-2] <= DUP:
+        return None
+    left = at[-1] - at
+    sharp_join = _sharpest(line, end - 1, end, 0., None, True) > TIE_KINK
+    first = int(np.searchsorted(free, 0., side='right'))
+    short = {}                                                      # how far each point lay short of the clearance
+    for width in (.25 * r, .5 * r, r, 2 * r):
+        Q = P.copy()
+        for radius in (.25 * width, .5 * width, width):
+            # Symmetric averages. Reflect through the join so the end stays fixed and its tangent can turn.
+            h = np.minimum(free, radius)
+            past = h > left
+            for k in range(3):
+                before = np.interp(at - h, at, Q[:, k])
+                after = np.interp(at[-1] - np.abs(left - h), at, Q[:, k])
+                after[past] = 2 * P[-1, k] - after[past]
+                Q[:, k] = .5 * Q[:, k] + .25 * (before + after)
+        if sharp_join:
+            # Aim partway along the first step. Following a hook all the way can make a new S.
+            u = np.maximum(0., 1. - left / min(width, free[-1]))
+            along = P[-1] - np.outer(left, tuple(trace.normalized()))
+            Q += (along - Q) * (.5 * u * u * (3 - 2 * u))[:, None]
+        move = Q - P
+        size = np.linalg.norm(move, axis=1)
+        Q = P + move * np.minimum(1., .5 * r / np.maximum(size, 1e-12))[:, None]
+        trial = line.copy()
+        changed = [k for k in range(first, len(Q) - 1) if size[k] > 1e-6]
+        if not changed:
+            continue
+        for k in changed:
+            x, was = Vector(Q[k]), line[start + k]
+            up = lift(x, was)[0] - x
+            if up.length > 1e-9:                                    # (nearer the head than it lay: back off by as much)
+                if k not in short:
+                    short[k] = (lift(was)[0] - was).length
+                if up.length > short[k]:
+                    x = x + up * (1 - short[k] / up.length)
+            trial[start + k] = x
+        if (_bends(trial[start + first - 1:end + 1], trace) > TIE_KINK
+                or _tie_kink(trial, start, end, r, max(twin, DUP), limit)):
+            continue
+        X = np.array([tuple(trial[start + k]) for k in changed], float)
+        if np.linalg.norm(X - P[changed], axis=1).max() > .5 * r + 1e-6:
+            continue
+        if keep_out is not None and not keep_out(X):
+            continue
+        # A way may already lie nearer the head than the clearance, where its line begins under the skin.
+        if any((lift(trial[start + k], line[start + k])[0] - trial[start + k]).length > short.get(k, 0.) + 2e-5
+               for k in changed):
+            continue
+        return trial
+    return None
 
 
 def _run(l, k, reach):
@@ -3777,7 +3865,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
             self.report({'WARNING'}, 'Root End Tips At needs a mesh (or a bun\'s gather point) in Tips At')
             return {'CANCELLED'}
         made, nwalls, short, stubs, astray, late, merged, spread, turned = [], 0, 0, 0, 0, 0, 0, 0, 0
-        unsure, kinks, ending, lacking = 0, 0, 0, 0.0
+        unsure, kinks, eased, ending, lacking = 0, 0, 0, 0, 0.0
         keeping = tie is not None and self.keep_points              # (1.2.174: through_tie(keep_points=True))
         fill = TIE_FILL if abs(self.fill - TIE_FILL) < 1e-6 else self.fill     # (the property's float32 0.7: TIE_FILL)
         doubled, tiny, cut_pts, cut_lines, hooked, on_band = 0, 0, 0, 0, 0, 0
@@ -3855,6 +3943,7 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
                     lines = through_tie(lines, tie, surface, fill, head=skull, report=ways, gap=self.spread_roots,
                                         closed=self.walls == 'CLOSED', keep_points=keeping)
                     kinks += len(ways['kinks'])
+                    eased += len(ways['eased'])
                     spread += len(ways['apart'])                    # (with a tie, set apart in the opening, 1.2.159)
                     cut_pts += sum(k for _i, k in ways['dropped'])  # (1.2.168: what the routing left out, none kept)
                     cut_lines += len(ways['dropped'])
@@ -3907,6 +3996,8 @@ class HAIRMESH_OT_curves_to_shapes(bpy.types.Operator):
         if kinks:
             msg += (f' ({kinks} with a doubled point, a sharp turn or an S-bend on the way from the tie: '
                     f'check {"it" if kinks == 1 else "them"})')
+        if eased:
+            msg += f' ({eased} with the way from the tie rounded where it bent sharply)'
         msg += tie_points_message(cut_pts, cut_lines, hooked, on_band, doubled, tiny,
                                   keeping and self.anchors >= 2)
         if merged:
