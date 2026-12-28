@@ -41,6 +41,7 @@ with S.batch():                                     # many curves at once: saved
     g = S.group("Side L")
     cs = [S.curve(g, pts) for pts in strokes]
     S.walls(cs)
+old = S.revise({cs[0]: new_pts})                    # a stroke drawn again in place (section 4); then convert()
 S.through_head(["Side L"])                          # no curve or wall through the head (an ear): section 7
 S.convert(["Side L"])                               # after the batch, never inside it
 S.strands(["Side L"], material=mat, parent=head, cap=cap)
@@ -3239,6 +3240,44 @@ hair = S.strands(material=mat, parent=head, cap=cap,       # {group: hair}, laye
     "Group 1 mesh"). Draw two more curves after Alt+A, select them, Ctrl+G, then Ctrl+Z (the curves are back in no
     group). Press O, click a curve's name, Shift+click another, Ctrl+click a third, Ctrl+click a group. Select a few
     curves and click the Outliner's +. Open a .blend made before 1.2.137 and check its groups are unchanged.
+- **New paths for drawn strokes, in place (1.2.181).** `S.revise({curve: points})` gives curves that are there already
+  new full paths: to move where strokes start on the scalp, or to put a new trace into them. Before, that meant
+  `S.delete()`, the group, its curves and walls made again and the hair grown again, all with new ids and with every
+  setting put on by hand.
+  ```python
+  new = {c: S.reference_path(ref, rays[c], cap=cap) for c in moved}   # each path whole, root first
+  old = S.revise(new, expected=before)       # before: the paths they had when you traced; the guard is optional
+  S.convert(["Side"])                        # the same mesh object is refilled, and the hair on it follows
+  S.revise(old); S.convert(["Side"])         # puts it back
+  ```
+  - **What stays:** the ids, names, group and settings of the curves (Roundness, Smoothing, painted weights by share of
+    the length), their walls with theirs, every other curve and group, the mesh object with its materials and modifiers, and
+    the hair with its settings. No Grow Hair is needed. As with any conversion, UV maps and vertex groups on the
+    converted mesh are lost.
+  - **What changes:** every point given becomes an anchor. None is left out, moved or put on the scalp, so check the
+    roots yourself. The path may have more or fewer points than before. A point that stays where one was keeps that
+    anchor; the others are new anchors with new ids.
+  - Curves are named by id or by name. A name that several curves have is refused; `group="Side"` looks only in that
+    group, and refuses a curve outside it.
+  - `expected={the same curves: points}` refuses the call when one of them was edited since those points were read.
+  - **All or nothing.** Everything is checked first, and one problem refuses the whole call with the reasons for each
+    curve. Refused, because something would be lost or another curve would move:
+    - a curve whose points a crown, a NURBS disc, an X junction, a wall junction, a converted modifier or a lock drawn
+      with widths places;
+    - a curve welded to another, or with another curve's end attached to it;
+    - a new path that leaves out an attached end, a point with a handle set by hand, or one of several points with
+      different Smoothness.
+  - A new start or end takes away the curve's Apply Symmetry mark (which copy mirrors which), as cutting an end does.
+    `revise(old)` does not bring that mark back.
+  - It saves once, or with the rest inside `S.batch()`. Like the other `S` calls it pushes no undo step:
+    `bpy.ops.ed.undo_push(message="...")` after it (and the conversion) makes one.
+  - **Tested without Blender** (`python tests/revise.py`, the model alone): more and fewer points than before, every
+    point exact, kept and new anchor ids, the settings, walls, weights and other curves, each refusal above, and a
+    failed computation that puts both curves back.
+  - **Verified in Blender 5.3.1.** The full `tests/revise.py` suite passed in background mode on a synthetic head.
+    It checked lookup by name and ID, edit guards, `batch()`, restoration of the old paths, undo and redo.
+    After `convert()`, the mesh and hair objects kept their identities and settings. The hair followed the new
+    path and the other group stayed unchanged. This check did not cover a production groom or manual use in a window.
 - **Average keeps the wall (1.2.152).** Select two curves joined by a wall, then **Average** (Create Average Curve in
   the Walls menu, `hairmesh.average_curve`): the new middle curve M becomes part of the wall. The wall A-B is replaced by A-M and
   M-B, in the wall's group and at its place in the list, with its settings (Bulge, Flip, offsets...); its Width

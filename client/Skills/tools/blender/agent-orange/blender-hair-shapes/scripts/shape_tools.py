@@ -22,6 +22,8 @@ row of walls is a lock), Convert turns the locks into quad meshes, and strands()
   collision_proxy(head=None, ...)     Make Collision Proxy: a cut bust continued to the floor, the body for rest()
   group(name, parent=None)            a group: what converts to one mesh (a section of the hair)
   curve(group, points)                a curve from root to tip through world points (on or just off the head)
+  revise({curve: points}, expected)   drawn curves take new full paths in place: ids, group, settings, walls and
+                                      live hair stay; returns the old paths, which put them back
   walls(curves, closed, segs, bulge)  walls between neighbouring curves, in order; closed: a volume lock
   delete(groups)                      groups removed with their curves, walls, meshes and strands, to make them again
   convert(groups=None)                the ticked groups (or these) converted to quad meshes and confirmed
@@ -1319,6 +1321,84 @@ def curve(grp, points, round=None, smoothing=None):
     get("core.curves").rebuild_dirty(P)
     _commit(root, P, full=False)
     return c.id
+
+
+def revise(curves, expected=None, group=None):
+    """Curves that are there already take new paths in place: {curve id or name: world points, root first}. To move
+    where strokes start, or to put a new trace into a curve, without making its group again: the curve keeps its id,
+    name, group, settings (Roundness, Smoothing, painted weights), its walls keep theirs, and after convert() of its
+    groups the same mesh objects are refilled and the hair grown on them follows. Nothing is grown again.
+
+    Each path is the whole curve, not the changed stretch, and every point of it becomes an anchor: none is left
+    out, moved or put on the scalp. It may have more or fewer points than before. A point that stays where one was
+    keeps that anchor; the others are new anchors with new ids.
+
+    expected: the paths you believe the curves have now ({the same curves: world points}), read before you traced.
+    When one was edited since, the call is refused.
+    group: look the names up in this group (id or name) and refuse a curve outside it.
+
+    Everything is checked first and one problem refuses the whole call with no curve changed. A curve is refused when
+    a new path would lose something or move another curve: points placed by a crown, disc, X junction or widths; a
+    weld; an end of another curve attached to it; and an attached end, a handle set by hand or a Smoothness of its
+    own on a point that is not in the new path.
+
+    Returns {curve id: the world points it had}: revise(that) puts the curves back, and it fits as `expected` too.
+    Saved once, so one bpy.ops.ed.undo_push() after it is one undo step; inside batch() it is saved with the rest.
+        old = st.revise({c: new[c] for c in ids}, expected=read)
+        st.convert(["Side"])"""
+    _pkg, get = _mods()
+    coords, V3, R = get("blender.coords"), get("core.vec3").V3, get("core.revise")
+    root, P = _current()
+    inside = None
+    if group is not None:
+        gid = _group_id(P, group)
+        if gid not in P.items or P.items[gid].type != "group":
+            raise KeyError(f"no group {group!r}")
+        inside = {c.id for c in get("core.groups").curvesIn(P, P.items[gid])}
+    mw = root.matrix_world
+    inv = mw.inverted()
+
+    def paths(given):
+        out = {}
+        for key, points in given.items():
+            c = _curve(P, key, inside)
+            if c.id in out:
+                raise ValueError(f"{c.name} ({c.id}) is given twice")
+            out[c.id] = [V3(*coords.from_blender(*(inv @ Vector(p)))) for p in points]
+        return out
+    new = paths(curves)
+    was = paths(expected) if expected is not None else None
+    if was is not None and set(was) != set(new):
+        raise ValueError("expected has to give the same curves as the new paths")
+    old = {cid: [mw @ Vector(coords.to_blender(a.pos)) for a in P.items[cid].anchors] for cid in new}
+    # (Blender's vectors are single precision: a place read, sent and turned back is off by a few parts in ten million)
+    far = max(abs(v) for p in [mw.translation, *(p for ps in old.values() for p in ps)] for v in p)
+    tol = 1e-6 * far / min(abs(v) for v in mw.to_scale())
+    wrong = []
+    for cid, pts in new.items():
+        c = P.items[cid]
+        edited = R.differs(c, was[cid], tol) if was is not None else ""
+        why = [f"edited since: {edited}"] if edited else R.problems(P, c, pts, tol)
+        if why:
+            wrong.append(f"{c.name} ({cid}): " + ", ".join(why))
+    if wrong:
+        raise ValueError("Nothing was changed. " + "; ".join(wrong))
+    if R.reviseCurves(P, [(P.items[cid], pts) for cid, pts in new.items()], tol):
+        _commit(root, P, full=False)
+    return old
+
+
+def _curve(P, key, inside=None):
+    """the curve with this id or name (`inside`: the ids it may have)"""
+    if isinstance(key, str):
+        found = [c for c in P.curves() if c.name == key and (inside is None or c.id in inside)]
+        if len(found) > 1:
+            raise KeyError(f"{len(found)} curves are named {key!r}: use an id, one of {[c.id for c in found]}")
+    else:
+        found = [c for c in (P.items.get(key),) if c is not None and c.type == "curve" and (inside is None or c.id in inside)]
+    if not found:
+        raise KeyError(f"no curve {key!r}" + ("" if inside is None else " in that group"))
+    return found[0]
 
 
 def group_items(items, name=None, with_walls=True):
