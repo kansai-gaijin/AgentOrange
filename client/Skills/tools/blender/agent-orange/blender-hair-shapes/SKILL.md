@@ -3764,7 +3764,8 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
   root, converts too. It is smoothed (`smoothness`) and made denser (`density`) first; 0 and 0 (the
   default) keep it as modelled, one guide per root vertex. The sidebar's Convert uses 2 and 1.
 - **Every detail stays a live modifier** on the hair object, so you can tune it there:
-  Duplicate → Clump → Trim → (Thin Tips) → Frizz → Noise → (Curl) → Profile → (Tip Fade).
+  Duplicate → Clump → Trim → (Thin Tips) → Frizz → Noise → (Curl) → Profile → (Tip Fade). `point_tips()` (1.2.183)
+  adds Lock Tip Map right after Shapes to Hair and Lock Tips before Keep Out Of Head.
 - **Children for big shapes:** `hair(..., layers=True)` (or a dict of `strand_layers()` settings) makes
   the children as copies of copies instead of Duplicate → Clump: 7 copies of every guide, each wandering
   off it on its own noise (`wander1`, 12 mm), then 10 of each of those wandering on their own
@@ -3892,6 +3893,73 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
   - Softer ends make the hair look shorter. With the blunt settings, the solid hem of a 13 cm fringe
     rose about 8 mm. Make those shapes that much longer, so the solid part still ends on the measured
     line and the soft ends hang below it.
+- **One sharp, curved tip per lock** (1.2.183): `hs.point_tips(hair)`, or 5 Style: Hair Settings > **Point Lock Tips**.
+  For horns, plumes, flicked-out ends and side blades that should come to a needle but end like a brush, or whose
+  inner edge has short clumps standing out like the teeth of a comb.
+  - **Strand width is not lock width.** Tip Fade, the Profile's Taper and Root Taper make each strand thinner. Thin
+    Tips and Trim make it shorter. The clumps gather strands to many small points, one every `size` (6 mm), and leave
+    out strands that end far from the others. The layers' wander is as wide at the tip as anywhere, and frizz and
+    noise come after the clumps and spread them again. So a lock whose guides meet in one point still ends about as wide
+    as its wander, however thin its strands. More thinning only makes that brush see-through.
+  - **The comb teeth** are guides that stop early. Where a trace ends on the side of a lock, the wall's columns next
+    to it end there too, a row of them. The traces are right and stay as they are; only the strands go on.
+  - **What it does.** It adds two modifiers and changes nothing else:
+    - **Lock Tip Map**, on the guides. For each lock it finds the tip (where most of its long guides end) and the middle
+      course of all the guides that end there. A guide that stops early on the side bends in over its last part and
+      goes on along that course to the tip (**Carry On**). It keeps its root and its number of points.
+    - **Lock Tips**, after the noise. Over the last **Tip Length** of the lock, every strand comes closer to the
+      middle course at the same place along it, so the lock narrows along its own arc and is not straightened. Wander,
+      clumps, frizz and noise narrow with it.
+  - **Settings** (in Hair Settings, or as arguments; one left out keeps its value):
+
+    | Hair Settings | `point_tips()` | Default | |
+    |---|---|---|---|
+    | Tip Length | `length` | 0.06 m | The part that narrows. A third to a half of the lock reads as a horn, a fifth as a cut lock with a soft point. At most three quarters of the lock is used |
+    | Tip Width | `width` | 0.06 | The share of the lock's width left at the tip. 0.15 to 0.3 for a soft, fuller end |
+    | Shape | `shape` | 0.5 | 0: full, coming to a point late. 1: long and thin |
+    | Amount | `amount` | 1 | How much of it applies. 0: only Carry On is left |
+    | Carry On | `carry` | 1 | How far the short strands go on to the tip. 0: they end where they ended |
+    | Gather | `gather` | 0.03 m | Strands ending farther than this from the lock's middle keep their own ends |
+    | One Tip | `one_tip` | off | All of this hair is one lock. Off: each connected piece of the shapes is one |
+  - **Start** with the defaults, set Tip Length, then Tip Width. If the end is now too solid, use Thin Tips (0.1 to
+    0.2) and Tip Fade: they work on the strands as before.
+  - **Taking it off:** Remove Lock Tips, or `hs.remove_point_tips(hair)`. The hair is then point for point what it was.
+    The two eye icons in Hair Settings switch each one off for a comparison; keep the viewport and render icons alike,
+    or `strand_counts()` has to count on a stand-in.
+  - **Limits:**
+    - It is never added on its own, and Grow Hair has no setting for it. Growing a section again makes new hair
+      without it: add it again.
+    - The mesh, curves and walls do not change, so the shape in the viewport is still wider at its end than the hair.
+    - A blunt end that should stay blunt (a fringe, a bob's hem) is not a lock with a tip: it would be pulled into
+      one point. Use Thin Tips and Tip Fade there. For a sheet with several points, draw a piece per point, or lower
+      Gather below the distance between the points.
+    - Which lock a guide belongs to is read from the piece nearest its halfway point. Where locks drawn as curves
+      run through each other, a guide can go to the neighbour's tip: grow them as separate sections, or use One Tip.
+    - Two locks that touch and were merged into one mesh are one piece, with one tip.
+    - Carry On changes where clumps form near the strands it lengthens, so some neighbours there move a little even
+      before Tip Length. With `carry=0` every point before Tip Length stays exactly.
+    - A coil that passes close to itself: a strand that stops early may join the wrong turn. Lower Gather.
+    - The strands are closer together at the tip, so it looks denser and lighter or darker than before. The Profile
+      tapers each strand along its new course.
+    - It works on live hair (Shapes to Hair first). On plain baked strands it is refused; baking hair that has it keeps the result.
+    - `strand_layers()` called again keeps Strand Layers right after Lock Tip Map: no need to call `point_tips()` again.
+  - **Tested** in background Blender 5.3.1 on made-up hair only (`tests/point_tips.py`): a hook 16 cm long that turns
+    100 degrees, read off the evaluated strands.
+    - With layers, clumps, frizz, noise, Trim and Thin Tips (96 strands): 2 to 6 mm before the tip the lock is 15 % as
+      wide as it was (0.24 mm against 1.64). Its middle stays within 0.2 mm of the hook. Points farther from the tip
+      than Tip Length, roots, strand and point counts are exactly as before.
+    - With `hair()`'s default modifiers and a head: the strands' ends lie 0.39 mm apart, against 6.47. Lock Tips sits
+      right before Keep Out Of Head.
+    - Trim and Thin Tips still cut the strands to different lengths. In the first case the ends are spread 2.49 mm,
+      against 3.53, now mostly along the lock.
+    - Two guides that stop half way reach the tip with no turn over 9 degrees, and stay on their own path near the root
+      (first six points within 0.001 mm). Every other guide keeps every point. Carry On 0.5 goes half way.
+    - Amount 0 with Carry On 0, and the hair after Remove Lock Tips, are the hair without it, point for point.
+    - Two pieces keep two tips, One Tip makes one, a second tip outside Gather is left alone, and locks drawn as curves
+      come to their own tips (within 0.1 mm).
+    - Counting in place, `bake()`, the refusals, an older group in the file, the button and the Hair Settings rows.
+  - **Not done:** not tried on a real groom or by hand in a window, and nothing was rendered. How a tip looks, and
+    what the two modifiers cost on a dense section, is not known.
 
 | Look | Knob (hair()) | Typical |
 |---|---|---|
@@ -3904,6 +3972,7 @@ print(hs.report([main, loose, baby], head, cap=cap))   # inside and off_cap must
 | Slits up a fringe, skin showing through it | the clumps' `shape` ↑ (they gather nearer the tips), `factor` ↓ | shape 0.8, factor 0.6–0.7 |
 | Bright dots through hair that has nothing behind it (the nape rising to a bun) | the clumps' `shape` ↑ | 0.5 instead of 0.3 |
 | Every lock ends on one line, full to the tip: a block of clay | `thin` (amount, bias, clump_amount), `fade`; `trim` (m, random per strand) | blunt 0.1 / 1.8 / 0.02, fade 0.15; natural 0.3 / 1.3 / 0.12, fade 0.2 |
+| A lock ends like a brush, or short clumps stick out along its inner edge | `hs.point_tips(hair)` afterwards (1.2.183) | length a third to a half of the lock, width 0.05 |
 | Too clean, plastic | `frizz`, `noise` (real offsets, whatever the strand's length), then clumps and strays: frizz and noise alone only fuzz an even sheet | 0.3–1 mm, 0.5–2 mm |
 | A big shape reads as a helmet | `layers=True`; `smoothness`, `density` ↑ on low-poly meshes | wander 12/4 mm straight, 24/7 mm crimped; smoothness 2, density 1–2 |
 | Waves or curls | `curl` (m radius) | 2–6 mm |

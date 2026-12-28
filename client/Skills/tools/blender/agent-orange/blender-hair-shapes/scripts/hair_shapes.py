@@ -3306,6 +3306,377 @@ def root_taper_points(ob, share=0.5):
     return out
 
 
+TIP_MAP = "HS Lock Tip Map"
+TIPS = "HS Lock Tips"
+TIP_MAP_VERSION = TIPS_VERSION = 1
+TIP_TO = "hs_tip_to"      # per point: where the middle of its lock is at this point, seen along the lock from its tip
+TIP_LEFT = "hs_tip_left"  # per point: how far it is, along the lock, to the lock's tip (m)
+TIP_PULL = "hs_tip_pull"  # per strand: 1 when it belongs to its lock's tip, 0 when it ends too far off to the side
+
+
+class _GeoNodes:
+    """Short forms for building a node group: math, vectors, a smooth step, a switch, captured fields."""
+
+    def __init__(self, ng):
+        self.new, self.link = ng.nodes.new, ng.links.new
+
+    def feed(self, sock, v):
+        if isinstance(v, (int, float)):
+            sock.default_value = v
+        elif v is not None:
+            self.link(v, sock)
+
+    def node(self, kind, _set=None, **inputs):
+        n = self.new(kind)
+        for k, v in (_set or {}).items():
+            setattr(n, k, v)
+        for k, v in inputs.items():
+            self.feed(_in(n, k.replace("_", " ")), v)
+        return n
+
+    def math(self, op, a, b=None, clamp=False):
+        n = self.new("ShaderNodeMath")
+        n.operation, n.use_clamp = op, clamp
+        self.feed(n.inputs[0], a)
+        self.feed(n.inputs[1], b)
+        return n.outputs[0]
+
+    def imath(self, op, a, b):
+        n = self.new("FunctionNodeIntegerMath")
+        n.operation = op
+        self.feed(n.inputs[0], a)
+        self.feed(n.inputs[1], b)
+        return n.outputs[0]
+
+    def vec(self, op, a, b):
+        n = self.new("ShaderNodeVectorMath")
+        n.operation = op
+        self.feed(n.inputs[0], a)
+        self.feed(_in(n, "Scale") if op == "SCALE" else n.inputs[1], b)
+        return _out(n, "Value" if op == "DISTANCE" else "Vector")
+
+    def smooth(self, v, lo, hi):
+        """0 at lo, 1 at hi, level at both"""
+        n = self.new("ShaderNodeMapRange")
+        n.data_type, n.interpolation_type, n.clamp = "FLOAT", "SMOOTHSTEP", True
+        for name, x in (("Value", v), ("From Min", lo), ("From Max", hi)):
+            self.feed(_in(n, name), x)
+        return _out(n, "Result")
+
+    def pick(self, kind, on, yes, no):
+        n = self.new("GeometryNodeSwitch")
+        n.input_type = kind
+        self.feed(_in(n, "Switch"), on)
+        self.feed(_in(n, "False"), no)
+        self.feed(_in(n, "True"), yes)
+        return n.outputs[0]
+
+    def sums(self, v, group, domain, kind="FLOAT"):
+        n = self.new("GeometryNodeAccumulateField")
+        n.data_type, n.domain = kind, domain
+        self.feed(_in(n, "Value"), v)
+        self.feed(_in(n, "Group ID"), group)
+        return n
+
+    def lowest(self, v, group, domain, out="Min"):
+        n = self.new("GeometryNodeFieldMinAndMax")
+        n.data_type, n.domain = "FLOAT", domain
+        self.feed(_in(n, "Value"), v)
+        self.feed(_in(n, "Group ID"), group)
+        return _out(n, out)
+
+    def keep(self, geo, domain, **fields):
+        """Captures fields (name=(type, field)). Returns the geometry and the kept fields in order."""
+        n = self.new("GeometryNodeCaptureAttribute")
+        n.domain = domain
+        for name, (kind, _v) in fields.items():
+            n.capture_items.new(kind, name)
+        self.link(geo, n.inputs[0])
+        for name, (_kind, v) in fields.items():
+            self.feed(_in(n, name), v)
+        return [n.outputs[0]] + [_out(n, name) for name in fields]
+
+    def curve_point(self, sort, curve=None):
+        """the index of the strand's point number `sort` (a field over its points; -1: its last)"""
+        n = self.new("GeometryNodePointsOfCurve")
+        if curve is not None:
+            self.link(curve, _in(n, "Curve Index"))
+        self.feed(_in(n, "Sort Index"), sort)
+        return _out(n, "Point Index")
+
+    def at(self, v, index, kind="FLOAT"):
+        n = self.new("GeometryNodeFieldAtIndex")
+        n.data_type, n.domain = kind, "POINT"
+        self.link(v, _in(n, "Value"))
+        self.link(index, _in(n, "Index"))
+        return n.outputs[0]
+
+    def along(self, curves, length, curve):
+        """the position `length` m along curve number `curve`"""
+        n = self.new("GeometryNodeSampleCurve")
+        n.mode, n.use_all_curves = "LENGTH", False
+        self.link(curves, _in(n, "Curves"))
+        self.feed(_in(n, "Length"), length)
+        self.link(curve, _in(n, "Curve Index"))
+        return _out(n, "Position")
+
+
+def _group_inputs(ng, rows):
+    ng.is_modifier = True
+    ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    for name, kind, default, lo, hi, subtype, desc in rows:
+        s = ng.interface.new_socket(name, in_out="INPUT", socket_type="NodeSocket" + kind)
+        s.description = desc
+        if default is not None:
+            s.default_value = default
+        if hi is not None:
+            s.min_value, s.max_value = lo, hi
+        if subtype:
+            s.subtype = subtype
+    ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+
+
+def tip_map_group():
+    """Geometry Nodes, on the guides straight out of Shapes to Hair: finds each lock's tip and its middle course, for
+    Lock Tips (tips_group()) to gather the strands to, and carries guides that end early on to the tip.
+    A lock is one connected piece of the shapes (a mesh island, or one curve): each guide belongs to the piece its
+    halfway point is nearest to; with One Tip, all the hair is one lock. The tip is where most of its long guides end.
+    The course is the average, point by point, of every guide that ends there too (within 5% of the longest one's
+    length, fading out by 10%), so it keeps the lock's own arc.
+    A guide that stops short on the side of the lock (its end within Gather of the course, over 5% of the course short
+    of the tip) goes on along the course by the share Carry On of what is missing, its distance to the course easing
+    away towards the tip. It bends off its own path only from 0.6 x the missing length before its old end. It keeps its root
+    and its number of points, now spread over the greater length. Every other guide keeps its points exactly.
+    A guide that ends farther than Gather from the course has another tip of its own: it is left alone, fading in
+    up to 1.5 x Gather. Every guide needs the same number of points, as Shapes to Hair gives them."""
+    ng = current_group(TIP_MAP, version=TIP_MAP_VERSION)
+    if ng is not None:
+        return ng
+    ng = new_group(TIP_MAP, version=TIP_MAP_VERSION)
+    _group_inputs(ng, (
+        ("Shapes", "Collection", None, None, None, None, "The shapes the hair grows from: each connected piece is a lock"),
+        ("One Tip", "Bool", False, None, None, None, "All of this hair is one lock with one tip"),
+        ("Gather", "Float", 0.03, 0.0, 1.0, "DISTANCE", "Strands that end farther than this from the middle of their "
+                                                        "lock keep their own ends"),
+        ("Carry On", "Float", 1.0, 0.0, 1.0, "FACTOR", "How far strands that stop early on the side of the lock go on "
+                                                       "to its tip. 0: they end where they ended"),
+    ))
+    T = _GeoNodes(ng)
+    gin, gout = T.new("NodeGroupInput"), T.new("NodeGroupOutput")
+    # the shapes as pieces: the meshes, and a thin tube round every curve
+    coll = T.node("GeometryNodeCollectionInfo", {"transform_space": "RELATIVE"}, Collection=_out(gin, "Shapes"))
+    _in(coll, "Separate Children").default_value = False
+    real = T.node("GeometryNodeRealizeInstances", Geometry=coll.outputs[0])
+    sep = T.new("GeometryNodeSeparateComponents")
+    T.link(real.outputs[0], sep.inputs[0])
+    ring = T.node("GeometryNodeCurvePrimitiveCircle", {"mode": "RADIUS"}, Radius=1.0)
+    _in(ring, "Resolution").default_value = 6
+    tube = T.node("GeometryNodeCurveToMesh", Curve=_out(sep, "Curve"), Profile_Curve=_out(ring, "Curve"),
+                  Scale=T.new("GeometryNodeInputRadius").outputs[0])
+    pieces = T.new("GeometryNodeJoinGeometry")
+    T.link(tube.outputs[0], pieces.inputs[0])
+    T.link(_out(sep, "Mesh"), pieces.inputs[0])
+    _drop_previews(ng)                                              # a lock shown as a tube counts once, by its curve
+    shapes, piece = T.keep(pieces.outputs[0], "POINT",
+                           Piece=("FLOAT", _out(T.new("GeometryNodeInputMeshIsland"), "Island Index")))
+
+    pos = T.new("GeometryNodeInputPosition").outputs[0]
+    size = T.new("GeometryNodeSplineLength")
+    count = _out(size, "Point Count")
+    last = T.math("SUBTRACT", count, 1.0)
+    near = T.node("GeometryNodeSampleNearestSurface", {"data_type": "FLOAT"}, Mesh=shapes, Value=piece,
+                  Sample_Position=T.at(pos, T.curve_point(T.math("FLOOR", T.math("DIVIDE", count, 2.0))), "FLOAT_VECTOR"))
+    lock = T.pick("INT", _out(gin, "One Tip"), 0, T.math("ROUND", _out(near, "Value")))
+    geo, end, length, lock = T.keep(_out(gin, "Geometry"), "CURVE",
+                                    End=("VECTOR", T.at(pos, T.curve_point(last), "FLOAT_VECTOR")),
+                                    Length=("FLOAT", _out(size, "Length")), Lock=("INT", lock))
+    # each lock's tip: where most of its long guides end. The guide that ends nearest the average of all the ends, the
+    # long ones counting for most, gives it (the first of any tie; never one under 0.6 of the longest)
+    geo, longest = T.keep(geo, "CURVE", Longest=("FLOAT", T.math("MAXIMUM", T.lowest(length, lock, "CURVE", "Max"), 1e-6)))
+    part = T.math("DIVIDE", length, longest)
+    weigh = T.math("POWER", part, 8.0)
+    centre = T.vec("SCALE", _out(T.sums(T.vec("SCALE", end, weigh), lock, "CURVE", "FLOAT_VECTOR"), "Total"),
+                   T.math("DIVIDE", 1.0, _out(T.sums(weigh, lock, "CURVE"), "Total")))
+    far = T.math("ADD", T.vec("DISTANCE", end, centre), T.math("MULTIPLY", T.math("LESS_THAN", part, 0.6), 1000.0))
+    geo, far = T.keep(geo, "CURVE", Far=("FLOAT", far))
+    best = T.math("COMPARE", far, T.lowest(far, lock, "CURVE"))
+    best.node.inputs[2].default_value = 0.0
+    first = T.math("MULTIPLY", best, T.math("LESS_THAN", _out(T.sums(best, lock, "CURVE"), "Trailing"), 0.5))
+    tip = _out(T.sums(T.vec("SCALE", end, first), lock, "CURVE", "FLOAT_VECTOR"), "Total")
+    off = T.math("DIVIDE", T.vec("DISTANCE", end, tip), longest)
+    geo, share = T.keep(geo, "CURVE", Share=("FLOAT", T.math("SUBTRACT", 1.0, T.smooth(off, 0.05, 0.10))))
+    geo, total = T.keep(geo, "CURVE", Total=("FLOAT", _out(T.sums(share, lock, "CURVE"), "Total")))
+    # the course: their average at each point number. Every guide of the lock is laid on it for the measuring
+    of = T.new("GeometryNodeCurveOfPoint")
+    mine, number = _out(of, "Curve Index"), _out(of, "Index in Curve")
+    each = T.imath("ADD", T.imath("MULTIPLY", lock, 4096), number)
+    mid = T.sums(T.vec("SCALE", pos, share), each, "POINT", "FLOAT_VECTOR")
+    mid = T.vec("SCALE", _out(mid, "Total"), T.math("DIVIDE", 1.0, T.math("MAXIMUM", total, 1e-6)))
+    grown, own, course = T.keep(geo, "POINT", Own=("VECTOR", pos), Course=("VECTOR", mid))
+    laid = T.node("GeometryNodeSetPosition", Geometry=grown, Position=course).outputs[0]
+    laid, there = T.keep(laid, "POINT", There=("FLOAT", _out(T.new("GeometryNodeSplineParameter"), "Length")))
+    laid, whole = T.keep(laid, "CURVE", Whole=("FLOAT", _out(T.new("GeometryNodeSplineLength"), "Length")))
+    # where along the course each guide ends: at the course's point nearest its end
+    gap = T.vec("DISTANCE", end, course)
+    side = T.lowest(gap, mine, "POINT")
+    here = T.math("SUBTRACT", 1.0, T.math("GREATER_THAN", gap, side))
+    stop = T.math("DIVIDE", _out(T.sums(T.math("MULTIPLY", there, here), mine, "POINT"), "Total"),
+                  T.math("MAXIMUM", _out(T.sums(here, mine, "POINT"), "Total"), 1.0))
+    laid, side, stop = T.keep(laid, "POINT", Side=("FLOAT", side), Stop=("FLOAT", stop))
+    gather = _out(gin, "Gather")
+    pull = T.math("SUBTRACT", 1.0, T.smooth(side, gather, T.math("ADD", T.math("MULTIPLY", gather, 1.5), 1e-6)))
+    missing = T.math("SUBTRACT", whole, stop)
+    more = T.math("MULTIPLY", T.math("MULTIPLY", missing, _out(gin, "Carry On")), pull)
+    short = T.math("MULTIPLY", T.math("GREATER_THAN", missing, T.math("MULTIPLY", whole, 0.05)),
+                   T.math("GREATER_THAN", more, 1e-6))
+    laid, pull, missing, more, short = T.keep(laid, "POINT", Pull=("FLOAT", pull), Missing=("FLOAT", missing),
+                                              More=("FLOAT", more), Short=("FLOAT", short))
+    # a short guide's points, spread over its length and what it goes on for (all lengths from its root)
+    t = T.math("DIVIDE", number, T.math("MAXIMUM", last, 1.0))
+    run = T.math("MULTIPLY", t, T.math("ADD", length, more))
+    full = T.math("ADD", length, missing)
+    left = T.math("SUBTRACT", full, run)                            # to the tip
+    mid = T.along(laid, T.math("SUBTRACT", whole, T.math("MINIMUM", left, whole)), mine)
+    old = T.along(grown, T.math("MINIMUM", run, length), mine)
+    aside = T.pick("VECTOR", T.math("GREATER_THAN", run, length), T.vec("SUBTRACT", end, T.along(laid, stop, mine)),
+                   T.vec("SUBTRACT", old, mid))
+    bend = T.math("MINIMUM", T.math("MULTIPLY", missing, 1.6), T.math("MULTIPLY", full, 0.75))
+    moved = T.vec("ADD", mid, T.vec("SCALE", aside, T.smooth(left, 0.0, T.math("MAXIMUM", bend, 1e-6))))
+    moved = T.pick("VECTOR", T.math("LESS_THAN", left, bend), moved, old)
+    to = T.pick("VECTOR", short, mid, course)
+    left = T.pick("FLOAT", short, left, T.math("SUBTRACT", whole, there))
+    around = T.math("MAXIMUM", T.math("MULTIPLY", T.math("MINIMUM", length, more), 0.7), 1e-6)
+    soft = T.math("SUBTRACT", 1.0, T.math("DIVIDE", T.math("ABSOLUTE", T.math("SUBTRACT", run, length)), around),
+                  clamp=True)
+    laid, to, left, soft = T.keep(laid, "POINT", To=("VECTOR", to), Left=("FLOAT", left),
+                                  Soft=("FLOAT", T.math("MULTIPLY", soft, short)))
+    geo = T.node("GeometryNodeSetPosition", Geometry=laid, Position=T.pick("VECTOR", short, moved, own)).outputs[0]
+    # round the turn where the guide used to end
+    blur = T.node("GeometryNodeBlurAttribute", {"data_type": "FLOAT_VECTOR"}, Value=pos, Weight=soft)
+    _in(blur, "Iterations").default_value = 16
+    geo = T.node("GeometryNodeSetPosition", Geometry=geo, Selection=T.math("GREATER_THAN", soft, 0.0),
+                 Position=_out(blur, "Value")).outputs[0]
+    for name, kind, domain, v in ((TIP_TO, "FLOAT_VECTOR", "POINT", to), (TIP_LEFT, "FLOAT", "POINT", left),
+                                  (TIP_PULL, "FLOAT", "CURVE", pull)):
+        store = T.node("GeometryNodeStoreNamedAttribute", {"data_type": kind, "domain": domain}, Geometry=geo, Value=v)
+        _in(store, "Name").default_value = name
+        geo = store.outputs[0]
+    T.link(geo, gout.inputs[0])
+    return ng
+
+
+def tips_group():
+    """Geometry Nodes, after the frizz and noise: gathers each lock to one tip over the last Length of it. Every point
+    comes closer to the middle course of its own lock (from Lock Tip Map) at the same distance from the tip, so the
+    lock narrows along its own arc; nothing is straightened, and the scatter of the children, clumps, frizz and noise
+    narrows with it. Width is the share of the lock's width left at the very tip. Shape goes from a full end that comes
+    to a point late (0) to a long thin one (1); both start without a corner. At most three quarters of a lock take part, so roots
+    stay. Points before that, and strands the map leaves out, keep their positions exactly. No strand or point is
+    added or removed; the Profile after it tapers each strand along its new course. Without a Lock Tip Map before it
+    nothing changes."""
+    ng = current_group(TIPS, version=TIPS_VERSION)
+    if ng is not None:
+        return ng
+    ng = new_group(TIPS, version=TIPS_VERSION)
+    _group_inputs(ng, (
+        ("Length", "Float", 0.06, 0.0, 10.0, "DISTANCE", "The lock narrows over this last part of it. 0: off"),
+        ("Width", "Float", 0.06, 0.0, 1.0, "FACTOR", "The share of the lock's own width left at its tip. 0: one point"),
+        ("Shape", "Float", 0.5, 0.0, 1.0, "FACTOR", "0: full, coming to a point late. 1: a long, thin tip"),
+        ("Amount", "Float", 1.0, 0.0, 1.0, "FACTOR", "How much of it applies. 0: the hair as it was"),
+    ))
+    T = _GeoNodes(ng)
+    gin, gout = T.new("NodeGroupInput"), T.new("NodeGroupOutput")
+
+    def named(name, kind):
+        n = T.new("GeometryNodeInputNamedAttribute")
+        n.data_type = kind
+        _in(n, "Name").default_value = name
+        return n
+
+    to, left = named(TIP_TO, "FLOAT_VECTOR"), _out(named(TIP_LEFT, "FLOAT"), "Attribute")
+    root = T.at(left, T.curve_point(0, _out(T.new("GeometryNodeCurveOfPoint"), "Curve Index")))
+    reach = T.math("MINIMUM", _out(gin, "Length"), T.math("MULTIPLY", root, 0.75))
+    x = T.math("DIVIDE", left, T.math("MAXIMUM", reach, 1e-6), clamp=True)
+    rest = T.math("SUBTRACT", 1.0, x)
+    shape = _out(gin, "Shape")
+    wide = T.math("ADD", T.math("MULTIPLY", T.math("SUBTRACT", 1.0, T.math("MULTIPLY", rest, rest)),
+                                T.math("SUBTRACT", 1.0, shape)), T.math("MULTIPLY", T.smooth(x, 0.0, 1.0), shape))
+    k = T.math("MULTIPLY", T.math("SUBTRACT", 1.0, wide), T.math("SUBTRACT", 1.0, _out(gin, "Width")))
+    k = T.math("MULTIPLY", k, T.math("MULTIPLY", _out(named(TIP_PULL, "FLOAT"), "Attribute"), _out(gin, "Amount")))
+    on = T.math("MULTIPLY", T.math("MULTIPLY", _out(to, "Exists"), T.math("GREATER_THAN", _out(gin, "Length"), 0.0)),
+                T.math("MULTIPLY", T.math("LESS_THAN", x, 1.0), T.math("GREATER_THAN", k, 0.0)))
+    pos = T.new("GeometryNodeInputPosition").outputs[0]
+    geo = T.node("GeometryNodeSetPosition", Geometry=_out(gin, "Geometry"), Selection=on,
+                 Offset=T.vec("SCALE", T.vec("SUBTRACT", _out(to, "Attribute"), pos), k)).outputs[0]
+    for name in (TIP_TO, TIP_LEFT, TIP_PULL):
+        clean = T.node("GeometryNodeRemoveAttribute", Geometry=geo)
+        _in(clean, "Name").default_value = name
+        geo = clean.outputs[0]
+    T.link(geo, gout.inputs[0])
+    return ng
+
+
+def _tip_modifiers(ob):
+    """The hair's (Lock Tip Map, Lock Tips), None for one it lacks. Raises when a modifier of someone else's has the name."""
+    out = []
+    for name, base in (("Lock Tip Map", TIP_MAP), ("Lock Tips", TIPS)):
+        md = ob.modifiers.get(name)
+        if md is not None and not (md.type == "NODES" and md.node_group and is_group(md.node_group, base)):
+            raise ValueError(f"{ob.name}: its modifier {name} is not the add-on's, rename it first")
+        out.append(md)
+    return out
+
+
+def point_tips(ob, length=None, width=None, shape=None, amount=None, carry=None, gather=None, one_tip=None):
+    """Brings each lock of live hair to one fine, curved tip (1.2.183), with two modifiers that come off again without
+    a trace (remove_point_tips()). For hair whose lock stays as wide as a brush to its end, or whose side is ragged
+    where strands stop early, whatever its strands' own taper: Tip Fade and the Profile thin each strand, Thin Tips
+    shortens it, and the clumps gather it to one of many small points a few millimetres apart; none narrows the lock.
+    length (0.06 m): the last part of the lock that narrows. width (0.06): the share of its width left at the tip.
+    shape (0.5): 0 full, 1 long and thin. amount (1): how much of it applies. carry (1): how far strands that stop
+    early on the side of the lock go on to the tip. gather (0.03 m): strands ending farther than this from the middle
+    of the lock keep their own ends (a second tip). one_tip (False): all the hair is one lock, else each connected
+    piece of the shapes. A setting given as None keeps the modifier's value (on new modifiers, the values above).
+    See tip_map_group() and tips_group(). Only this hair changes; the shapes, the other modifiers and their settings
+    do not. Call it again after clumps or noise are added, to put the two back in their places.
+    Raises ValueError, changing nothing, on anything but live hair. Returns (Lock Tip Map, Lock Tips)."""
+    ob = _ob(ob)
+    if ob.type != "CURVES" or ob.library is not None or ob.override_library is not None:
+        raise ValueError(f"{ob.name} is not hair of this file")
+    core = ob.modifiers[0] if ob.modifiers else None
+    if core is None or core.type != "NODES" or not core.node_group or not is_group(core.node_group, CORE):
+        raise ValueError(f"{ob.name} is not live hair: its first modifier is not Shapes to Hair")
+    tip_map, tips = _tip_modifiers(ob)
+    if tip_map is None:
+        tip_map = _modifier(ob, tip_map_group(), {"Shapes": _held_value(core, "Shapes")}, name="Lock Tip Map")
+    if tips is None:
+        tips = _modifier(ob, tips_group(), {}, name="Lock Tips")
+    for md, vals in ((tip_map, {"One Tip": one_tip, "Gather": gather, "Carry On": carry}),
+                     (tips, {"Length": length, "Width": width, "Shape": shape, "Amount": amount})):
+        _set_inputs(md, {k: v for k, v in vals.items() if v is not None})
+    # the map right after the guides; the tips after the last modifier that moves strands, before Keep Out Of Head
+    names = [m.name for m in ob.modifiers]
+    if names.index(tip_map.name) != 1:
+        ob.modifiers.move(names.index(tip_map.name), 1)
+    names = [m.name for m in ob.modifiers]
+    i = names.index(tips.name)
+    before = min((names.index(n) for n in ("Keep Out Of Head", "Set Hair Curve Profile", "Tip Fade", "Root Taper")
+                  if n in names), default=None)
+    if before is not None and i != before - 1:
+        ob.modifiers.move(i, before if i > before else before - 1)
+    ob.update_tag()
+    return tip_map, tips
+
+
+def remove_point_tips(ob):
+    """Takes point_tips()' two modifiers off: the hair is as it was before. Returns True when it had any."""
+    ob = _ob(ob)
+    found = [md for md in _tip_modifiers(ob) if md is not None]
+    for md in found:
+        ob.modifiers.remove(md)
+    return bool(found)
+
+
 VOLUME = "HS Volume"
 VOLUME_VERSION = 1
 
@@ -3651,7 +4022,8 @@ def _layers_build(ng, light=True):
 
 def strand_layers(ob, layer1=7, wander1=0.012, layer2=10, wander2=0.004, wave=0.07, root_fade=0.03,
                   root_share=0.3, clumping=0.0, viewport=0.1, seed=0, flyaways=0.0, flyaway_wander=0.008, light=None):
-    """Adds (or updates) Strand Layers on live hair, right after Shapes to Hair: the children made the way
+    """Adds (or updates) Strand Layers on live hair, right after Shapes to Hair (and point_tips()' Lock Tip Map,
+    when the hair has it): the children made the way
     a groom breaks up, big wandering clumps of finer wandering strands (see layers_group()). It takes
     the place of Duplicate and Clump, which it turns off. Strands: guides x layer1 x layer2. A share `flyaways`
     of the second layer gets up to `flyaway_wander` m of extra wander, growing over a quarter wave.
@@ -3667,8 +4039,12 @@ def strand_layers(ob, layer1=7, wander1=0.012, layer2=10, wander2=0.004, wave=0.
     if light is not None:
         vals[LIGHT] = bool(light)
     _set_inputs(md, vals)
+    # after point_tips()' map, which reads the guides; a modifier of someone else's with its name is passed over
+    tip_map = ob.modifiers.get("Lock Tip Map")
+    mapped = tip_map is not None and tip_map.type == "NODES" and is_group(tip_map.node_group, TIP_MAP)
     names = [m.name for m in ob.modifiers]
-    ob.modifiers.move(names.index("Strand Layers"), names.index("Shapes to Hair") + 1)
+    i, after = names.index("Strand Layers"), names.index("Lock Tip Map" if mapped else "Shapes to Hair")
+    ob.modifiers.move(i, after + 1 if i > after else after)
     # Duplicate's children are what the layers replace; its Clump (one clump per guide) goes too, but big_clumps'
     # (a Clump Map feeding it) works on the layers' strands, so it stays
     off = ("Duplicate Hair Curves",) if "Clump Map" in ob.modifiers else ("Duplicate Hair Curves", "Clump Hair Curves")
@@ -5662,8 +6038,8 @@ def _render_strands(ob):
 RENDER_DENSITY_STRANDS = 100000
 # Modifiers that give back a strand for every strand they get, and those that only take strands away.
 FOLLOW = "AO Follow Surface"
-KEEPS_COUNT = (CLUMP_MAP, VOLUME, THIN, FADE, ROOT_TAPER, KEEP_OUT, FOLLOW, "Clump Hair Curves", "Trim Hair Curves",
-               "Frizz Hair Curves", "Hair Curves Noise", "Curl Hair Curves", "Set Hair Curve Profile")
+KEEPS_COUNT = (CLUMP_MAP, VOLUME, THIN, FADE, ROOT_TAPER, TIP_MAP, TIPS, KEEP_OUT, FOLLOW, "Clump Hair Curves",
+               "Trim Hair Curves", "Frizz Hair Curves", "Hair Curves Noise", "Curl Hair Curves", "Set Hair Curve Profile")
 REMOVES_STRANDS = (KEEP, CLEAR_OF)
 
 

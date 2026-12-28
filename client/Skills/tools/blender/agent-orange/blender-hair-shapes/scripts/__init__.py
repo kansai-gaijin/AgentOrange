@@ -2798,6 +2798,9 @@ SETTINGS = {
     "Set Hair Curve Profile": (("Radius", "Strand Radius", 0.2), ("Shape", "Taper", None)),
     "HS Root Taper": (("Length", "Root Taper", 15), ("Root", "Root Radius", None),
                       ("Variation", None, None), ("Stagger", "Root Stagger", 15), ("Seed", None, None)),
+    "HS Lock Tip Map": (("Carry On", None, None), ("Gather", None, 60), ("One Tip", None, None)),
+    "HS Lock Tips": (("Length", "Tip Length", 150), ("Width", "Tip Width", None), ("Shape", None, None),
+                     ("Amount", None, None)),
     "AO Keep Out Of Head": (("Margin", None, 3),),
 }
 PLAIN = {"NodeSocketFloat", "NodeSocketInt", "NodeSocketBool", "NodeSocketVector"}
@@ -2855,6 +2858,44 @@ def _mm_props():
     return out
 
 
+class HS_OT_point_tips(bpy.types.Operator):
+    """Bring each lock of the selected live hair to one fine tip along its own curve, and carry strands that stop
+    early on its side on to it. Adds Lock Tip Map and Lock Tips to the hair, adjustable in Hair Settings; press again
+    to take them off. The shapes and the other settings stay as they are"""
+    bl_idname = "hair_shapes.point_tips"
+    bl_label = "Point Lock Tips"
+    bl_options = {"REGISTER", "UNDO"}
+
+    remove: BoolProperty(name="Remove", default=False, options={"HIDDEN", "SKIP_SAVE"})
+
+    @staticmethod
+    def _hair(context):
+        obs = [o for o in context.selected_objects if o.type == "CURVES"]
+        act = context.active_object
+        return obs or ([act] if act is not None and act.type == "CURVES" else [])
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT" and bool(cls._hair(context))
+
+    def execute(self, context):
+        done, refused = 0, []
+        for ob in self._hair(context):
+            try:
+                if self.remove:
+                    done += hs.remove_point_tips(ob)
+                else:
+                    hs.point_tips(ob)
+                    done += 1
+            except ValueError as ex:
+                refused.append(str(ex))
+        if refused:
+            self.report({"WARNING"}, "; ".join(refused))
+        elif done:
+            self.report({"INFO"}, f"{done} hair objects: lock tips {'taken off' if self.remove else 'pointed'}")
+        return {"FINISHED"} if done else {"CANCELLED"}
+
+
 class HS_PT_settings(bpy.types.Panel):
     """The selected hair's live settings, one box per step of its modifier stack, in stack order."""
     bl_label = "5 Style: Hair Settings"
@@ -2870,6 +2911,9 @@ class HS_PT_settings(bpy.types.Panel):
     def draw(self, context):
         lay, ob = self.layout, context.active_object
         lay.label(text=ob.name, icon="OUTLINER_OB_CURVES")
+        on = any(_base(m.node_group) in ("HS Lock Tips", "HS Lock Tip Map") for m in _hair_modifiers(ob))
+        lay.operator("hair_shapes.point_tips", text="Remove Lock Tips" if on else "Point Lock Tips",
+                     icon="X" if on else "SHARPCURVE").remove = on
         seen = set()
         for md in _hair_modifiers(ob):
             group = md.node_group
@@ -3096,8 +3140,8 @@ CLASSES = (HS_OT_use_project, HS_MT_convert_section, HS_OT_tubes, HS_OT_hide_sha
            HS_OT_cover_redraw, HS_OT_bun_gather, HS_OT_bun_gathered, HS_OT_cover_hair, HS_OT_scalp_braid,
            HS_OT_scalp_braid_around, HS_OT_make_editable,
            HS_HairMaterial, HS_OT_pick_material, HS_OT_new_material, HS_OT_make_controllable, HS_OT_update_material, HS_PT_project,
-           HS_PT_project_file, HS_PT_panel, HS_PT_grow, HS_PT_style, HS_PT_settings, HS_PT_material, HS_PT_finish,
-           HS_PT_bun, HS_PT_braid, HS_PT_scalp_braid)
+           HS_PT_project_file, HS_PT_panel, HS_PT_grow, HS_PT_style, HS_OT_point_tips, HS_PT_settings,
+           HS_PT_material, HS_PT_finish, HS_PT_bun, HS_PT_braid, HS_PT_scalp_braid)
 CLASSES += grow.CLASSES                                             # Grow Hair (grow.py, 1.2.147)
 CLASSES += gathering.CLASSES                                        # Gather into Project (gather.py, 1.2.148)
 
