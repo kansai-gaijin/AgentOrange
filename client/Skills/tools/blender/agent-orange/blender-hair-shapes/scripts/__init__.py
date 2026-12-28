@@ -105,6 +105,21 @@ LOOKS = {
 }
 
 
+# (1.2.182) Grow Hair's own viewport share, off by default: the operators' settings and the panel's (Scene)
+OWN_VIEWPORT = dict(name="Own Viewport Share", default=False,
+                    description="Hair grown now shows its own share of its strands in the viewport from its first "
+                                "evaluation, in place of the scene's Viewport share. Other hair and the scene's share "
+                                "are not touched; renders are unchanged")
+OWN_SHARE = dict(name="Share", default=0.02, min=0.0, max=1.0, subtype="FACTOR", precision=3,
+                 description="Own Viewport Share: the share of its strands the hair grown now shows. Moving the "
+                             "scene's Viewport slider later sets every hair, this one too")
+
+
+def _grow_share(context, op):
+    """The viewport share new hair is made with: the operator's own when it is on, else the scene's."""
+    return op.viewport if getattr(op, "own_viewport", False) else context.scene.hs_viewport
+
+
 def _apply_look(self, _context):
     for k, v in LOOKS.get(self.look, {}).items():
         setattr(self, k, v)
@@ -1055,7 +1070,7 @@ def _braid_hair(context, coll, obs, op, length=None):
                  children=op.children, spread=op.spread, clump=op.clump, trim=0.004, frizz=op.frizz,
                  noise=2 * op.frizz, layers=layers, clumps=clumps,
                  strand_radius=0.00005, material=context.scene.hs_material, parent=_surface(context),
-                 viewport=context.scene.hs_viewport, light=context.scene.hs_light_preview, cap=context.scene.hs_cap)
+                 viewport=_grow_share(context, op), light=context.scene.hs_light_preview, cap=context.scene.hs_cap)
     coll.hide_render = True
     shapes = _shapes(context)  # (1.2.149) with a project, into its Hair collection, as Grow Hair puts hair
     hc = grow.hair_collection(shapes) if shapes is not None else None
@@ -1948,9 +1963,11 @@ def _hair_rows(context, lay, ob):
             lay.label(text=f"{', '.join(o.name for o in hair)}: follows the "
                            f"{'covering' if covered else 'shape'}", icon="OUTLINER_OB_CURVES")
         elif covered:
-            lay.operator("hair_shapes.cover_hair", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
+            grow.panel_share(context, lay.operator("hair_shapes.cover_hair", text="Grow Hair",
+                                                   icon="OUTLINER_OB_CURVES")).section = coll.name
         elif coll in grow.sections(_shapes(context)):
-            lay.operator("hair_shapes.grow_hair", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
+            grow.panel_share(context, lay.operator("hair_shapes.grow_hair", text="Grow Hair",
+                                                   icon="OUTLINER_OB_CURVES")).section = coll.name
         else:                                                       # (a section Grow Hair does not list: nested deeper)
             lay.operator("hair_shapes.convert", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
     lay.prop(context.scene, "hs_light_edit")
@@ -2182,6 +2199,8 @@ class HS_OT_cover_hair(_BraidProps, bpy.types.Operator):
     bl_label = "Grow Hair"
     bl_options = {"REGISTER", "UNDO"}
     section: StringProperty(name="Section")
+    own_viewport: BoolProperty(**OWN_VIEWPORT, options={"SKIP_SAVE"})
+    viewport: FloatProperty(**OWN_SHARE, options={"SKIP_SAVE"})
 
     def execute(self, context):
         coll = bpy.data.collections.get(self.section)
@@ -2391,7 +2410,8 @@ class HS_PT_scalp_braid(bpy.types.Panel):
         if hair:
             lay.label(text=f"{', '.join(o.name for o in hair)}: follows the braid", icon="OUTLINER_OB_CURVES")
         elif coll is not None:
-            lay.operator("hair_shapes.cover_hair", text="Grow Hair", icon="OUTLINER_OB_CURVES").section = coll.name
+            grow.panel_share(context, lay.operator("hair_shapes.cover_hair", text="Grow Hair",
+                                                   icon="OUTLINER_OB_CURVES")).section = coll.name
 
 
 SCALP_ROWS = ("preset", None, "raised", "under", "width_start", "width_full", "pickup", "parting", "plait", None,
@@ -3106,6 +3126,8 @@ def register():
         description="Hair grown from now on with Strand Layers gets Light Preview on: at a Viewport share under one "
                     "strand per clump it shows fewer clumps too, one strand a guide at least. Renders are unchanged. "
                     "Hair already grown keeps its own (its Hair Settings)")
+    bpy.types.Scene.hs_grow_own_viewport = BoolProperty(**OWN_VIEWPORT)   # (1.2.182) 4 Grow Hair hands them to Grow Hair
+    bpy.types.Scene.hs_grow_viewport = FloatProperty(**OWN_SHARE)
     bpy.types.Scene.hs_bun_arrows = BoolProperty(name="Arrows root to tip", default=True,
                                                  description="Arrows on the selected bun shape, from its root to its "
                                                              "tips: the way its hair runs")
@@ -3204,7 +3226,7 @@ def unregister():
     check.unregister()
     studio.unregister()
     del bpy.types.Scene.hs_shapes, bpy.types.Scene.hs_surface, bpy.types.Scene.hs_material, bpy.types.Scene.hs_viewport
-    del bpy.types.Scene.hs_light_preview
+    del bpy.types.Scene.hs_light_preview, bpy.types.Scene.hs_grow_own_viewport, bpy.types.Scene.hs_grow_viewport
     del bpy.types.Scene.hs_cap, bpy.types.Scene.hs_bun_arrows, bpy.types.Scene.hs_light_edit, bpy.types.Scene.hs_cover_live
     del bpy.types.Object.hs_cover, bpy.types.Object.hs_scalp
     bpy.utils.unregister_class(_COVER_CLS)

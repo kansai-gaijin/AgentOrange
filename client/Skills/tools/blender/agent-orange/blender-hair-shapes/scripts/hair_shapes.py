@@ -2616,7 +2616,8 @@ def _mesh_guides(collection):
 
 
 def strays(name, collection=SHAPES, amount=2, spread=0.006, frizz=0.004, noise=0.006, curl=0.0015, trim=0.06, guides=6,
-           points=24, strand_radius=0.000035, material=None, parent=None, seed=7, cap=None, avoid=None, share=None):
+           points=24, strand_radius=0.000035, material=None, parent=None, seed=7, cap=None, avoid=None, share=None,
+           viewport=0.1):
     """Loose hairs over the whole style: a sparse copy of the guides, pushed off the flow by strong
     frizz, noise and curl and cut to random lengths, so some strands leave their lock and end early.
     share: the share of them kept. By default all for curve locks (about 10 guides each); for mesh
@@ -2624,10 +2625,11 @@ def strays(name, collection=SHAPES, amount=2, spread=0.006, frizz=0.004, noise=0
     guides, or they become a frizzy layer over the whole section.
     curl: 1.5 mm gives the gently waving flyaways of straight hair. 4 mm (the old default) coils each stray
     into a spring, and on straight hair combed back to a bun those read as a dark frizz over the ears (a hime
-    wig, 2026-12-09). For curly hair pass the hair's own curl."""
+    wig, 2026-12-09). For curly hair pass the hair's own curl.
+    viewport (1.2.182): the share of the `amount` copies the viewport shows, as hair()'s."""
     ob = hair(name, collection, guides=guides, points=points, fill=0.9, children=amount, spread=spread, clump=0.0, trim=trim,
               frizz=frizz, noise=noise, noise_scale=12.0, curl=curl, strand_radius=strand_radius, material=material,
-              parent=parent, seed=seed, cap=cap, avoid=avoid)
+              parent=parent, seed=seed, cap=cap, avoid=avoid, viewport=viewport)
     if share is None:
         share = 1.0 if _mesh_guides(collection) < 150 else 0.07
     if share < 1.0:

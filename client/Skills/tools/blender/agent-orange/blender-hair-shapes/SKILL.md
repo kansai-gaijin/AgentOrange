@@ -4478,7 +4478,7 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
     - hiding a group with the Hair Shapes eye (its curves and meshes are disabled in viewports).
   - New hair is first evaluated at the scene's Viewport share (default 0.1) until a script sets its own with
     `hs.strand_layers(..., viewport=...)`. That costs one evaluation of the new section only, and it does not grow
-    with the project.
+    with the project. Since 1.2.182 Grow Hair can make it at a share of its own: see Own Viewport Share.
   - The project's text and mesh coordinates are written a few times per grow. That grows slowly with the project:
     about 0.03 s per grow at the first section and 0.06 s at the twelfth, in the test below.
   - Measured on a made-up head (6 sections of about 100 curves at Viewport 0.1, one thread), growing as a groom script
@@ -4697,5 +4697,63 @@ where hair grows. After brushing, run `report` again: a brush can push strands i
       - Light Preview on: share 0.1 shows 3,432 in 201 ms, and share 0 shows 858 in 56 ms.
       - `strand_counts` in place: 971 ms off and 198 ms on.
   - **Not done.** Not tried by hand in a window, not on a real groom, not rendered. Nothing here draws a viewport.
+- **Own Viewport Share for Grow Hair** (1.2.182). New hair can have its own viewport share from its first
+  evaluation. Off by default.
+  - What was wrong. Grow Hair made every new hair at the scene's Viewport share, and Blender evaluates it at that
+    share before the operator returns. A share set afterwards with `hs.strand_layers(..., viewport=...)`, or a lower
+    Layer 1 or 2, came too late: the first evaluation, and any material or `strand_counts` step before it, had been
+    paid. A section of Layer 1 = 12 and Layer 2 = 24 shows 24 strands a guide at the default 0.1. At 0.018 it shows 5
+    with Light Preview on, and 12 with it off.
+  - **Don't move the scene's Viewport slider for this.** It writes its value to all the hair of the file, and all of it
+    is evaluated again. Setting it back doesn't bring back the shares hair had of its own.
+  - With the option on, Grow Hair makes the new hair, and its strays, with the share given. The scene's slider and
+    all other hair stay as they are. It works for drawn sections, locks and shapes, buns with a Rope or Braid, live
+    braids and scalp braids. The render gets every strand as before.
+  - **From code:**
+    ```python
+    bpy.ops.hair_shapes.grow_hair(section="Bangs", ..., own_viewport=True, viewport=0.018)
+    bpy.ops.hair_shapes.cover_hair(section="Bun", ..., own_viewport=True, viewport=0.018)
+    ```
+    - `viewport` does nothing without `own_viewport=True`. Neither is kept for the next use.
+    - For the lowest count set `bpy.context.scene.hs_light_preview = True` first (it changes no hair already grown).
+      Without it Strand Layers shows at least Layer 1 strands a guide, at any share.
+    - A later `hs.strand_layers(ob, ...)` or `hs.strand_counts` works at the hair's share. Give `strand_layers` the same
+      `viewport`: its own default is 0.1.
+    - `hs.strays(..., viewport=0.1)` takes a share too.
+  - **By hand.** 4 Grow Hair has **Own Viewport Share** and its share under the Grow Hair menu. Set them before you
+    grow. The Grow Hair buttons of a selected shape and of a scalp braid use them too. The redo panel has them as well,
+    but by then the hair has been evaluated once.
+  - Afterwards it is hair like any other. The scene's Viewport slider sets its share with all the rest. A section
+    grown again takes the option as it is set then, or the scene's share, not the share its old hair had. All sections
+    gives the share only to the sections it grows. Turned off, strays keep the 0.1 they always had.
+  - **Tested** in background Blender on made-up hair only (`tests/grow_share.py`). A depsgraph handler records each
+    evaluation of each hair object. The whole file passes in one process (about a minute). Its parts also run alone
+    (`-- sections`, `-- covered` and so on), which takes less memory.
+    - The handler tells objects apart by `session_uid`, not by name: hair grown again has the name of the hair it
+      replaces. Moving the scene's slider leaves an update waiting on all hair, so Blender can evaluate a section's old
+      hair once more, at its old share, as Grow Hair starts. That is not the new hair's first evaluation. The test makes
+      this happen on purpose. As a control it also sets the share only after the first evaluation, and catches it.
+    - Off, the stacks, evaluated points and evaluations are those of the argument left out. Checked once against the
+      add-on as committed at 1.2.177: 11 hair objects (a drawn section, locks, strays, a live braid, default and
+      Layers settings), the same settings and points.
+    - On, at 0.018 in a scene at 0.1: a drawn section (12 × 24), locks with Clumps and with Layers, and their strays.
+      The first evaluation is at 0.018, and so is every other one. It makes guides × `_shown_per_guide` strands. At
+      share 1 the points are those of the hair grown without the option, and `strand_counts` gives the same render count.
+    - A roped bun and a live braid, through Grow Hair and through `cover_hair`; shares 0 and 1; Light Preview off.
+    - The scene's share and all the older hair (settings and evaluated points) stay the same.
+    - All sections leaves kept hair alone. A moved lock is followed at the own share. A material given by hand is kept
+      when the section grows again. The scene's slider still sets all hair.
+    - A waiting Build Meshes preview still stops Grow Hair, with nothing changed. After Confirm it grows, and its
+      meshes are not built again.
+    - The panel hands its setting to the buttons before the operator runs (read with a stand-in layout).
+    - Cost: a drawn section of 193 guides, 12 × 24, 16 points, meshes already built, one thread. Grow Hair and its
+      first evaluation made 4,632 strands in 0.87 s off, and 965 in 0.40 s on (with other tests running).
+    - Also passed with this change, each whole: `tests/grow.py`, `panels.py`, `revise.py`, `root_taper.py`,
+      `light_preview.py`, `strays_material.py`, `grow_speed.py`, `group_reuse.py`, `cover.py`, `braid.py` and
+      `scalp_braid.py`. They grow with the option off.
+  - **Not done.** Not tried by hand in a window, not on a real groom, not rendered. Scalp braids use the same code as the
+    roped bun and were not tested with the option on. Convert Section, Strands from Hair Shapes and the other older
+    buttons don't have the option, nor does the Grow Hair button of a shape in a section nested too deep for Grow
+    Hair's menu (it runs Convert Section).
 - **Where the method comes from:** the mesh-to-hair technique shared by Xeofrios (80 Level, 2023)
   and others. This script is Agent Orange's own build of it.

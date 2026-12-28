@@ -291,6 +291,8 @@ class HS_OT_grow_hair(bpy.types.Operator):
                         description=addon.FADE_TIP)
     strays: BoolProperty(name="Add strays", default=True,
                          description="A sparse layer of loose hairs that leave the flow and end early")
+    own_viewport: BoolProperty(**addon.OWN_VIEWPORT, options={"SKIP_SAVE"})
+    viewport: FloatProperty(**addon.OWN_SHARE, options={"SKIP_SAVE"})
 
     def draw(self, context):
         draw_operator(self.layout, self, context)
@@ -345,6 +347,10 @@ class HS_OT_grow_hair(bpy.types.Operator):
                     taper=self.taper, fade=self.fade, root_taper=self.root_taper, root_radius=self.root_radius,
                     root_variation=self.root_variation, root_stagger=self.root_stagger,
                     thin=addon._thin(self.thin, self.thin_bias, self.clump_lengths if clumps else 0.0))
+
+    def _strays_share(self):
+        """strays()'s viewport share with Own Viewport Share on; off, strays keep the share they always had (0.1)"""
+        return {"viewport": self.viewport} if self.own_viewport else {}
 
     # ---- growing
 
@@ -424,7 +430,8 @@ class HS_OT_grow_hair(bpy.types.Operator):
                 return [], []
             _remove_hair(had)
             try:
-                r = bpy.ops.hair_shapes.cover_hair(section=coll.name)
+                r = bpy.ops.hair_shapes.cover_hair(section=coll.name, own_viewport=self.own_viewport,
+                                                   viewport=self.viewport)
             except RuntimeError:                                    # (nothing drawn on it yet: said as an error)
                 return None
             ob = bpy.data.objects.get(f"Hair {coll.name}")
@@ -438,12 +445,12 @@ class HS_OT_grow_hair(bpy.types.Operator):
         _remove_hair(old)
         sc, surf, mat = context.scene, addon._surface(context), had or context.scene.hs_material
         hs.preview(coll.name, on=False)
-        ob = hs.hair(f"Hair {coll.name}", coll.name, material=mat, parent=surf, viewport=sc.hs_viewport, cap=sc.hs_cap,
-                     light=sc.hs_light_preview, **self._args("lock", coll))
+        ob = hs.hair(f"Hair {coll.name}", coll.name, material=mat, parent=surf, cap=sc.hs_cap,
+                     viewport=addon._grow_share(context, self), light=sc.hs_light_preview, **self._args("lock", coll))
         out = [ob]
         if self.strays:                                             # they curl like the section, or a little
             out.append(hs.strays(f"Strays {coll.name}", coll.name, material=mat, parent=surf, cap=sc.hs_cap,
-                                 curl=max(self.curl, 0.0015)))
+                                 curl=max(self.curl, 0.0015), **self._strays_share()))
             if own is not None:
                 hs.set_own_material(out[-1], own)
         coll.hide_render = True
@@ -488,9 +495,9 @@ class HS_OT_grow_hair(bpy.types.Operator):
                 return [], made
             args = self._args("drawn", coll)
             got = shape_tools.strands(groups=names, material=context.scene.hs_material, parent=addon._surface(context),
-                                      cap=context.scene.hs_cap, viewport=context.scene.hs_viewport,
+                                      cap=context.scene.hs_cap, viewport=addon._grow_share(context, self),
                                       light=context.scene.hs_light_preview,
-                                      strays=self.strays, **args)
+                                      strays=self.strays and (self._strays_share() or True), **args)
             for n, k in kept.items():
                 hs.give_materials(addon._group_hair(n), *k)
         out = [o for n, o in got.items() if one or n not in have]
@@ -566,6 +573,23 @@ def draw_operator(op_lay, op, context):
             for r in ("root_radius", "root_variation", "root_stagger"):
                 sub.prop(op, r)
     lay.prop(op, "strays")
+    _share_row(lay, op, "own_viewport", "viewport")
+
+
+def _share_row(lay, data, on, share):
+    """Own Viewport Share and its value, greyed out while it is off (the redo panel's and 4 Grow Hair's)"""
+    row = lay.row(align=True)
+    row.prop(data, on)
+    sub = row.row(align=True)
+    sub.enabled = getattr(data, on)
+    sub.prop(data, share, slider=True)
+
+
+def panel_share(context, op):
+    """(1.2.182) Hands 4 Grow Hair's Own Viewport Share to a Grow Hair button, so the hair has it from its first
+    evaluation, not only once the redo panel sets it. Returns the button's settings."""
+    op.own_viewport, op.viewport = context.scene.hs_grow_own_viewport, context.scene.hs_grow_viewport
+    return op
 
 
 def draw_grow(context, lay):
@@ -574,7 +598,9 @@ def draw_grow(context, lay):
     shapes = addon._shapes(context)
     row = box.row()
     row.enabled = shapes is not None
-    row.operator_menu_enum("hair_shapes.grow_hair", "section", text="Grow Hair", icon="OUTLINER_OB_CURVES")
+    panel_share(context, row.operator_menu_enum("hair_shapes.grow_hair", "section", text="Grow Hair",
+                                                icon="OUTLINER_OB_CURVES"))
+    _share_row(box, context.scene, "hs_grow_own_viewport", "hs_grow_viewport")
     if shapes is None:
         box.label(text="Make a project first (+ beside Project)", icon="INFO")
     else:
