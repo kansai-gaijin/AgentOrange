@@ -1020,4 +1020,12 @@ internal static partial class Headless
     [DllImport("user32.dll")]
     private static extern nint SetWindowLongPtrW(nint window, int index, nint value);
 }
+#else
+namespace AgentOrange;
+
+/// <summary>A release never runs headless. It still answers, so code that asks builds there too.</summary>
+internal static class Headless
+{
+    public static bool Active => false;
+}
 #endif
